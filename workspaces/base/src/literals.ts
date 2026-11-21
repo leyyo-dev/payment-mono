@@ -1,0 +1,14 @@
+// The literals of the package get their FQNs here (the literal files hold only their
+// lists): their texts are under these FQNs, and they are `literal` stereotypes.
+import { defineLiteral } from '@leyyo/core';
+import { PaymentActionKindItems } from './payment-action-kind.ts';
+import { PaymentCaptureModeItems } from './payment-capture-mode.ts';
+import { PaymentFeatureItems } from './payment-feature.ts';
+import { PaymentRefundStatusItems } from './payment-refund-status.ts';
+import { PaymentStatusItems } from './payment-status.ts';
+
+defineLiteral(PaymentActionKindItems, 'leyyo.payment.PaymentActionKind');
+defineLiteral(PaymentCaptureModeItems, 'leyyo.payment.PaymentCaptureMode');
+defineLiteral(PaymentFeatureItems, 'leyyo.payment.PaymentFeature');
+defineLiteral(PaymentRefundStatusItems, 'leyyo.payment.PaymentRefundStatus');
+defineLiteral(PaymentStatusItems, 'leyyo.payment.PaymentStatus');

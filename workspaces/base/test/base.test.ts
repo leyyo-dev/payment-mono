@@ -1,0 +1,199 @@
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch, testTool } from '@leyyo/core/testing';
+import {
+  PaymentAuthenticationError,
+  PaymentConflictError,
+  PaymentDeclinedError,
+  PaymentInvalidError,
+  PaymentNotFoundError,
+  PaymentProviderError,
+  PaymentQuotaError,
+  PaymentRejectedError,
+  PaymentTimeoutError,
+  PaymentUnavailableError,
+  PaymentUnsupportedError,
+  payments,
+  type PaymentErrorClass,
+} from '@leyyo/payment';
+import { fakeLibraryError, FakePayment } from './fake.ts';
+
+afterEach(() => {
+  payments.$testReset();
+});
+
+const ORDER = {
+  amount: { value: 1050, currency: 'EUR' },
+  reference: 'R-1001',
+};
+
+/** A fake connection, open. */
+async function opened(callTimeoutMs?: number): Promise<FakePayment> {
+  const payment = FakePayment.create()
+    .configure(callTimeoutMs === undefined ? {} : { callTimeoutMs })
+    .attach();
+  await payment.connect();
+  return payment;
+}
+
+describe('[7.1] requests', () => {
+  test('[7.1.1] the driver gets the request checked, with decimals, a key and one item', async () => {
+    const payment = await opened();
+    await payment.create({ ...ORDER, description: 'Bike rental' });
+    const [wire] = payment.native.wires;
+    testMatch.like(wire, {
+      amount: { value: 1050, currency: 'EUR', exponent: 2, decimal: '10.50' },
+      reference: 'R-1001',
+      capture: 'automatic',
+      hasItems: false,
+      items: [
+        {
+          name: 'Bike rental',
+          quantity: 1,
+          unitAmount: { value: 1050, decimal: '10.50' },
+          total: { value: 1050 },
+        },
+      ],
+    });
+    assert.match(wire?.idempotencyKey ?? '', /^[0-9a-f-]{36}$/);
+  });
+
+  test('[7.1.2] items are kept with their totals; a JPY amount has no decimals', async () => {
+    const payment = await opened();
+    await payment.checkout({
+      amount: { value: 3500, currency: 'JPY' },
+      reference: 'R-1002',
+      returnUrl: 'http://localhost:4200/return',
+      idempotencyKey: 'order-1002',
+      items: [
+        { id: 'bike', name: 'City bike', quantity: 2, unitAmount: 1500 },
+        { name: 'Helmet', quantity: 1, unitAmount: 500 },
+      ],
+    });
+    testMatch.like(payment.native.wires[0], {
+      idempotencyKey: 'order-1002',
+      amount: { decimal: '3500', exponent: 0 },
+      hasItems: true,
+      items: [{ id: 'bike', total: { value: 3000, decimal: '3000' } }, { name: 'Helmet' }],
+    });
+    assert.equal(payment.native.wires.length, 1);
+  });
+
+  test('[7.1.3] invalid requests never reach the driver', async () => {
+    const payment = await opened();
+    const cases: [string, Parameters<FakePayment['create']>[0]][] = [
+      ['amount', { ...ORDER, amount: { value: -5, currency: 'EUR' } }],
+      ['amount', { ...ORDER, amount: { value: 2 ** 53, currency: 'EUR' } }],
+      ['currency', { ...ORDER, amount: { value: 5, currency: 'HRK' } }],
+      ['reference', { ...ORDER, reference: 'x'.repeat(65) }],
+      ['description', { ...ORDER, description: ' ' }],
+      ['customer', { ...ORDER, customer: { phone: '02025550142' } }],
+      ['customer', { ...ORDER, customer: { ip: '999.1.1.1' } }],
+      ['customer', { ...ORDER, customer: { address: { line: 'x', city: 'y', country: 'tr' } } }],
+      ['items', { ...ORDER, items: [] }],
+      ['items', { ...ORDER, items: [{ name: 'a', quantity: 0, unitAmount: 1050 }] }],
+      [
+        'metadata',
+        {
+          ...ORDER,
+          metadata: Object.fromEntries([...Array(51).keys()].map((k) => [`k${String(k)}`, 'v'])),
+        },
+      ],
+      ['cancel-url', { ...ORDER, cancelUrl: 'https://user:pass@velo.example/' }],
+      ['locale', { ...ORDER, locale: 'English' }],
+      ['payment-method', { ...ORDER, paymentMethod: '' }],
+    ];
+    for (const [field, request] of cases) {
+      const e = await testTool.rejectionOf(payment.create(request));
+      assert.ok(e instanceof PaymentInvalidError, `${field}: ${String(e)}`);
+      assert.equal(e.params['field'], field);
+    }
+    const checkout = await testTool.rejectionOf(
+      payment.checkout({ ...ORDER, returnUrl: 'https://velo.example/r', expiresAt: new Date(0) }),
+    );
+    assert.ok(checkout instanceof PaymentInvalidError);
+    assert.equal(checkout.params['field'], 'expires-at');
+    assert.equal(payment.native.wires.length, 0);
+  });
+});
+
+describe('[7.2] features', () => {
+  test('[7.2.1] what the driver lacks is unsupported; a manual capture without capture is invalid', async () => {
+    const payment = await opened();
+    assert.equal(payment.supports('create'), true);
+    assert.equal(payment.supports('refund'), false);
+    await assert.rejects(payment.get('pay-1'), PaymentUnsupportedError);
+    await assert.rejects(payment.refund({ paymentId: 'pay-1' }), PaymentUnsupportedError);
+    await assert.rejects(payment.verify({ headers: {}, body: '{}' }), PaymentUnsupportedError);
+    const e = await testTool.rejectionOf(payment.create({ ...ORDER, capture: 'manual' }));
+    assert.ok(e instanceof PaymentInvalidError);
+    assert.equal(e.params['field'], 'capture');
+  });
+
+  test('[7.2.2] a feature listed without its method is a developer error', async () => {
+    const payment = await opened();
+    assert.equal(
+      await testTool.rejectionCodeOf(payment.cancel({ paymentId: 'pay-1' })),
+      'leyyo.payment.missing-operation',
+    );
+  });
+});
+
+describe('[7.3] errors and limits', () => {
+  test('[7.3.1] statuses and network codes of the library map to the classes', async () => {
+    const payment = await opened();
+    const cases: [{ status?: number; code?: string }, PaymentErrorClass][] = [
+      [{ status: 400 }, PaymentRejectedError],
+      [{ status: 401 }, PaymentAuthenticationError],
+      [{ status: 402 }, PaymentDeclinedError],
+      [{ status: 403 }, PaymentAuthenticationError],
+      [{ status: 404 }, PaymentNotFoundError],
+      [{ status: 409 }, PaymentConflictError],
+      [{ status: 418 }, PaymentRejectedError],
+      [{ status: 429 }, PaymentQuotaError],
+      [{ status: 500 }, PaymentProviderError],
+      [{ status: 503 }, PaymentUnavailableError],
+      [{ status: 504 }, PaymentTimeoutError],
+      [{ code: 'ECONNREFUSED' }, PaymentUnavailableError],
+      [{}, PaymentProviderError],
+    ];
+    for (const [given, cls] of cases) {
+      payment.native.next = fakeLibraryError(given);
+      const e = await testTool.rejectionOf(payment.create({ ...ORDER, idempotencyKey: 'k-1' }));
+      assert.ok(e instanceof cls, `${JSON.stringify(given)}: ${String(e)}`);
+      // The key of the call travels with its error.
+      assert.equal(e.params['idempotencyKey'], 'k-1');
+    }
+  });
+
+  test('[7.3.2] a call past callTimeoutMs fails as a timeout and aborts the signal', async () => {
+    const payment = await opened(50);
+    payment.native.gate = new Promise(() => undefined);
+    const e = await testTool.rejectionOf(payment.create(ORDER));
+    assert.ok(e instanceof PaymentTimeoutError);
+    assert.match(String(e.params['idempotencyKey']), /^[0-9a-f-]{36}$/);
+    assert.equal(payment.native.signals[0]?.aborted, true);
+  });
+
+  test('[7.3.3] a wrong name, native before open, ping and close', async () => {
+    assert.equal(
+      testTool.codeOf(() => FakePayment.named('Main').configure({}).attach()),
+      'leyyo.payment.invalid-name',
+    );
+    const payment = FakePayment.create('later').configure({}).attach();
+    assert.equal(
+      testTool.codeOf(() => payment.native),
+      'leyyo.payment.not-open',
+    );
+    await assert.rejects(payment.ping(), PaymentUnavailableError);
+    await payment.connect();
+    await payment.connect();
+    const { native } = payment;
+    await payment.ping();
+    assert.equal(native.pings, 1);
+    await payment.close();
+    await payment.close();
+    assert.equal(native.isClosed, true);
+    await assert.rejects(payment.create(ORDER), PaymentUnavailableError);
+  });
+});

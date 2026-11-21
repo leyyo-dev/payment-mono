@@ -1,0 +1,10 @@
+import './guard.ts';
+
+export {
+  PAYMENT_PADDLE_BASE_URL,
+  PAYMENT_PADDLE_CONFIG,
+  PAYMENT_PADDLE_SANDBOX_URL,
+  PaymentPaddleConfig,
+  type PaymentPaddleOptions,
+} from './config/paddle.config.ts';
+export { PaymentPaddle, PaymentPaddleSetup } from './paddle.ts';

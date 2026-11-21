@@ -1,0 +1,52 @@
+{
+  "leyyo.payment.PaymentStatus": {
+    "requires-action": "Waiting for the customer",
+    "pending": "Pending",
+    "authorized": "Authorized",
+    "succeeded": "Succeeded",
+    "canceled": "Canceled",
+    "expired": "Expired",
+    "failed": "Failed",
+    "refunded": "Refunded",
+    "partially-refunded": "Partially refunded"
+  },
+  "leyyo.payment.PaymentRefundStatus": {
+    "pending": "Pending",
+    "succeeded": "Succeeded",
+    "failed": "Failed",
+    "canceled": "Canceled"
+  },
+  "leyyo.payment.PaymentFeature": {
+    "create": "Create a payment",
+    "checkout": "Hosted checkout",
+    "get": "Read a payment",
+    "capture": "Capture",
+    "partial-capture": "Partial capture",
+    "cancel": "Cancel",
+    "refund": "Refund",
+    "partial-refund": "Partial refund",
+    "verify": "Verify notifications"
+  },
+  "leyyo.payment.PaymentCaptureMode": {
+    "automatic": "Automatic",
+    "manual": "Manual"
+  },
+  "leyyo.payment.PaymentActionKind": {
+    "redirect": "Redirect",
+    "client": "Finish in the client"
+  },
+  "leyyo.payment.error": {
+    "PaymentUnavailableError": "Payment connection {{connection}} is unavailable ({{op}})",
+    "PaymentAuthenticationError": "Payment connection {{connection}} was refused its credentials ({{op}})",
+    "PaymentQuotaError": "Payment connection {{connection}} reached a limit of the provider ({{op}})",
+    "PaymentTimeoutError": "Payment connection {{connection}} did not answer in time ({{op}})",
+    "PaymentInvalidError": "Payment request for {{connection}} is invalid ({{field}})",
+    "PaymentDeclinedError": "Payment of {{connection}} was declined ({{op}})",
+    "PaymentRejectedError": "Payment connection {{connection}} was refused the request by the provider ({{op}})",
+    "PaymentConflictError": "Payment connection {{connection}} met a conflicting request ({{op}})",
+    "PaymentNotFoundError": "Payment connection {{connection}} has no such payment ({{op}})",
+    "PaymentSignatureError": "Notification for {{connection}} could not be verified ({{op}})",
+    "PaymentUnsupportedError": "Payment connection {{connection}} cannot do {{op}}",
+    "PaymentProviderError": "Payment connection {{connection}} failed ({{op}})"
+  }
+}

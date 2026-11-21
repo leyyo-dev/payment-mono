@@ -1,0 +1,39 @@
+import { PaymentStripe } from '@leyyo/payment-stripe';
+import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment/testing';
+import { attachFetch, useFakeApi, type FakeAnswer } from './fake-api.ts';
+import { answerOf, errorOf, KEYS, notificationOf, SUCCEEDED } from './stripe-api.ts';
+
+/** Stripe's answer for each failure the suite asks for. */
+const FAILURES: Readonly<Record<PaymentSuiteFailure, FakeAnswer>> = {
+  authentication: errorOf(401, 'invalid_request_error'),
+  quota: errorOf(429, 'invalid_request_error', 'rate_limit'),
+  timeout: 'hang',
+  declined: errorOf(402, 'card_error', 'card_declined'),
+  rejected: errorOf(400, 'invalid_request_error', 'payment_intent_unexpected_state'),
+  conflict: errorOf(400, 'idempotency_error'),
+  'not-found': errorOf(404, 'invalid_request_error', 'resource_missing'),
+  provider: errorOf(500, 'api_error'),
+  unavailable: errorOf(503, 'api_error'),
+};
+
+const api = useFakeApi((request) => answerOf(request, api.delivered));
+
+// The behaviour of every driver, against a fake of Stripe's API.
+paymentSuite(1, async () => {
+  attachFetch();
+  const payment = PaymentStripe.create('suite')
+    .configure({ ...KEYS, baseUrl: api.url(), callTimeoutMs: 1000 })
+    .attach();
+  await payment.connect();
+  return {
+    payment,
+    paymentMethod: 'pm_card_visa',
+    paymentId: 'pi_1',
+    failNext: (failure) => {
+      api.next.push(FAILURES[failure]);
+      return true;
+    },
+    calls: () => api.requests().length,
+    notification: () => notificationOf(SUCCEEDED),
+  };
+});

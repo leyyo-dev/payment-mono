@@ -1,0 +1,44 @@
+import { Config, Field, Sealed, Secret } from '@leyyo/core';
+import type { PaymentOptions } from '@leyyo/payment';
+
+/** The FQN of `PaymentPaypalConfig`, its token in `.configure(...)`. */
+export const PAYMENT_PAYPAL_CONFIG = 'leyyo.payment.paypal.PaymentPaypalConfig';
+
+/** The address of PayPal's live API when the options give none. */
+export const PAYMENT_PAYPAL_BASE_URL = 'https://api-m.paypal.com';
+
+/** The address of PayPal's sandbox. */
+export const PAYMENT_PAYPAL_SANDBOX_URL = 'https://api-m.sandbox.paypal.com';
+
+/** The options of a PayPal connection: the REST app's client id and secret, and the webhook. */
+export interface PaymentPaypalOptions extends PaymentOptions {
+  /** The client id of the REST app; with the secret it takes an OAuth token. */
+  readonly clientId: string;
+  /** The secret of the REST app. */
+  readonly clientSecret: string;
+  /** The id of the webhook in the app (`verify` sends it to PayPal with every notification). */
+  readonly webhookId?: string | undefined;
+  /**
+   * The address of the API: `https://api-m.paypal.com` when missing,
+   * `https://api-m.sandbox.paypal.com` for the sandbox.
+   */
+  readonly baseUrl?: string | undefined;
+}
+
+/**
+ * The config of a PayPal connection, `PAYMENT_PAYPAL_*`, read only when a connection uses it
+ * (`.configure(PAYMENT_PAYPAL_CONFIG)`). The driver uses no SDK, so there are no aliases.
+ */
+@Config(PAYMENT_PAYPAL_CONFIG, { prefix: 'PAYMENT_PAYPAL', onDemand: true })
+export class PaymentPaypalConfig implements PaymentPaypalOptions {
+  /** `PAYMENT_PAYPAL_CLIENT_ID`: the client id of the REST app. */
+  @Field('leyyo.core.PlainText') @Sealed() clientId!: string;
+  /** `PAYMENT_PAYPAL_CLIENT_SECRET`: the secret of the REST app. */
+  @Field('leyyo.core.PlainText') @Secret() @Sealed() clientSecret!: string;
+  /** `PAYMENT_PAYPAL_WEBHOOK_ID`: the id of the webhook, for `verify`. */
+  @Field('leyyo.core.PlainText | undefined') @Sealed() webhookId: string | undefined;
+  /** `PAYMENT_PAYPAL_BASE_URL`: the address of the API; the live one when missing. */
+  @Field('leyyo.core.PlainText | undefined') @Sealed() baseUrl: string | undefined;
+  /** `PAYMENT_PAYPAL_CALL_TIMEOUT_MS`: how long one call may take; 1 minute when missing, `0` for no limit. */
+  @Field('leyyo.core.Integer | undefined') callTimeoutMs: number | undefined;
+}

@@ -1,0 +1,182 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+                                                                  ░██
+                                                                  ░██
+░████████  ░██████ ░██    ░██░█████████████  ░███████ ░████████░████████
+░██    ░██      ░██░██    ░██░██   ░██   ░██░██    ░██░██    ░██  ░██
+░██    ░██ ░███████░██    ░██░██   ░██   ░██░█████████░██    ░██  ░██
+░███   ░██░██   ░██░██   ░███░██   ░██   ░██░██       ░██    ░██  ░██
+░██░█████  ░█████░██░█████░██░██   ░██   ░██ ░███████ ░██    ░██   ░████
+░██                       ░██
+░██                 ░███████
+
+          ░██                           ░██                             ░██
+          ░██                           ░██                             ░██
+ ░███████ ░████████  ░███████  ░███████ ░██    ░██░███████ ░██    ░██░████████░███████  ░███████ ░█████████████
+░██    ░██░██    ░██░██    ░██░██    ░██░██   ░██░██    ░██░██    ░██   ░██  ░██    ░██░██    ░██░██   ░██   ░██
+░██       ░██    ░██░█████████░██       ░███████ ░██    ░██░██    ░██   ░██  ░██       ░██    ░██░██   ░██   ░██
+░██    ░██░██    ░██░██       ░██    ░██░██   ░██░██    ░██░██   ░███   ░██  ░██    ░██░██    ░██░██   ░██   ░██
+ ░███████ ░██    ░██ ░███████  ░███████ ░██    ░██░███████  ░█████░██    ░████░███████  ░███████ ░██   ░██   ░██
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
+🟩 leyyo
+🟩 payment
+🟩 checkoutcom
+🟩 http
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
+# @leyyo/payment-checkoutcom
+
+The [Checkout.com](https://www.checkout.com) driver of the Leyyo payment providers: payments, the
+Hosted Payments Page, captures, voids and refunds of its Unified Payments API through `HttpClient`
+of `@leyyo/http`, without Checkout.com's SDK, and its signed webhooks. It extends `PaymentBase` of
+`@leyyo/payment`, so it has the same operations, setup, health check, metrics and errors as every
+payment driver. The application attaches an http-client provider (`@leyyo/http-fetch`,
+`@leyyo/http-axios`).
+
+```ts
+import { FetchProvider } from '@leyyo/http-fetch';
+import { PAYMENT_CHECKOUTCOM_CONFIG, PaymentCheckoutcom } from '@leyyo/payment-checkoutcom';
+
+FetchProvider.create().client({ timeoutMs: 30_000 }).attach();
+PaymentCheckoutcom.configure(PAYMENT_CHECKOUTCOM_CONFIG); // `main`, PAYMENT_CHECKOUTCOM_*
+```
+
+| Option                | `PAYMENT_CHECKOUTCOM_*` | Default                     | What it is                                                  |
+| --------------------- | ----------------------- | --------------------------- | ----------------------------------------------------------- |
+| `secretKey`           | `SECRET_KEY`            | required                    | the secret key (`sk_sbox_...` in the sandbox, `sk_...`)     |
+| `processingChannelId` | `PROCESSING_CHANNEL_ID` | none                        | the processing channel (`pc_...`) of the payments and pages |
+| `prefix`              | `PREFIX`                | none: the shared host       | the account's prefix of the API's host, from the Dashboard  |
+| `webhookSecret`       | `WEBHOOK_SECRET`        | none                        | the signature key of the webhook (`Cko-Signature`)          |
+| `baseUrl`             | `BASE_URL`              | from the key and the prefix | the address of the API (a proxy, a test)                    |
+| `callTimeoutMs`       | `CALL_TIMEOUT_MS`       | 1 minute                    | one call; also the client's limit; `0` for none             |
+
+Every option but `callTimeoutMs` is sealed; `secretKey` and `webhookSecret` are `@Secret()`. The
+host is `{prefix}.api.sandbox.checkout.com` for a `sk_sbox_` key and `{prefix}.api.checkout.com`
+otherwise (`api.sandbox.checkout.com`, `api.checkout.com` without a prefix). A key that is not a
+secret key (a public `pk_` key) stops the connect (`leyyo.payment.checkoutcom.missing-key`). The
+key goes as `Authorization: Bearer <key>`, the form Checkout.com documents for its current keys;
+the legacy keys sent without `Bearer` are not supported (`HttpClient` writes only `Bearer` or
+`Basic`). The client sends no correlation id and no baggage. Opening makes no call.
+
+## Features
+
+| Feature                    | Checkout.com                                                             |
+| -------------------------- | ------------------------------------------------------------------------ |
+| `create`                   | `POST /payments` with a token (`tok_...`) or a stored source (`src_...`) |
+| `checkout`                 | `POST /hosted-payments`, its `_links.redirect.href`                      |
+| `get`                      | `GET /payments/{id}`                                                     |
+| `capture`, partial         | `POST /payments/{id}/captures` (`202`), then `GET /payments/{id}`        |
+| `cancel`                   | `POST /payments/{id}/voids` (`202`), then `GET /payments/{id}`           |
+| `refund`, partial, several | `POST /payments/{id}/refunds` (`202`)                                    |
+| `verify`                   | `Cko-Signature`                                                          |
+
+- **Idempotency**: every `POST` carries `Cko-Idempotency-Key` with the call's key.
+- **create**: `source` is `{ type: 'token', token }` for a `tok_` token of Frames or Flow and
+  `{ type: 'id', id }` for a stored `src_` source; anything else (a card number) is refused.
+  `amount`, `currency`, `reference`, `description`, `processing_channel_id`, `metadata`,
+  `customer` (e-mail and name), `capture` (`false` for a manual capture), `success_url`,
+  `failure_url` (the `cancelUrl`, else the `returnUrl`) and `3ds.enabled`. A `Pending` payment with
+  a redirect waits for 3-D Secure (`requires-action`, `redirect`).
+- **checkout**: the order's fields, `billing.address.country` (the customer's address, which the
+  page needs), `products` (`name`, `quantity`, `price`), `capture`, `locale`, `success_url`, and
+  `failure_url` and `cancel_url` (the `cancelUrl`, else the `returnUrl`). The answer has no payment
+  id: the success page gets `cko-payment-id`, and the notification carries it.
+- **Actions**: a capture and a void are answered `202 Accepted`, so the driver reads the payment
+  after them and answers it (its status may still be `Authorized` until the action is done). A
+  refund without `amount` reads the payment first and refunds its `available_to_refund`, so the
+  answer has its amount; refunds are `pending` until `payment_refunded`.
+- **Dropped**: the refund's `reason`; the customer's phone, address (but the page's country),
+  national id and id.
+- **Refused before the call** (`PaymentInvalidError` with the `field`):
+
+  | What                                                    | `field`          |
+  | ------------------------------------------------------- | ---------------- |
+  | `create` without a `tok_` or `src_` source              | `payment-method` |
+  | `checkout` without the customer's address (its country) | `customer`       |
+  | an `expiresAt` (the Hosted Payments Page has none)      | `expires-at`     |
+
+- **Amounts**: in minor units, as ISO 4217; Checkout.com's own table of digits was not checked
+  against ISO (`docs/todo.md`).
+- No retries (`docs/design.md`).
+
+## Statuses
+
+| Payment `status`                                          | `PaymentStatus`                       |
+| --------------------------------------------------------- | ------------------------------------- |
+| `Pending` with `_links.redirect`                          | `requires-action` (`redirect`)        |
+| `Pending`, `Retry Scheduled`                              | `pending`                             |
+| `Authorized`                                              | `authorized`                          |
+| `Captured`, `Partially Captured`, `Paid`, `Card Verified` | `succeeded`                           |
+| `Partially Refunded`, `Refunded`                          | `partially-refunded`, `refunded`      |
+| `Voided`, `Canceled`                                      | `canceled`                            |
+| `Declined`                                                | `failed` (`failure`: `response_code`) |
+| `Expired`                                                 | `expired`                             |
+
+`balances.total_captured` and `total_refunded` give `capturedAmount` and `refundedAmount`.
+
+## Webhooks
+
+Add a webhook in the Dashboard (Developers, Webhooks, or a workflow's webhook action) with the
+payment events and a signature key, and give the key as `webhookSecret`. Hand the raw body and
+the headers to `verify`:
+
+```ts
+const events = await checkout.verify({ headers: request.headers, body: rawBody });
+```
+
+`Cko-Signature` is the HMAC-SHA256 of the raw body with the key, hex; the driver compares it in
+constant time (in lower case). Checkout.com signs no timestamp, so there is no replay window. The
+event's `id`, `type` and `created_on`, and of its `data` the payment's `id`, the `action_id` of a
+refund, the amount and the reference, are mapped; `payment_approved` is `authorized`,
+`payment_captured` and `payment_paid` `succeeded`, `payment_declined` `failed`, `payment_voided`
+and `payment_canceled` `canceled`, `payment_expired` `expired`, `payment_pending` `pending`; other
+types (`payment_refunded`, ...) come without a status.
+
+## Errors
+
+`error_codes` of Checkout.com's answer first, then the status (`classOfStatus` of the base):
+
+| Checkout.com                                                | Error                        |
+| ----------------------------------------------------------- | ---------------------------- |
+| 401, 403                                                    | `PaymentAuthenticationError` |
+| code `payment_not_found`; 404                               | `PaymentNotFoundError`       |
+| code `idempotency_key_reused`; 409                          | `PaymentConflictError`       |
+| 429                                                         | `PaymentQuotaError`          |
+| another 4xx (422 `request_invalid`)                         | `PaymentRejectedError`       |
+| 502, 503; Checkout.com not reached                          | `PaymentUnavailableError`    |
+| 408, 504; the client's or the call's time limit             | `PaymentTimeoutError`        |
+| another 5xx; an answer without an id, a status or an amount | `PaymentProviderError`       |
+
+A declined payment is no error: `POST /payments` answers `201` with `status: Declined`, so
+`create` answers a `failed` payment.
+
+Relied on: [manage your Hosted Payments Page](https://www.checkout.com/docs/payments/accept-payments/accept-a-payment-on-a-hosted-page/manage-your-hosted-payments-page)
+(the request, `_links.redirect`, `cko-payment-id`), [the Hosted Payments Page in the API reference](https://api-reference.checkout.com/tag/Hosted-Payments-Page)
+(`cancel_url` and `failure_url`), [API keys](https://www.checkout.com/docs/developer-resources/api/manage-api-keys/api-keys)
+(`Bearer`, `sk_sbox_` keys) and [receive webhooks](https://www.checkout.com/docs/developer-resources/event-notifications/receive-webhooks)
+(`Cko-Signature`, hex HMAC-SHA256 of the body), read 2026-11-21.
+
+## Tests
+
+`paymentSuite` and the driver's own checks run against a fake of the API on a local HTTP server
+(`vitestKit.useHttpServer` of `@leyyo/test`) through `@leyyo/http-fetch`; the notifications are
+signed in the test the way Checkout.com signs them. No test reaches the network.
+
+`test/live.test.ts` opens a Hosted Payments Page in the sandbox when the key and the processing
+channel are set, and is skipped otherwise. It refuses to run with a key that is not a sandbox key
+(`sk_sbox_...`), so it never moves real money, and it prints no value:
+
+```sh
+PAYMENT_CHECKOUTCOM_SECRET_KEY=<a sandbox secret key, sk_sbox_...> \
+PAYMENT_CHECKOUTCOM_PROCESSING_CHANNEL_ID=<pc_...> \
+PAYMENT_CHECKOUTCOM_PREFIX=<the account's prefix> \
+npx vitest run test/live.test.ts
+```

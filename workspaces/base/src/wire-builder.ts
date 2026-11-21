@@ -1,0 +1,367 @@
+import { randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
+import { PaymentInvalidError } from './payment-invalid.error.ts';
+import { paymentCurrencyTool } from './payment-currency.tool.ts';
+import { PaymentCaptureModeItems } from './payment-capture-mode.ts';
+import type {
+  PaymentAmount,
+  PaymentCancelRequest,
+  PaymentCaptureRequest,
+  PaymentCheckoutRequest,
+  PaymentCreateRequest,
+  PaymentCustomer,
+  PaymentItem,
+  PaymentNotification,
+  PaymentOrder,
+  PaymentRefundRequest,
+  WireAmount,
+  WireCancel,
+  WireCapture,
+  WireCheckout,
+  WireCreate,
+  WireItem,
+  WireNotification,
+  WireOrder,
+  WireRefund,
+} from './request.ts';
+
+/** Control characters (C0, DEL, C1); none in a text sent to a provider. */
+// eslint-disable-next-line no-control-regex -- the control characters are what it finds
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+const IDEMPOTENCY_KEY = /^[A-Za-z0-9._:-]{1,64}$/;
+/** A provider's id: it goes into a path, so no `/`, `?`, `#`, `%` or space. */
+const PAYMENT_ID = /^[A-Za-z0-9._:=~+-]{1,255}$/;
+const METADATA_KEY = /^[A-Za-z0-9_.-]{1,40}$/;
+const LOCALE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const E164 = /^\+[1-9]\d{6,14}$/;
+const COUNTRY = /^[A-Z]{2}$/;
+const MAX_METADATA = 50;
+const MAX_TEXT = 500;
+const MAX_REFERENCE = 64;
+const MAX_ITEMS = 100;
+/** The largest notification body the base reads: 1 MiB. */
+const MAX_NOTIFICATION_BYTES = 1024 * 1024;
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/** Checks a request and builds what drivers get; every check throws `PaymentInvalidError`. */
+interface WireBuilder {
+  create(request: PaymentCreateRequest, connection: string): WireCreate;
+  checkout(request: PaymentCheckoutRequest, connection: string): WireCheckout;
+  capture(request: PaymentCaptureRequest, connection: string): WireCapture;
+  cancel(request: PaymentCancelRequest, connection: string): WireCancel;
+  refund(request: PaymentRefundRequest, connection: string): WireRefund;
+  paymentId(id: unknown, connection: string, op: string): string;
+  notification(notification: PaymentNotification, connection: string): WireNotification;
+  amount(amount: PaymentAmount, connection: string, op: string, field?: string): WireAmount;
+}
+
+class WireBuilderImpl implements WireBuilder {
+  create(request: PaymentCreateRequest, connection: string): WireCreate {
+    const order = this._order(request, connection, 'create');
+    const { paymentMethod } = request;
+    if (paymentMethod !== undefined && !this._isText(paymentMethod, 255)) {
+      this._refuse(connection, 'create', 'payment-method');
+    }
+    return paymentMethod === undefined ? order : { ...order, paymentMethod };
+  }
+
+  checkout(request: PaymentCheckoutRequest, connection: string): WireCheckout {
+    const order = this._order(request, connection, 'checkout');
+    const { returnUrl, expiresAt } = request;
+    if (order.returnUrl === undefined || returnUrl === '') {
+      this._refuse(connection, 'checkout', 'return-url');
+    }
+    if (
+      expiresAt !== undefined &&
+      (!(expiresAt instanceof Date) || !(expiresAt.getTime() > Date.now()))
+    ) {
+      this._refuse(connection, 'checkout', 'expires-at');
+    }
+    return {
+      ...order,
+      returnUrl: order.returnUrl,
+      ...(expiresAt === undefined ? {} : { expiresAt }),
+    };
+  }
+
+  capture(request: PaymentCaptureRequest, connection: string): WireCapture {
+    return {
+      idempotencyKey: this._key(request.idempotencyKey, connection, 'capture'),
+      paymentId: this.paymentId(request.paymentId, connection, 'capture'),
+      ...(request.amount === undefined
+        ? {}
+        : { amount: this.amount(request.amount, connection, 'capture') }),
+    };
+  }
+
+  cancel(request: PaymentCancelRequest, connection: string): WireCancel {
+    return {
+      idempotencyKey: this._key(request.idempotencyKey, connection, 'cancel'),
+      paymentId: this.paymentId(request.paymentId, connection, 'cancel'),
+    };
+  }
+
+  refund(request: PaymentRefundRequest, connection: string): WireRefund {
+    const { reason, reference } = request;
+    if (reason !== undefined && !this._isText(reason, MAX_TEXT)) {
+      this._refuse(connection, 'refund', 'reason');
+    }
+    if (reference !== undefined && !this._isText(reference, MAX_REFERENCE)) {
+      this._refuse(connection, 'refund', 'reference');
+    }
+    return {
+      idempotencyKey: this._key(request.idempotencyKey, connection, 'refund'),
+      paymentId: this.paymentId(request.paymentId, connection, 'refund'),
+      ...(request.amount === undefined
+        ? {}
+        : { amount: this.amount(request.amount, connection, 'refund') }),
+      ...(reason === undefined ? {} : { reason }),
+      ...(reference === undefined ? {} : { reference }),
+    };
+  }
+
+  paymentId(id: unknown, connection: string, op: string): string {
+    if (typeof id !== 'string' || !PAYMENT_ID.test(id)) {
+      this._refuse(connection, op, 'payment-id');
+    }
+    return id;
+  }
+
+  notification(notification: PaymentNotification, connection: string): WireNotification {
+    const { headers, body } = notification as Partial<PaymentNotification>;
+    const bytes =
+      typeof body === 'string'
+        ? Buffer.from(body, 'utf8')
+        : body instanceof Uint8Array
+          ? Buffer.from(body.buffer, body.byteOffset, body.byteLength)
+          : undefined;
+    if (
+      bytes === undefined ||
+      bytes.length === 0 ||
+      bytes.length > MAX_NOTIFICATION_BYTES ||
+      typeof headers !== 'object'
+    ) {
+      this._refuse(connection, 'verify', 'notification');
+    }
+    const lower: Record<string, string> = {};
+    for (const [name, value] of Object.entries(headers)) {
+      const first = typeof value === 'string' ? value : value?.[0];
+      if (first !== undefined) {
+        lower[name.toLowerCase()] = first;
+      }
+    }
+    return { headers: lower, text: bytes.toString('utf8'), bytes };
+  }
+
+  amount(amount: PaymentAmount, connection: string, op: string, field = 'amount'): WireAmount {
+    const { value, currency } = amount as Partial<PaymentAmount>;
+    if (typeof currency !== 'string' || !paymentCurrencyTool.isKnown(currency)) {
+      this._refuse(connection, op, 'currency');
+    }
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
+      this._refuse(connection, op, field);
+    }
+    return this._wireAmount(value, currency);
+  }
+
+  /** The checks every order shares. */
+  private _order(order: PaymentOrder, connection: string, op: string): WireOrder {
+    const amount = this.amount(order.amount, connection, op);
+    const { reference, description, customer, items, metadata, capture, locale } = order;
+    if (typeof reference !== 'string' || !this._isText(reference, MAX_REFERENCE)) {
+      this._refuse(connection, op, 'reference');
+    }
+    if (description !== undefined && !this._isText(description, MAX_TEXT)) {
+      this._refuse(connection, op, 'description');
+    }
+    if (customer !== undefined) {
+      this._checkCustomer(customer, connection, op);
+    }
+    if (metadata !== undefined) {
+      this._checkMetadata(metadata, connection, op);
+    }
+    if (
+      capture !== undefined &&
+      !(PaymentCaptureModeItems as readonly string[]).includes(capture)
+    ) {
+      this._refuse(connection, op, 'capture');
+    }
+    if (locale !== undefined && !LOCALE.test(locale)) {
+      this._refuse(connection, op, 'locale');
+    }
+    const returnUrl = this._url(order.returnUrl, connection, op, 'return-url');
+    const cancelUrl = this._url(order.cancelUrl, connection, op, 'cancel-url');
+    const wireItems =
+      items === undefined
+        ? [
+            this._itemOf(
+              { name: description ?? reference, quantity: 1, unitAmount: amount.value },
+              amount,
+            ),
+          ]
+        : this._items(items, amount, connection, op);
+    return {
+      idempotencyKey: this._key(order.idempotencyKey, connection, op),
+      amount,
+      reference,
+      ...(description === undefined ? {} : { description }),
+      ...(customer === undefined ? {} : { customer }),
+      items: wireItems,
+      hasItems: items !== undefined,
+      ...(returnUrl === undefined ? {} : { returnUrl }),
+      ...(cancelUrl === undefined ? {} : { cancelUrl }),
+      ...(metadata === undefined ? {} : { metadata }),
+      capture: capture ?? 'automatic',
+      ...(locale === undefined ? {} : { locale }),
+    };
+  }
+
+  /** The items, checked: each one valid, at most `MAX_ITEMS`, adding up to the amount. */
+  private _items(
+    items: readonly PaymentItem[],
+    amount: WireAmount,
+    connection: string,
+    op: string,
+  ): WireItem[] {
+    if (!Array.isArray(items) || items.length === 0 || items.length > MAX_ITEMS) {
+      this._refuse(connection, op, 'items');
+    }
+    let sum = 0;
+    const result: WireItem[] = [];
+    for (const item of items as readonly Partial<PaymentItem>[]) {
+      const { name, quantity, unitAmount, id } = item;
+      if (
+        typeof name !== 'string' ||
+        !this._isText(name, 250) ||
+        (id !== undefined && !this._isText(id, 64)) ||
+        typeof quantity !== 'number' ||
+        !Number.isSafeInteger(quantity) ||
+        quantity < 1 ||
+        typeof unitAmount !== 'number' ||
+        !Number.isSafeInteger(unitAmount) ||
+        unitAmount < 0 ||
+        !Number.isSafeInteger(quantity * unitAmount)
+      ) {
+        this._refuse(connection, op, 'items');
+      }
+      sum += quantity * unitAmount;
+      result.push(
+        this._itemOf({ name, quantity, unitAmount, ...(id === undefined ? {} : { id }) }, amount),
+      );
+    }
+    if (sum !== amount.value) {
+      this._refuse(connection, op, 'items');
+    }
+    return result;
+  }
+
+  private _itemOf(item: PaymentItem, amount: WireAmount): WireItem {
+    return {
+      ...(item.id === undefined ? {} : { id: item.id }),
+      name: item.name,
+      quantity: item.quantity,
+      unitAmount: this._wireAmount(item.unitAmount, amount.currency),
+      total: this._wireAmount(item.quantity * item.unitAmount, amount.currency),
+    };
+  }
+
+  private _wireAmount(value: number, currency: string): WireAmount {
+    const exponent = paymentCurrencyTool.findExponent(currency) ?? 2;
+    return { value, currency, exponent, decimal: paymentCurrencyTool.toDecimal(value, currency) };
+  }
+
+  private _checkCustomer(customer: PaymentCustomer, connection: string, op: string): void {
+    const { id, email, name, phone, ip, nationalId, address } = customer;
+    const isValid =
+      (id === undefined || this._isText(id, 64)) &&
+      (email === undefined || (EMAIL.test(email) && email.length <= 254)) &&
+      (name === undefined || this._isText(name, 200)) &&
+      (phone === undefined || E164.test(phone)) &&
+      (ip === undefined || isIP(ip) !== 0) &&
+      (nationalId === undefined || this._isText(nationalId, 32)) &&
+      (address === undefined ||
+        (this._isText(address.line, 250) &&
+          this._isText(address.city, 100) &&
+          COUNTRY.test(address.country) &&
+          (address.postalCode === undefined || this._isText(address.postalCode, 20))));
+    if (!isValid) {
+      this._refuse(connection, op, 'customer');
+    }
+  }
+
+  private _checkMetadata(
+    metadata: Readonly<Record<string, string>>,
+    connection: string,
+    op: string,
+  ): void {
+    const entries = Object.entries(metadata);
+    const isValid =
+      entries.length <= MAX_METADATA &&
+      entries.every(
+        ([key, value]) =>
+          METADATA_KEY.test(key) &&
+          typeof value === 'string' &&
+          value.length <= MAX_TEXT &&
+          !CONTROL.test(value),
+      );
+    if (!isValid) {
+      this._refuse(connection, op, 'metadata');
+    }
+  }
+
+  /** An absolute `https` URL, or `http` of a local host; `undefined` stays. */
+  private _url(
+    url: string | undefined,
+    connection: string,
+    op: string,
+    field: string,
+  ): string | undefined {
+    if (url === undefined) {
+      return undefined;
+    }
+    let parsed: URL | undefined;
+    try {
+      parsed = new URL(url);
+    } catch {
+      parsed = undefined;
+    }
+    const isValid =
+      parsed?.username === '' &&
+      parsed.password === '' &&
+      (parsed.protocol === 'https:' ||
+        (parsed.protocol === 'http:' && LOCAL_HOSTS.has(parsed.hostname)));
+    if (!isValid) {
+      this._refuse(connection, op, field);
+    }
+    return url;
+  }
+
+  /** The given key, checked, or a new UUID. */
+  private _key(key: string | undefined, connection: string, op: string): string {
+    if (key === undefined) {
+      return randomUUID();
+    }
+    if (!IDEMPOTENCY_KEY.test(key)) {
+      this._refuse(connection, op, 'idempotency-key');
+    }
+    return key;
+  }
+
+  /** A text of 1 to `max` characters, not only spaces, without control characters. */
+  private _isText(value: unknown, max: number): value is string {
+    return (
+      typeof value === 'string' &&
+      value.trim() !== '' &&
+      value.length <= max &&
+      !CONTROL.test(value)
+    );
+  }
+
+  private _refuse(connection: string, op: string, field: string): never {
+    throw new PaymentInvalidError({ connection, op, field });
+  }
+}
+
+/** The checks of the requests. */
+export const wireBuilder: WireBuilder = new WireBuilderImpl();

@@ -1,0 +1,96 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+                                                                  ░██
+                                                                  ░██
+░████████  ░██████ ░██    ░██░█████████████  ░███████ ░████████░████████
+░██    ░██      ░██░██    ░██░██   ░██   ░██░██    ░██░██    ░██  ░██
+░██    ░██ ░███████░██    ░██░██   ░██   ░██░█████████░██    ░██  ░██
+░███   ░██░██   ░██░██   ░███░██   ░██   ░██░██       ░██    ░██  ░██
+░██░█████  ░█████░██░█████░██░██   ░██   ░██ ░███████ ░██    ░██   ░████
+░██                       ░██
+░██                 ░███████
+
+░█████████████  ░███████ ░████████  ░███████
+░██   ░██   ░██░██    ░██░██    ░██░██    ░██
+░██   ░██   ░██░██    ░██░██    ░██░██    ░██
+░██   ░██   ░██░██    ░██░██    ░██░██    ░██
+░██   ░██   ░██ ░███████ ░██    ░██ ░███████
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
+# @leyyo/payment-mono
+
+Payment providers of the Leyyo platform for Node.js: one-off payments, hosted checkouts, refunds
+and verified webhooks of the global and regional payment gateways, as named connections in the DI
+layer. The platform never takes a card number: a payment is made on the provider's hosted page or
+with a token its browser component made.
+
+Workspaces (each versions on its own):
+
+| Folder                   | Package                      | What it has                                                                                                                                                   |
+| ------------------------ | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `workspaces/base`        | `@leyyo/payment`             | `PaymentBase`, the setup, pool, host, request checks, ISO 4217 amounts, webhook helpers, errors, metrics; `PaymentMemory` and `paymentSuite` under `/testing` |
+| `workspaces/stripe`      | `@leyyo/payment-stripe`      | `PaymentStripe`: PaymentIntents, Checkout Sessions, Refunds, `Stripe-Signature`                                                                               |
+| `workspaces/adyen`       | `@leyyo/payment-adyen`       | `PaymentAdyen`: Checkout API v72 sessions, payments, captures, refunds, HMAC notifications                                                                    |
+| `workspaces/paypal`      | `@leyyo/payment-paypal`      | `PaymentPaypal`: Orders v2 with an OAuth token, captures, voids, refunds, verified webhooks                                                                   |
+| `workspaces/checkoutcom` | `@leyyo/payment-checkoutcom` | `PaymentCheckoutcom`: Payments, the Hosted Payments Page, `Cko-Signature`                                                                                     |
+| `workspaces/mollie`      | `@leyyo/payment-mollie`      | `PaymentMollie`: the Payments API v2, its hosted checkout, captures, refunds, webhooks                                                                        |
+| `workspaces/square`      | `@leyyo/payment-square`      | `PaymentSquare`: Payments, payment links, refunds, HMAC webhooks                                                                                              |
+| `workspaces/braintree`   | `@leyyo/payment-braintree`   | `PaymentBraintree`: the GraphQL API for charges, captures, voids, refunds                                                                                     |
+| `workspaces/razorpay`    | `@leyyo/payment-razorpay`    | `PaymentRazorpay`: Payment Links, payments, captures, refunds, signed webhooks                                                                                |
+| `workspaces/mercadopago` | `@leyyo/payment-mercadopago` | `PaymentMercadopago`: Checkout Pro preferences, payments, refunds, `x-signature`                                                                              |
+| `workspaces/paytr`       | `@leyyo/payment-paytr`       | `PaymentPaytr`: the iFrame API, status queries, refunds, hashed callbacks                                                                                     |
+| `workspaces/craftgate`   | `@leyyo/payment-craftgate`   | `PaymentCraftgate`: the checkout form, stored-card payments, post-auth, refunds, signed webhooks                                                              |
+| `workspaces/paddle`      | `@leyyo/payment-paddle`      | `PaymentPaddle`: one-off Billing transactions with Paddle Checkout, adjustments, `Paddle-Signature`                                                           |
+
+Every driver goes through `HttpClient` of `@leyyo/http`; none uses a vendor SDK.
+
+## Operations of the drivers
+
+`✓` the driver has it; `·` it does not (`PaymentUnsupportedError` before any call; the driver's
+README says why).
+
+| Driver       | create | checkout | get | capture | partial capture | cancel | refund | partial refund | verify |
+| ------------ | :----: | :------: | :-: | :-----: | :-------------: | :----: | :----: | :------------: | :----: |
+| Stripe       |   ✓    |    ✓     |  ✓  |    ✓    |        ✓        |   ✓    |   ✓    |       ✓        |   ✓    |
+| Adyen        |   ✓    |    ✓     |  ·  |    ✓    |        ✓        |   ·    |   ✓    |       ✓        |   ✓    |
+| PayPal       |   ·    |    ✓     |  ✓  |    ✓    |        ✓        |   ✓    |   ✓    |       ✓        |   ✓    |
+| Checkout.com |   ✓    |    ✓     |  ✓  |    ✓    |        ✓        |   ✓    |   ✓    |       ✓        |   ✓    |
+| Mollie       |   ✓    |    ✓     |  ✓  |    ✓    |        ✓        |   ✓    |   ✓    |       ✓        |   ✓    |
+| Square       |   ✓    |    ✓     |  ✓  |    ✓    |        ·        |   ✓    |   ✓    |       ✓        |   ✓    |
+| Braintree    |   ✓    |    ·     |  ✓  |    ✓    |        ✓        |   ✓    |   ✓    |       ✓        |   ·    |
+| Razorpay     |   ·    |    ✓     |  ✓  |    ✓    |        ·        |   ·    |   ✓    |       ✓        |   ✓    |
+| Mercado Pago |   ✓    |    ✓     |  ✓  |    ✓    |        ✓        |   ✓    |   ✓    |       ✓        |   ✓    |
+| PayTR        |   ·    |    ✓     |  ✓  |    ·    |        ·        |   ·    |   ✓    |       ✓        |   ✓    |
+| Craftgate    |   ✓    |    ✓     |  ✓  |    ✓    |        ✓        |   ✓    |   ✓    |       ✓        |   ✓    |
+| Paddle       |   ·    |    ✓     |  ✓  |    ·    |        ·        |   ✓    |   ✓    |       ✓        |   ✓    |
+
+The decisions of the base and of each driver are in `docs/design.md`; the providers without a
+driver (iyzico, Amazon Pay, WeChat Pay, Alipay+, the Turkish banks' virtual POS), the later phases
+(subscriptions, payouts, marketplaces, disputes, saved cards) and the open work are in
+`docs/todo.md`.
+
+## Apple Pay and Google Pay
+
+They are methods of the gateways, not drivers (`docs/design.md` decision 13):
+
+- Turn them on at the gateway (Stripe's payment methods, Adyen's Customer Area, Checkout.com,
+  Braintree's Control Panel, Square, Mollie). The hosted pages (`checkout`) show them then.
+- Apple Pay on the web needs every domain that shows it registered with the gateway: serve the
+  gateway's file at `/.well-known/apple-developer-merchantid-domain-association`. The gateway's
+  Apple merchant id is used unless the merchant brings its own certificate.
+- Google Pay needs the gateway's `gateway` and `gatewayMerchantId` in its tokenization spec when
+  the application runs Google Pay's script itself, and the approval of the Google Pay & Wallet
+  Console for production.
+- On the server the wallet's token is the gateway's payment-method token (a Stripe `pm_...`, a
+  Braintree nonce, a Square source id), which `create({ paymentMethod })` takes. The platform
+  never decrypts a wallet token.
+
+## Commands
+
+- `npm run check`: types, lint, format, unused code (knip) and tests; it must pass before a commit.
+- `npm run fix`: formats and fixes what lint can.
+- `leyyo commit "<message>"`, `leyyo publish`: the global leyyo CLI (`npm i -g @leyyo/cli-runner`).
+- `leyyo generate <kind> <Name>` (`leyyo g`): new files of the leyyo kinds; `leyyo generate help`.

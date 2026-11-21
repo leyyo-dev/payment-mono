@@ -1,0 +1,120 @@
+import type { HookSet } from '@leyyo/core';
+import {
+  PaymentBase,
+  PaymentSetup,
+  PaymentUnavailableError,
+  type Payment,
+  type PaymentCheckout,
+  type PaymentErrorClass,
+  type PaymentFeature,
+  type PaymentHook,
+  type PaymentOptions,
+  type PaymentSettings,
+  type WireCheckout,
+  type WireCreate,
+} from '@leyyo/payment';
+
+/** A fake client: what it got, the signals it was given, and what the next call does. */
+export interface FakeClient {
+  readonly wires: (WireCreate | WireCheckout)[];
+  readonly signals: AbortSignal[];
+  /** The next call throws it. */
+  next?: Error | undefined;
+  /** The next call waits for it. */
+  gate?: Promise<void> | undefined;
+  pings: number;
+  isClosed: boolean;
+}
+
+/** An error of the fake library: an HTTP status, or a socket code of Node. */
+export type FakeLibraryError = Error & { readonly status?: number; readonly code?: string };
+
+/** A new error of the fake library (tests may create native errors, never extend them). */
+export function fakeLibraryError(given: { status?: number; code?: string }): FakeLibraryError {
+  return Object.assign(new Error('fake'), given);
+}
+
+/** The setup of `FakePayment`. */
+export class FakeSetup extends PaymentSetup<FakePayment, PaymentOptions> {}
+
+/**
+ * A payment driver over the fake client with only `create` and `checkout` (and `cancel` listed
+ * without its method), mapped like an HTTP driver, for the tests of the base.
+ */
+export class FakePayment extends PaymentBase<FakeClient> {
+  readonly features: readonly PaymentFeature[] = ['create', 'checkout', 'cancel'];
+
+  static create(name?: string): FakeSetup {
+    return new FakeSetup(
+      name,
+      (settings, n, _library, hooks) => new FakePayment(n, settings, hooks),
+      undefined,
+    );
+  }
+
+  protected constructor(
+    name: string,
+    settings: PaymentSettings<PaymentOptions, PaymentOptions>,
+    hooks: HookSet<PaymentHook> | undefined,
+  ) {
+    super('fake', name, settings, undefined, hooks);
+  }
+
+  protected open(): Promise<FakeClient> {
+    return Promise.resolve({ wires: [], signals: [], pings: 0, isClosed: false });
+  }
+
+  protected disconnect(native: FakeClient): Promise<void> {
+    native.isClosed = true;
+    return Promise.resolve();
+  }
+
+  protected override pingServer(native: FakeClient): Promise<void> {
+    native.pings++;
+    return Promise.resolve();
+  }
+
+  protected override async createPayment(
+    native: FakeClient,
+    wire: WireCreate,
+    signal: AbortSignal,
+  ): Promise<Payment> {
+    await this._step(native, signal);
+    native.wires.push(wire);
+    return {
+      id: `fake-${String(native.wires.length)}`,
+      status: 'succeeded',
+      providerStatus: 'paid',
+      amount: { value: wire.amount.value, currency: wire.amount.currency },
+    };
+  }
+
+  protected override async createCheckout(
+    native: FakeClient,
+    wire: WireCheckout,
+    signal: AbortSignal,
+  ): Promise<PaymentCheckout> {
+    await this._step(native, signal);
+    native.wires.push(wire);
+    return { id: `fake-${String(native.wires.length)}`, url: 'https://pay.fake.example/1' };
+  }
+
+  protected errorClassOf(e: unknown): PaymentErrorClass | undefined {
+    const { status, code } = e as FakeLibraryError;
+    if (this.isNetworkCode(code)) {
+      return PaymentUnavailableError;
+    }
+    return typeof status === 'number' ? this.classOfStatus(status) : undefined;
+  }
+
+  private async _step(native: FakeClient, signal: AbortSignal): Promise<void> {
+    native.signals.push(signal);
+    const { next, gate } = native;
+    native.next = undefined;
+    native.gate = undefined;
+    await gate;
+    if (next !== undefined) {
+      throw next;
+    }
+  }
+}

@@ -1,0 +1,258 @@
+import type { PaymentCaptureMode } from './payment-capture-mode.ts';
+
+/**
+ * An amount of money: `value` in the minor unit of `currency` (cents of `USD`, yen of `JPY`, fils
+ * of `KWD`), a positive safe integer, never a fraction; `currency` an ISO 4217 code (`EUR`).
+ * `{ value: 1050, currency: 'EUR' }` is 10.50 euros.
+ * @see ISO 4217
+ */
+export interface PaymentAmount {
+  /** The amount in the minor unit of the currency: a safe integer above 0. */
+  readonly value: number;
+  /** The ISO 4217 code of the currency, upper case: `EUR`, `TRY`, `JPY`. */
+  readonly currency: string;
+}
+
+/**
+ * The customer of a payment, as much as the provider needs: some take nothing, the Turkish
+ * gateways want the name, the e-mail, the phone, the address and the IP address of the buyer.
+ * Personal data: never logged, never in a metric, sent only to the provider of the connection.
+ */
+export interface PaymentCustomer {
+  /** The application's own id of the customer. */
+  readonly id?: string | undefined;
+  /** The e-mail address. */
+  readonly email?: string | undefined;
+  /** The full name. */
+  readonly name?: string | undefined;
+  /** The phone number in E.164 (`+12025550142`). */
+  readonly phone?: string | undefined;
+  /** The IP address the customer pays from (IPv4 or IPv6). */
+  readonly ip?: string | undefined;
+  /**
+   * The national id the provider asks for: the Turkish identity number (iyzico, Craftgate), the
+   * Brazilian CPF (Mercado Pago).
+   */
+  readonly nationalId?: string | undefined;
+  /** The billing address. */
+  readonly address?: PaymentAddress | undefined;
+}
+
+/** A billing address. */
+export interface PaymentAddress {
+  /** The street, the number and the rest, as one line. */
+  readonly line: string;
+  /** The city. */
+  readonly city: string;
+  /** The ISO 3166-1 alpha-2 code of the country, upper case (`TR`, `DE`). */
+  readonly country: string;
+  /** The postal code. */
+  readonly postalCode?: string | undefined;
+}
+
+/** A line of what is paid for, on a hosted page or in the provider's records. */
+export interface PaymentItem {
+  /** The application's own id of the product. */
+  readonly id?: string | undefined;
+  /** What it is, as the customer sees it. */
+  readonly name: string;
+  /** How many: a positive integer. */
+  readonly quantity: number;
+  /** The price of one, in the minor unit of the payment's currency: a safe integer, 0 or more. */
+  readonly unitAmount: number;
+}
+
+/** What every request that changes something carries. */
+export interface PaymentIdempotent {
+  /**
+   * The key that makes the call safe to repeat: the provider does the work once for a key and
+   * answers the first result again (`Idempotency-Key` of Stripe, `PayPal-Request-Id`, ...). One is
+   * generated when missing; give your own to repeat a call that timed out. 1 to 64 characters of
+   * letters, digits, `-`, `_`, `.` and `:`.
+   */
+  readonly idempotencyKey?: string | undefined;
+}
+
+/** What `create` and `checkout` share: the money, the order and the customer. */
+export interface PaymentOrder extends PaymentIdempotent {
+  /** How much, in minor units, and in which currency. */
+  readonly amount: PaymentAmount;
+  /**
+   * The application's own id of the order (an order number), kept by the provider and answered in
+   * its notifications: 1 to 64 characters, no control characters.
+   */
+  readonly reference: string;
+  /** What is paid for, as the customer sees it: at most 500 characters. */
+  readonly description?: string | undefined;
+  /** The customer. */
+  readonly customer?: PaymentCustomer | undefined;
+  /**
+   * The lines of what is paid for; their `quantity` times `unitAmount` adds up to the amount. A
+   * provider that needs lines (iyzico, PayTR, Mercado Pago, Craftgate) gets one line of the
+   * `description` (else the `reference`) when they are missing.
+   */
+  readonly items?: readonly PaymentItem[] | undefined;
+  /**
+   * Where the customer goes after paying (or after 3-D Secure): an absolute `https` URL (`http`
+   * only for a local host).
+   */
+  readonly returnUrl?: string | undefined;
+  /** Where the customer goes after giving up on a hosted page. */
+  readonly cancelUrl?: string | undefined;
+  /**
+   * Keys and values kept with the payment at the provider: at most 50 keys of 1 to 40 letters,
+   * digits, `_`, `-` and `.`, values of at most 500 characters. Never personal data or secrets.
+   */
+  readonly metadata?: Readonly<Record<string, string>> | undefined;
+  /** When the money is taken: `automatic` (the default) or `manual` (held until `capture`). */
+  readonly capture?: PaymentCaptureMode | undefined;
+  /** The language of the provider's pages, BCP 47 (`en`, `tr-TR`). */
+  readonly locale?: string | undefined;
+}
+
+/**
+ * A payment made on the server (`create`): a provider's token of the payment method (a Stripe
+ * `pm_...`, a Braintree nonce, a Square source id) that a component of the provider made in the
+ * browser, never a card number. Without one, the payment waits for the customer
+ * (`requires-action`).
+ */
+export interface PaymentCreateRequest extends PaymentOrder {
+  /** The provider's token or id of the payment method; never a card number or a CVC. */
+  readonly paymentMethod?: string | undefined;
+}
+
+/** A hosted page of the provider that takes the payment (`checkout`). */
+export interface PaymentCheckoutRequest extends PaymentOrder {
+  /** Where the customer goes after paying; required. */
+  readonly returnUrl: string;
+  /** When the page stops taking the payment; the provider's default when missing. */
+  readonly expiresAt?: Date | undefined;
+}
+
+/** A capture of an authorized payment. */
+export interface PaymentCaptureRequest extends PaymentIdempotent {
+  /** The provider's id of the payment. */
+  readonly paymentId: string;
+  /**
+   * How much to take, at most what was authorized; all of it when missing. A driver without
+   * `partial-capture` takes no amount.
+   */
+  readonly amount?: PaymentAmount | undefined;
+}
+
+/** A cancel (void) of a payment whose money was not taken. */
+export interface PaymentCancelRequest extends PaymentIdempotent {
+  /** The provider's id of the payment. */
+  readonly paymentId: string;
+}
+
+/** A refund of a payment, in full or in part; a payment may have several. */
+export interface PaymentRefundRequest extends PaymentIdempotent {
+  /** The provider's id of the payment. */
+  readonly paymentId: string;
+  /**
+   * How much to give back, at most what is left; all of it when missing. A driver without
+   * `partial-refund` takes no amount.
+   */
+  readonly amount?: PaymentAmount | undefined;
+  /** Why, as text for the provider's records: at most 500 characters. */
+  readonly reason?: string | undefined;
+  /** The application's own id of the refund: 1 to 64 characters. */
+  readonly reference?: string | undefined;
+}
+
+/**
+ * A notification (webhook) as it came: its headers and its body exactly as received, before any
+ * JSON parsing; a parsed and printed body no longer matches the signature.
+ */
+export interface PaymentNotification {
+  /** The headers of the request; names in any case, a value or a list. */
+  readonly headers: Readonly<Record<string, string | readonly string[] | undefined>>;
+  /** The raw body. */
+  readonly body: string | Uint8Array;
+}
+
+/** An amount as drivers get it, checked: the minor units and the decimal text of the currency. */
+export interface WireAmount extends PaymentAmount {
+  /** The digits after the point in the currency (ISO 4217): 2 for `EUR`, 0 for `JPY`. */
+  readonly exponent: number;
+  /** The amount as decimal text with `exponent` digits after a `.`: `10.50`, `1000`, `1.005`. */
+  readonly decimal: string;
+}
+
+/** An item as drivers get it: its unit price and its total as amounts. */
+export interface WireItem {
+  /** The application's own id of the product. */
+  readonly id?: string | undefined;
+  /** What it is. */
+  readonly name: string;
+  /** How many. */
+  readonly quantity: number;
+  /** The price of one. */
+  readonly unitAmount: WireAmount;
+  /** `quantity` times `unitAmount`. */
+  readonly total: WireAmount;
+}
+
+/** An order as drivers get it, checked: every field normalized, the items always there. */
+export interface WireOrder {
+  /** The idempotency key, given or generated. */
+  readonly idempotencyKey: string;
+  readonly amount: WireAmount;
+  readonly reference: string;
+  readonly description?: string | undefined;
+  readonly customer?: PaymentCustomer | undefined;
+  /** The given items, or one item of the description (else the reference) and the amount. */
+  readonly items: readonly WireItem[];
+  /** Whether the request gave the items itself. */
+  readonly hasItems: boolean;
+  readonly returnUrl?: string | undefined;
+  readonly cancelUrl?: string | undefined;
+  readonly metadata?: Readonly<Record<string, string>> | undefined;
+  /** `automatic` when the request gave none. */
+  readonly capture: PaymentCaptureMode;
+  readonly locale?: string | undefined;
+}
+
+/** A `create` as drivers get it. */
+export interface WireCreate extends WireOrder {
+  readonly paymentMethod?: string | undefined;
+}
+
+/** A `checkout` as drivers get it. */
+export interface WireCheckout extends WireOrder {
+  readonly returnUrl: string;
+  readonly expiresAt?: Date | undefined;
+}
+
+/** A `capture` as drivers get it. */
+export interface WireCapture {
+  readonly idempotencyKey: string;
+  readonly paymentId: string;
+  readonly amount?: WireAmount | undefined;
+}
+
+/** A `cancel` as drivers get it. */
+export interface WireCancel {
+  readonly idempotencyKey: string;
+  readonly paymentId: string;
+}
+
+/** A `refund` as drivers get it. */
+export interface WireRefund {
+  readonly idempotencyKey: string;
+  readonly paymentId: string;
+  readonly amount?: WireAmount | undefined;
+  readonly reason?: string | undefined;
+  readonly reference?: string | undefined;
+}
+
+/** A notification as drivers get it: the header names in lower case, the body as text and bytes. */
+export interface WireNotification {
+  /** The headers, names in lower case, the first value of a list. */
+  readonly headers: Readonly<Record<string, string>>;
+  /** The body as UTF-8 text. */
+  readonly text: string;
+  /** The body as bytes, as it came. */
+  readonly bytes: Buffer;
+}

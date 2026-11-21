@@ -1,0 +1,382 @@
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { provider } from '@leyyo/core';
+import { testMatch, testTool } from '@leyyo/core/testing';
+import {
+  PaymentAuthenticationError,
+  PaymentConflictError,
+  PaymentDeclinedError,
+  PaymentInvalidError,
+  PaymentNotFoundError,
+  PaymentProviderError,
+  PaymentQuotaError,
+  PaymentRejectedError,
+  PaymentSignatureError,
+  PaymentUnavailableError,
+  payments,
+  type PaymentErrorClass,
+} from '@leyyo/payment';
+import {
+  PAYMENT_STRIPE_BASE_URL,
+  PAYMENT_STRIPE_CONFIG,
+  PaymentStripe,
+  PaymentStripeConfig,
+  type PaymentStripeOptions,
+} from '@leyyo/payment-stripe';
+import { attachFetch, useFakeApi } from './fake-api.ts';
+import {
+  answerOf,
+  errorOf,
+  formOf,
+  intentOf,
+  KEYS,
+  notificationOf,
+  SUCCEEDED,
+} from './stripe-api.ts';
+
+const api = useFakeApi((request) => answerOf(request, api.delivered));
+
+afterEach(() => {
+  payments.$testReset();
+  provider.$testClear('http-client');
+  api.next.length = 0;
+});
+
+/** A Stripe connection to the fake, open. */
+async function connected(extra: Partial<PaymentStripeOptions> = {}): Promise<PaymentStripe> {
+  attachFetch();
+  const payment = PaymentStripe.configure({ ...KEYS, baseUrl: api.url(), ...extra }).attach();
+  await payment.connect();
+  return payment;
+}
+
+/** The requests made since `before`. */
+function since(before: number): ReturnType<typeof api.requests> {
+  return api.requests().slice(before);
+}
+
+describe('[3.1] requests', () => {
+  test('[3.1.1] a confirmed PaymentIntent: a form, the key as Bearer, the idempotency key', async () => {
+    const before = api.requests().length;
+    const payment = await connected({ apiVersion: '2026-10-28.clover' });
+    // No call at connect.
+    assert.equal(api.requests().length, before);
+    const made = await payment.create({
+      amount: { value: 1050, currency: 'EUR' },
+      reference: 'R-1001',
+      description: 'Bike rental',
+      metadata: { channel: 'web' },
+      capture: 'manual',
+      paymentMethod: 'pm_card_visa',
+      idempotencyKey: 'order-1001',
+      customer: { email: 'rider@velo.example' },
+    });
+    const [request] = since(before);
+    assert.equal(request?.method, 'POST');
+    assert.equal(request.path, '/v1/payment_intents');
+    assert.equal(request.headers.authorization, 'Bearer sk_test_velo');
+    assert.equal(request.headers['idempotency-key'], 'order-1001');
+    assert.equal(request.headers['stripe-version'], '2026-10-28.clover');
+    assert.equal(request.headers['correlation-id'], undefined);
+    testMatch.same(formOf(request), {
+      amount: '1050',
+      currency: 'eur',
+      description: 'Bike rental',
+      'metadata[channel]': 'web',
+      'metadata[reference]': 'R-1001',
+      capture_method: 'manual',
+      payment_method: 'pm_card_visa',
+      confirm: 'true',
+      'automatic_payment_methods[enabled]': 'true',
+      'automatic_payment_methods[allow_redirects]': 'never',
+      'expand[0]': 'latest_charge',
+    });
+    testMatch.like(made, { status: 'succeeded', amount: { value: 1050, currency: 'EUR' } });
+  });
+
+  test('[3.1.2] a Checkout Session with its lines, pages and expiry', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const expiresAt = new Date(Date.now() + 2 * 60 * 60 * 1000);
+    const checkout = await payment.checkout({
+      amount: { value: 3500, currency: 'JPY' },
+      reference: 'R-1002',
+      returnUrl: 'https://velo.example/done',
+      cancelUrl: 'https://velo.example/cancel',
+      customer: { email: 'rider@velo.example' },
+      locale: 'ja',
+      expiresAt,
+      items: [
+        { name: 'City bike', quantity: 2, unitAmount: 1500 },
+        { name: 'Helmet', quantity: 1, unitAmount: 500 },
+      ],
+    });
+    const [request] = since(before);
+    assert.equal(request?.path, '/v1/checkout/sessions');
+    testMatch.like(formOf(request), {
+      mode: 'payment',
+      success_url: 'https://velo.example/done',
+      cancel_url: 'https://velo.example/cancel',
+      client_reference_id: 'R-1002',
+      customer_email: 'rider@velo.example',
+      locale: 'ja',
+      expires_at: String(Math.floor(expiresAt.getTime() / 1000)),
+      'line_items[0][quantity]': '2',
+      'line_items[0][price_data][currency]': 'jpy',
+      'line_items[0][price_data][unit_amount]': '1500',
+      'line_items[0][price_data][product_data][name]': 'City bike',
+      'line_items[1][price_data][unit_amount]': '500',
+      'payment_intent_data[metadata][reference]': 'R-1002',
+    });
+    assert.ok(checkout.url.startsWith('https://checkout.stripe.com/'));
+    assert.ok(checkout.expiresAt instanceof Date);
+  });
+
+  test("[3.1.3] Stripe's own digits: ISK times 100, MGA without decimals, three decimals end in 0", async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    await payment.create({ amount: { value: 500, currency: 'ISK' }, reference: 'R-1' });
+    await payment.create({ amount: { value: 50000, currency: 'MGA' }, reference: 'R-2' });
+    const [isk, mga] = since(before).map((r) => formOf(r)['amount']);
+    assert.equal(since(before).length, 2);
+    assert.equal(isk, '50000');
+    assert.equal(mga, '500');
+    for (const amount of [
+      { value: 50001, currency: 'MGA' },
+      { value: 1005, currency: 'KWD' },
+    ]) {
+      const e = await testTool.rejectionOf(payment.create({ amount, reference: 'R-3' }));
+      assert.ok(e instanceof PaymentInvalidError);
+      assert.equal(e.params['field'], 'amount');
+    }
+  });
+
+  test('[3.1.4] get, a partial capture, cancel and a refund with its texts in metadata', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    testMatch.like(await payment.get('pi_7'), { id: 'pi_7', status: 'authorized' });
+    await payment.capture({ paymentId: 'pi_7', amount: { value: 900, currency: 'EUR' } });
+    testMatch.like(await payment.cancel({ paymentId: 'pi_8' }), { status: 'canceled' });
+    const refund = await payment.refund({
+      paymentId: 'pi_7',
+      amount: { value: 300, currency: 'EUR' },
+      reason: 'damaged bike',
+      reference: 'RF-1',
+    });
+    const [get, capture, cancel, refunded] = since(before);
+    assert.equal(get?.method, 'GET');
+    assert.equal(get.url, '/v1/payment_intents/pi_7?expand%5B%5D=latest_charge');
+    assert.equal(capture?.path, '/v1/payment_intents/pi_7/capture');
+    assert.equal(formOf(capture)['amount_to_capture'], '900');
+    assert.equal(cancel?.path, '/v1/payment_intents/pi_8/cancel');
+    assert.ok(refunded !== undefined);
+    testMatch.same(formOf(refunded), {
+      payment_intent: 'pi_7',
+      amount: '300',
+      'metadata[reason]': 'damaged bike',
+      'metadata[reference]': 'RF-1',
+    });
+    testMatch.like(refund, { status: 'succeeded', amount: { value: 300, currency: 'EUR' } });
+    // Every call that changes something has its own key.
+    const keys = [capture, cancel, refunded].map((r) => r.headers['idempotency-key']);
+    assert.equal(new Set(keys).size, 3);
+  });
+
+  test('[3.1.5] statuses: an action, a failure, refunds of the latest charge', async () => {
+    const payment = await connected();
+    const cases: [ReturnType<typeof intentOf>, Record<string, unknown>][] = [
+      [
+        intentOf('pi_1', 'requires_action', {
+          next_action: { redirect_to_url: { url: 'https://hooks.stripe.com/3ds' } },
+        }),
+        {
+          status: 'requires-action',
+          action: { kind: 'redirect', url: 'https://hooks.stripe.com/3ds' },
+        },
+      ],
+      [
+        intentOf('pi_1', 'requires_payment_method'),
+        { status: 'requires-action', action: { kind: 'client' } },
+      ],
+      [
+        intentOf('pi_1', 'requires_payment_method', {
+          last_payment_error: { code: 'card_declined', decline_code: 'insufficient_funds' },
+        }),
+        { status: 'failed', failure: 'insufficient_funds' },
+      ],
+      [intentOf('pi_1', 'processing'), { status: 'pending' }],
+      [
+        intentOf('pi_1', 'succeeded', {
+          latest_charge: { amount_captured: 1050, amount_refunded: 50 },
+        }),
+        { status: 'partially-refunded', refundedAmount: { value: 50 } },
+      ],
+      [
+        intentOf('pi_1', 'succeeded', {
+          latest_charge: { amount_captured: 1050, amount_refunded: 1050 },
+        }),
+        { status: 'refunded' },
+      ],
+    ];
+    for (const [reply, expected] of cases) {
+      api.next.push(reply);
+      const read = await payment.get('pi_1');
+      assert.equal(read.id, 'pi_1');
+      testMatch.like(read, expected);
+    }
+  });
+
+  test('[3.1.6] refused before the call: a reference key of the metadata, a session too short', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const order = { amount: { value: 1050, currency: 'EUR' }, reference: 'R-1' };
+    const cases: [string, Promise<unknown>][] = [
+      ['metadata', payment.create({ ...order, metadata: { reference: 'x' } })],
+      [
+        'expires-at',
+        payment.checkout({
+          ...order,
+          returnUrl: 'https://velo.example/r',
+          expiresAt: new Date(Date.now() + 60_000),
+        }),
+      ],
+    ];
+    for (const [field, running] of cases) {
+      const e = await testTool.rejectionOf(running);
+      assert.ok(e instanceof PaymentInvalidError, `${field}: ${String(e)}`);
+      assert.equal(e.params['field'], field);
+    }
+    assert.equal(api.requests().length, before);
+  });
+});
+
+describe('[3.2] notifications', () => {
+  test('[3.2.1] a signed event of a PaymentIntent, of a session and of a refund', async () => {
+    const payment = await connected();
+    const [succeeded] = await payment.verify(notificationOf(SUCCEEDED));
+    testMatch.like(succeeded, {
+      id: 'evt_1',
+      type: 'payment_intent.succeeded',
+      paymentId: 'pi_1',
+      status: 'succeeded',
+      amount: { value: 1050, currency: 'EUR' },
+      reference: 'R-1001',
+    });
+    assert.equal(succeeded?.occurredAt?.getTime(), 1_700_000_000_000);
+    const [session] = await payment.verify(
+      notificationOf({
+        id: 'evt_2',
+        type: 'checkout.session.completed',
+        data: {
+          object: {
+            id: 'cs_1',
+            payment_intent: 'pi_2',
+            client_reference_id: 'R-1002',
+            amount_total: 3500,
+            currency: 'jpy',
+            payment_status: 'paid',
+          },
+        },
+      }),
+    );
+    testMatch.like(session, {
+      checkoutId: 'cs_1',
+      paymentId: 'pi_2',
+      reference: 'R-1002',
+      status: 'succeeded',
+      amount: { value: 3500, currency: 'JPY' },
+    });
+    const [refunded] = await payment.verify(
+      notificationOf({
+        id: 'evt_3',
+        type: 'charge.refunded',
+        data: {
+          object: {
+            payment_intent: 'pi_3',
+            amount: 1050,
+            amount_captured: 1050,
+            amount_refunded: 50,
+            currency: 'eur',
+          },
+        },
+      }),
+    );
+    testMatch.like(refunded, {
+      paymentId: 'pi_3',
+      status: 'partially-refunded',
+      amount: { value: 50 },
+    });
+  });
+
+  test('[3.2.2] a wrong secret, an old timestamp, a missing header and a rolled secret', async () => {
+    const payment = await connected();
+    const cases = [
+      notificationOf(SUCCEEDED, 'whsec_other'),
+      notificationOf(SUCCEEDED, KEYS.webhookSecret, Math.floor(Date.now() / 1000) - 600),
+      { headers: { 'stripe-signature': 't=1' }, body: '{}' },
+      { headers: {}, body: '{}' },
+    ];
+    for (const notification of cases) {
+      await assert.rejects(payment.verify(notification), PaymentSignatureError);
+    }
+    // During a roll Stripe signs with both secrets; one match is enough.
+    const old = notificationOf(SUCCEEDED, 'whsec_old');
+    const current = notificationOf(SUCCEEDED);
+    const header = `${String(current.headers['Stripe-Signature'])},${String(old.headers['Stripe-Signature']).split(',')[1] ?? ''}`;
+    const events = await payment.verify({
+      headers: { 'stripe-signature': header },
+      body: current.body,
+    });
+    assert.equal(events.length, 1);
+    const none = PaymentStripe.named('none')
+      .configure({ secretKey: KEYS.secretKey, baseUrl: api.url() })
+      .attach();
+    await none.connect();
+    assert.equal(
+      await testTool.rejectionCodeOf(none.verify(notificationOf(SUCCEEDED))),
+      'leyyo.payment.stripe.missing-webhook-secret',
+    );
+  });
+});
+
+describe('[3.3] errors', () => {
+  test('[3.3.1] the codes and types of Stripe first, then the status', async () => {
+    const payment = await connected();
+    const cases: [ReturnType<typeof errorOf>, PaymentErrorClass][] = [
+      [errorOf(401, 'invalid_request_error'), PaymentAuthenticationError],
+      [errorOf(402, 'card_error', 'card_declined'), PaymentDeclinedError],
+      [errorOf(404, 'invalid_request_error', 'resource_missing'), PaymentNotFoundError],
+      [errorOf(400, 'idempotency_error'), PaymentConflictError],
+      [errorOf(409, 'invalid_request_error'), PaymentConflictError],
+      [errorOf(429, 'invalid_request_error', 'lock_timeout'), PaymentQuotaError],
+      [errorOf(400, 'invalid_request_error', 'charge_already_refunded'), PaymentRejectedError],
+      [errorOf(500, 'api_error'), PaymentProviderError],
+      [errorOf(503, 'api_error'), PaymentUnavailableError],
+    ];
+    for (const [reply, cls] of cases) {
+      api.next.push(reply);
+      const e = await testTool.rejectionOf(payment.get('pi_1'));
+      assert.ok(e instanceof cls, `${String(reply.status)}: ${String(e)}`);
+    }
+    api.next.push({ status: 200, body: { object: 'payment_intent' } });
+    await assert.rejects(payment.get('pi_1'), PaymentProviderError);
+  });
+
+  test('[3.3.2] a server nothing listens on, and a publishable key', async () => {
+    const payment = await connected({ baseUrl: 'http://127.0.0.1:9' });
+    await assert.rejects(payment.get('pi_1'), PaymentUnavailableError);
+    const wrong = PaymentStripe.named('wrong').configure({ secretKey: 'pk_test_velo' }).attach();
+    assert.equal(
+      await testTool.rejectionCodeOf(wrong.connect()),
+      'leyyo.payment.stripe.missing-key',
+    );
+  });
+});
+
+describe('[3.4] package', () => {
+  test('[3.4.1] the config and the default address', () => {
+    assert.equal(PAYMENT_STRIPE_CONFIG, 'leyyo.payment.stripe.PaymentStripeConfig');
+    assert.equal(PAYMENT_STRIPE_BASE_URL, 'https://api.stripe.com');
+    assert.equal(typeof PaymentStripeConfig, 'function');
+  });
+});

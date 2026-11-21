@@ -1,0 +1,361 @@
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { provider } from '@leyyo/core';
+import { testMatch, testTool } from '@leyyo/core/testing';
+import {
+  PaymentAuthenticationError,
+  PaymentConflictError,
+  PaymentInvalidError,
+  PaymentNotFoundError,
+  PaymentProviderError,
+  PaymentQuotaError,
+  PaymentRejectedError,
+  PaymentSignatureError,
+  PaymentUnavailableError,
+  PaymentUnsupportedError,
+  payments,
+  type PaymentErrorClass,
+} from '@leyyo/payment';
+import {
+  PAYMENT_ADYEN_API_VERSION,
+  PAYMENT_ADYEN_CONFIG,
+  PAYMENT_ADYEN_TEST_URL,
+  PaymentAdyen,
+  PaymentAdyenConfig,
+  type PaymentAdyenOptions,
+} from '@leyyo/payment-adyen';
+import { attachFetch, useFakeApi } from './fake-api.ts';
+import {
+  answerOf,
+  CARD,
+  errorOf,
+  EXAMPLE_HMAC_KEY,
+  itemOf,
+  KEYS,
+  notificationOf,
+} from './adyen-api.ts';
+
+const api = useFakeApi((request) => answerOf(request, api.delivered));
+
+afterEach(() => {
+  payments.$testReset();
+  provider.$testClear('http-client');
+  api.next.length = 0;
+});
+
+/** An Adyen connection to the fake, open. */
+async function connected(extra: Partial<PaymentAdyenOptions> = {}): Promise<PaymentAdyen> {
+  attachFetch();
+  const payment = PaymentAdyen.configure({ ...KEYS, baseUrl: api.url(), ...extra }).attach();
+  await payment.connect();
+  return payment;
+}
+
+const ORDER = {
+  amount: { value: 1050, currency: 'EUR' },
+  reference: 'R-1001',
+  returnUrl: 'https://velo.example/done',
+};
+
+describe('[3.1] requests', () => {
+  test('[3.1.1] a payment of Drop-in: X-API-Key, the idempotency key, a manual capture', async () => {
+    const before = api.requests().length;
+    const payment = await connected();
+    assert.equal(api.requests().length, before);
+    const made = await payment.create({
+      ...ORDER,
+      customer: { email: 'rider@velo.example', ip: '192.0.2.10' },
+      metadata: { channel: 'web' },
+      locale: 'en-US',
+      capture: 'manual',
+      paymentMethod: CARD,
+      idempotencyKey: 'order-1001',
+    });
+    const [request] = api.requests().slice(before);
+    assert.equal(request?.path, `/${PAYMENT_ADYEN_API_VERSION}/payments`);
+    assert.equal(request.headers['x-api-key'], 'velo-api-key');
+    assert.equal(request.headers.authorization, undefined);
+    assert.equal(request.headers['idempotency-key'], 'order-1001');
+    testMatch.same(request.body, {
+      merchantAccount: 'VeloECOM',
+      amount: { value: 1050, currency: 'EUR' },
+      reference: 'R-1001',
+      shopperEmail: 'rider@velo.example',
+      shopperIP: '192.0.2.10',
+      shopperLocale: 'en-US',
+      metadata: { channel: 'web' },
+      paymentMethod: JSON.parse(CARD) as unknown,
+      returnUrl: 'https://velo.example/done',
+      channel: 'Web',
+      additionalData: { manualCapture: 'true' },
+    });
+    testMatch.like(made, { id: 'PSP1', status: 'authorized', reference: 'R-1001' });
+  });
+
+  test('[3.1.2] a session of Hosted Checkout with its lines', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const expiresAt = new Date(Date.now() + 2 * 3_600_000);
+    const checkout = await payment.checkout({
+      ...ORDER,
+      expiresAt,
+      items: [
+        { id: 'bike', name: 'City bike', quantity: 2, unitAmount: 300 },
+        { name: 'Helmet', quantity: 1, unitAmount: 450 },
+      ],
+    });
+    const [request] = api.requests().slice(before);
+    assert.equal(request?.path, '/v72/sessions');
+    testMatch.like(request.body, {
+      mode: 'hosted',
+      returnUrl: 'https://velo.example/done',
+      expiresAt: expiresAt.toISOString(),
+      lineItems: [
+        { id: 'bike', description: 'City bike', quantity: 2, amountIncludingTax: 300 },
+        { description: 'Helmet', quantity: 1, amountIncludingTax: 450 },
+      ],
+    });
+    assert.ok(checkout.url.startsWith('https://checkoutshopper-test.adyen.com/'));
+  });
+
+  test('[3.1.3] captures and refunds are received modifications with their amounts', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const captured = await payment.capture({
+      paymentId: 'PSP7',
+      amount: { value: 900, currency: 'EUR' },
+    });
+    const refund = await payment.refund({
+      paymentId: 'PSP7',
+      amount: { value: 300, currency: 'EUR' },
+      reference: 'RF-1',
+      reason: 'damaged bike',
+    });
+    const [capture, refunded] = api.requests().slice(before);
+    assert.equal(capture?.path, '/v72/payments/PSP7/captures');
+    testMatch.same(capture.body, {
+      merchantAccount: 'VeloECOM',
+      amount: { value: 900, currency: 'EUR' },
+    });
+    assert.equal(refunded?.path, '/v72/payments/PSP7/refunds');
+    testMatch.same(refunded.body, {
+      merchantAccount: 'VeloECOM',
+      amount: { value: 300, currency: 'EUR' },
+      reference: 'RF-1',
+    });
+    testMatch.like(captured, { id: 'PSP7', status: 'pending', providerStatus: 'received' });
+    testMatch.like(refund, { paymentId: 'PSP7', status: 'pending', amount: { value: 300 } });
+    await assert.rejects(payment.get('PSP7'), PaymentUnsupportedError);
+    await assert.rejects(payment.cancel({ paymentId: 'PSP7' }), PaymentUnsupportedError);
+  });
+
+  test("[3.1.4] Adyen's own digits: CLP and ISK times 100, IDR and CVE without decimals", async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    for (const amount of [
+      { value: 5000, currency: 'CLP' },
+      { value: 500, currency: 'ISK' },
+      { value: 150000, currency: 'IDR' },
+    ]) {
+      await payment.create({ ...ORDER, amount, paymentMethod: CARD });
+    }
+    const values = api
+      .requests()
+      .slice(before)
+      .map((r) => (r.body as { amount: { value: number } }).amount.value);
+    testMatch.same(values, [500000, 50000, 1500]);
+    const e = await testTool.rejectionOf(
+      payment.create({ ...ORDER, amount: { value: 150050, currency: 'IDR' }, paymentMethod: CARD }),
+    );
+    assert.ok(e instanceof PaymentInvalidError);
+    assert.equal(e.params['field'], 'amount');
+  });
+
+  test('[3.1.5] results: a redirect, a refusal, an action for Drop-in', async () => {
+    const payment = await connected();
+    const cases: [Record<string, unknown>, Record<string, unknown>][] = [
+      [
+        {
+          resultCode: 'RedirectShopper',
+          action: { type: 'redirect', method: 'GET', url: 'https://test.adyen.com/hpp/3d' },
+        },
+        {
+          status: 'requires-action',
+          action: { kind: 'redirect', url: 'https://test.adyen.com/hpp/3d' },
+        },
+      ],
+      [
+        { resultCode: 'IdentifyShopper', action: { type: 'threeDS2', token: 'x' } },
+        { status: 'requires-action', action: { kind: 'client' } },
+      ],
+      [
+        { resultCode: 'Refused', refusalReasonCode: '2' },
+        { status: 'failed', failure: '2' },
+      ],
+      [{ resultCode: 'Authorised' }, { status: 'succeeded' }],
+      [{ resultCode: 'Received' }, { status: 'pending' }],
+    ];
+    for (const [answer, expected] of cases) {
+      api.next.push({ status: 200, body: { pspReference: 'PSP9', ...answer } });
+      const made = await payment.create({ ...ORDER, paymentMethod: CARD });
+      assert.equal(made.id, 'PSP9');
+      testMatch.like(made, expected);
+    }
+  });
+
+  test('[3.1.6] refused before the call', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const raw = JSON.stringify({ type: 'scheme', number: '4111111111111111', cvc: '737' });
+    const cases: [string, Promise<unknown>][] = [
+      ['payment-method', payment.create({ ...ORDER, paymentMethod: raw })],
+      ['payment-method', payment.create({ ...ORDER, paymentMethod: 'pm_card_visa' })],
+      ['payment-method', payment.create(ORDER)],
+      [
+        'return-url',
+        payment.create({ amount: ORDER.amount, reference: 'R-1', paymentMethod: CARD }),
+      ],
+      [
+        'metadata',
+        payment.create({ ...ORDER, paymentMethod: CARD, metadata: { k: 'v'.repeat(81) } }),
+      ],
+      ['capture', payment.checkout({ ...ORDER, capture: 'manual' })],
+      [
+        'expires-at',
+        payment.checkout({ ...ORDER, expiresAt: new Date(Date.now() + 25 * 3_600_000) }),
+      ],
+      ['amount', payment.capture({ paymentId: 'PSP1' })],
+      ['amount', payment.refund({ paymentId: 'PSP1' })],
+    ];
+    for (const [field, running] of cases) {
+      const e = await testTool.rejectionOf(running);
+      assert.ok(e instanceof PaymentInvalidError, `${field}: ${String(e)}`);
+      assert.equal(e.params['field'], field);
+    }
+    assert.equal(api.requests().length, before);
+  });
+});
+
+describe('[3.2] notifications', () => {
+  test("[3.2.1] the example of Adyen's docs verifies", async () => {
+    // Adyen's documented example: its HMAC key, item and signature.
+    const payment = await connected({ merchantAccount: 'TestMerchant', webhookUser: undefined });
+    const body = JSON.stringify({
+      live: 'false',
+      notificationItems: [
+        {
+          NotificationRequestItem: {
+            additionalData: { hmacSignature: 'coqCmt/IZ4E3CzPvMY8zTjQVL5hYJUiBRg8UU+iCWo0=' },
+            amount: { value: 1130, currency: 'EUR' },
+            pspReference: '7914073381342284',
+            eventCode: 'AUTHORISATION',
+            eventDate: '2019-05-06T17:15:34.121+02:00',
+            merchantAccountCode: 'TestMerchant',
+            operations: ['CANCEL', 'CAPTURE', 'REFUND'],
+            merchantReference: 'TestPayment-1407325143704',
+            paymentMethod: 'visa',
+            success: 'true',
+          },
+        },
+      ],
+    });
+    const [event] = await payment.verify({ headers: {}, body });
+    testMatch.like(event, {
+      type: 'AUTHORISATION',
+      paymentId: '7914073381342284',
+      status: 'authorized',
+      amount: { value: 1130, currency: 'EUR' },
+      reference: 'TestPayment-1407325143704',
+    });
+    assert.equal(EXAMPLE_HMAC_KEY.length, 64);
+  });
+
+  test('[3.2.2] modifications, a failure, every item checked', async () => {
+    const payment = await connected();
+    const events = await payment.verify(
+      notificationOf([
+        itemOf({ eventCode: 'CAPTURE', pspReference: 'MOD1', originalReference: 'PSP1' }),
+        itemOf({
+          eventCode: 'REFUND',
+          pspReference: 'MOD2',
+          originalReference: 'PSP1',
+          amount: { value: 300, currency: 'EUR' },
+        }),
+        itemOf({ eventCode: 'AUTHORISATION', pspReference: 'PSP2', success: 'false' }),
+      ]),
+    );
+    testMatch.like(events, [
+      { type: 'CAPTURE', paymentId: 'PSP1', status: 'succeeded' },
+      { type: 'REFUND', paymentId: 'PSP1', refundId: 'MOD2', amount: { value: 300 } },
+      { type: 'AUTHORISATION', paymentId: 'PSP2', status: 'failed' },
+    ]);
+    const cases = [
+      notificationOf([itemOf(), itemOf({ pspReference: 'PSP3' }, '00'.repeat(32))]),
+      notificationOf([itemOf()], 'true'),
+      notificationOf([]),
+      { headers: { authorization: 'Basic eDp5' }, body: String(notificationOf().body) },
+    ];
+    for (const notification of cases) {
+      await assert.rejects(payment.verify(notification), PaymentSignatureError);
+    }
+    const none = PaymentAdyen.named('none')
+      .configure({ apiKey: 'k', merchantAccount: 'm', baseUrl: api.url() })
+      .attach();
+    await none.connect();
+    assert.equal(
+      await testTool.rejectionCodeOf(none.verify(notificationOf())),
+      'leyyo.payment.adyen.missing-hmac-key',
+    );
+  });
+});
+
+describe('[3.3] errors', () => {
+  test('[3.3.1] the error type of Adyen first, then the status', async () => {
+    const payment = await connected();
+    const cases: [ReturnType<typeof errorOf>, PaymentErrorClass][] = [
+      [errorOf(401, 'security'), PaymentAuthenticationError],
+      [errorOf(403, 'security', '901'), PaymentAuthenticationError],
+      [errorOf(404), PaymentNotFoundError],
+      [errorOf(409), PaymentConflictError],
+      [errorOf(422, 'validation', '167'), PaymentRejectedError],
+      [errorOf(429), PaymentQuotaError],
+      [errorOf(500, 'internal'), PaymentProviderError],
+      [errorOf(503, 'internal'), PaymentUnavailableError],
+    ];
+    for (const [reply, cls] of cases) {
+      api.next.push(reply);
+      const e = await testTool.rejectionOf(payment.checkout(ORDER));
+      assert.ok(e instanceof cls, `${String(reply.status)}: ${String(e)}`);
+    }
+    api.next.push({ status: 200, body: { resultCode: 'Authorised' } });
+    await assert.rejects(payment.create({ ...ORDER, paymentMethod: CARD }), PaymentProviderError);
+  });
+
+  test('[3.3.2] a server nothing listens on, the live address, no key', async () => {
+    const payment = await connected({ baseUrl: 'http://127.0.0.1:9' });
+    await assert.rejects(payment.checkout(ORDER), PaymentUnavailableError);
+    const live = PaymentAdyen.named('live')
+      .configure({ apiKey: 'k', merchantAccount: 'm', livePrefix: '1797a841fbb37ca7-VeloECOM' })
+      .attach();
+    await live.connect();
+    assert.equal(
+      live.native.baseUrl,
+      'https://1797a841fbb37ca7-VeloECOM-checkout-live.adyenpayments.com/checkout',
+    );
+    const empty = PaymentAdyen.named('empty')
+      .configure({ apiKey: '', merchantAccount: 'm' })
+      .attach();
+    assert.equal(
+      await testTool.rejectionCodeOf(empty.connect()),
+      'leyyo.payment.adyen.missing-key',
+    );
+  });
+});
+
+describe('[3.4] package', () => {
+  test('[3.4.1] the config and the test address', () => {
+    assert.equal(PAYMENT_ADYEN_CONFIG, 'leyyo.payment.adyen.PaymentAdyenConfig');
+    assert.equal(PAYMENT_ADYEN_TEST_URL, 'https://checkout-test.adyen.com');
+    assert.equal(typeof PaymentAdyenConfig, 'function');
+  });
+});

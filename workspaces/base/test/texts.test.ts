@@ -1,0 +1,83 @@
+import { describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { testMatch } from '@leyyo/core/testing';
+import {
+  PaymentActionKindItems,
+  PaymentAuthenticationError,
+  PaymentCaptureModeItems,
+  PaymentConflictError,
+  PaymentDeclinedError,
+  PaymentFeatureItems,
+  PaymentInvalidError,
+  PaymentNotFoundError,
+  PaymentProviderError,
+  PaymentQuotaError,
+  PaymentRefundStatusItems,
+  PaymentRejectedError,
+  PaymentSignatureError,
+  PaymentStatusItems,
+  PaymentTimeoutError,
+  PaymentUnavailableError,
+  PaymentUnsupportedError,
+} from '@leyyo/payment';
+import en from '../src/assets/i18n/en.json' with { type: 'json' };
+
+// Every exported error class has an en text (the leyyo `txt` rule).
+const texts = en as Record<string, Record<string, string> | undefined>;
+
+describe('[3.1] en texts', () => {
+  test('[3.1.1] every error class has a text', () => {
+    const errors = texts['leyyo.payment.error'] ?? {};
+    const classes = [
+      PaymentAuthenticationError,
+      PaymentConflictError,
+      PaymentDeclinedError,
+      PaymentInvalidError,
+      PaymentNotFoundError,
+      PaymentProviderError,
+      PaymentQuotaError,
+      PaymentRejectedError,
+      PaymentSignatureError,
+      PaymentTimeoutError,
+      PaymentUnavailableError,
+      PaymentUnsupportedError,
+    ];
+    for (const cls of classes) {
+      assert.equal(typeof errors[cls.name], 'string', cls.name);
+    }
+    testMatch.same(Object.keys(errors).sort(), classes.map((c) => c.name).sort());
+  });
+
+  test('[3.1.2] each class answers its status', () => {
+    const statuses: [number | undefined, { params: Record<string, unknown> }][] = [
+      [503, new PaymentUnavailableError()],
+      [undefined, new PaymentAuthenticationError()],
+      [429, new PaymentQuotaError()],
+      [504, new PaymentTimeoutError()],
+      [400, new PaymentInvalidError()],
+      [402, new PaymentDeclinedError()],
+      [422, new PaymentRejectedError()],
+      [409, new PaymentConflictError()],
+      [404, new PaymentNotFoundError()],
+      [401, new PaymentSignatureError()],
+      [501, new PaymentUnsupportedError()],
+      [502, new PaymentProviderError()],
+    ];
+    for (const [status, e] of statuses) {
+      assert.equal(e.params['$status'], status);
+    }
+  });
+
+  test('[3.1.3] every value of the literals has a text', () => {
+    for (const [fqn, items] of [
+      ['leyyo.payment.PaymentStatus', PaymentStatusItems],
+      ['leyyo.payment.PaymentRefundStatus', PaymentRefundStatusItems],
+      ['leyyo.payment.PaymentFeature', PaymentFeatureItems],
+      ['leyyo.payment.PaymentCaptureMode', PaymentCaptureModeItems],
+      ['leyyo.payment.PaymentActionKind', PaymentActionKindItems],
+    ] as const) {
+      assert.ok(texts[fqn] !== undefined, fqn);
+      testMatch.same(Object.keys(texts[fqn]).sort(), [...items].sort());
+    }
+  });
+});
