@@ -84,7 +84,7 @@
 
 ## Accounts (2026-11-21)
 
-- [28][low] Run the live tests on sandbox and test accounts (`PAYMENT_{DRIVER}_*`, each README) and
+- [28][acc] Run the live tests on sandbox and test accounts (`PAYMENT_{DRIVER}_*`, each README) and
   check what the fakes could only guess: Adyen's `/sessions` answer and its code of an idempotency
   conflict, Square's status of a decline, PayPal's issue names and the event
   `PAYMENT.CAPTURE.DECLINED`, Mollie's answer of a released authorization, Braintree's decline
