@@ -1,0 +1,147 @@
+import { createHash, generateKeyPairSync, verify, constants } from 'node:crypto';
+import type { TestHttpReply, TestHttpRequest } from '@leyyo/test';
+
+/** A key pair made for the tests (never a real one). */
+const PAIR = generateKeyPairSync('rsa', { modulusLength: 2048 });
+
+/** The keys of the tests: a made-up public key id of the sandbox and a fresh private key. */
+export const KEYS = {
+  publicKeyId: 'SANDBOX-AHEGSJCM3L2S637RBGABLAFW',
+  privateKey: PAIR.privateKey.export({ type: 'pkcs8', format: 'pem' }),
+  region: 'na' as const,
+};
+
+/** The public key of the pair, to check the signatures. */
+export const PUBLIC_KEY = PAIR.publicKey;
+
+/** A Checkout Session id the button made (made up). */
+export const SESSION = 'bd504926-f659-4ad7-a1a9-9a747aaf5275';
+
+/** The charge of the complete session (made up, in Amazon Pay's shape). */
+export const CHARGE = 'S01-5105180-3221187-C056351';
+
+/**
+ * Whether the request's `Authorization` is a valid `AMZN-PAY-RSASSA-PSS-V2` signature, checked
+ * here from the documented algorithm: the canonical request rebuilt from what was sent and the
+ * RSASSA-PSS signature (SHA-256, salt 32) verified with the public key.
+ */
+export function isSigned(request: TestHttpRequest): boolean {
+  const authorization = String(request.headers.authorization);
+  const match =
+    /^AMZN-PAY-RSASSA-PSS-V2 PublicKeyId=([^,]+), SignedHeaders=([^,]+), Signature=(.+)$/.exec(
+      authorization,
+    );
+  if (match?.[1] !== KEYS.publicKeyId) {
+    return false;
+  }
+  const names = String(match[2]).split(';');
+  const canonical = [
+    request.method,
+    request.path,
+    '',
+    ...names.map((n) => `${n}:${String(request.headers[n])}`),
+    '',
+    names.join(';'),
+    createHash('sha256').update(request.text).digest('hex'),
+  ].join('\n');
+  const toSign = `AMZN-PAY-RSASSA-PSS-V2\n${createHash('sha256').update(canonical).digest('hex')}`;
+  return verify(
+    'sha256',
+    Buffer.from(toSign),
+    { key: PUBLIC_KEY, padding: constants.RSA_PKCS1_PSS_PADDING, saltLength: 32 },
+    Buffer.from(String(match[3]), 'base64'),
+  );
+}
+
+/** A Checkout Session as Amazon Pay answers it. */
+export function sessionOf(
+  state = 'Open',
+  extra: Readonly<Record<string, unknown>> = {},
+): TestHttpReply {
+  return {
+    body: {
+      checkoutSessionId: SESSION,
+      webCheckoutDetails: {
+        checkoutResultReturnUrl: 'https://velo.example/return',
+        amazonPayRedirectUrl:
+          state === 'Open' ? `https://pay.amazon.com/redirect/checkoutId-${SESSION}` : null,
+      },
+      paymentDetails: {
+        paymentIntent: 'AuthorizeWithCapture',
+        chargeAmount: { amount: '10.50', currencyCode: 'USD' },
+      },
+      merchantMetadata: { merchantReferenceId: 'R-1001' },
+      statusDetails: { state, reasonCode: null },
+      chargeId: state === 'Completed' ? CHARGE : null,
+      ...extra,
+    },
+  };
+}
+
+/** A Charge as Amazon Pay answers it. */
+export function chargeOf(
+  state = 'Captured',
+  extra: Readonly<Record<string, unknown>> = {},
+): TestHttpReply {
+  return {
+    body: {
+      chargeId: CHARGE,
+      chargeAmount: { amount: '10.50', currencyCode: 'USD' },
+      captureAmount: { amount: state === 'Captured' ? '10.50' : '0.00', currencyCode: 'USD' },
+      refundedAmount: { amount: '0.00', currencyCode: 'USD' },
+      statusDetails: { state, reasonCode: null },
+      ...extra,
+    },
+  };
+}
+
+/** Amazon Pay's error answer: `{ reasonCode, message }`. */
+export function errorOf(status: number, reasonCode: string): TestHttpReply {
+  return { status, body: { reasonCode, message: 'fake' } };
+}
+
+/** How the fake answers every request: by the method and the path (`/v2/...`). */
+export function answerOf(request: TestHttpRequest): TestHttpReply {
+  if (!isSigned(request)) {
+    return errorOf(403, 'InvalidRequestSignature');
+  }
+  const { method } = request;
+  const path = request.path.replace(/^\/v2\//, '');
+  const body = (request.body ?? {}) as Readonly<Record<string, unknown>>;
+  if (path.startsWith('checkoutSessions/')) {
+    if (method === 'PATCH') {
+      const details = body['paymentDetails'] as Readonly<Record<string, unknown>> | undefined;
+      return sessionOf('Open', {
+        paymentDetails: details,
+        merchantMetadata: body['merchantMetadata'],
+      });
+    }
+    if (path.endsWith('/complete')) {
+      return sessionOf('Completed');
+    }
+    return sessionOf('Completed');
+  }
+  if (path.startsWith('charges/')) {
+    if (path.endsWith('/capture')) {
+      return chargeOf('Captured', { captureAmount: body['captureAmount'] });
+    }
+    if (path.endsWith('/cancel')) {
+      return chargeOf('Canceled', {
+        statusDetails: { state: 'Canceled', reasonCode: 'MerchantCanceled' },
+      });
+    }
+    return chargeOf('Captured');
+  }
+  if (path === 'refunds') {
+    return {
+      status: 201,
+      body: {
+        refundId: 'S01-5105180-3221187-R022311',
+        chargeId: body['chargeId'],
+        refundAmount: body['refundAmount'],
+        statusDetails: { state: 'RefundInitiated', reasonCode: null },
+      },
+    };
+  }
+  return errorOf(404, 'ResourceNotFound');
+}

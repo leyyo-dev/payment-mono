@@ -1,4 +1,4 @@
-// samet-define:literal
+// leyyo-define:literal
 const ITEMS = ['redirect', 'client'] as const;
 /**
  * What the customer has to do for a payment in `requires-action`: `redirect`, open the provider's

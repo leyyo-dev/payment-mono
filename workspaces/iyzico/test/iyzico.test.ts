@@ -1,0 +1,368 @@
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { provider } from '@leyyo/core';
+import { testMatch, testTool } from '@leyyo/core/testing';
+import {
+  PaymentAuthenticationError,
+  PaymentDeclinedError,
+  PaymentInvalidError,
+  PaymentNotFoundError,
+  PaymentProviderError,
+  PaymentRejectedError,
+  PaymentSignatureError,
+  PaymentUnavailableError,
+  payments,
+  type PaymentErrorClass,
+} from '@leyyo/payment';
+import {
+  PAYMENT_IYZICO_BASE_URL,
+  PAYMENT_IYZICO_CONFIG,
+  PAYMENT_IYZICO_SANDBOX_BASE_URL,
+  PaymentIyzico,
+  PaymentIyzicoConfig,
+  paymentIyzicoSigner,
+  type PaymentIyzicoOptions,
+} from '@leyyo/payment-iyzico';
+import { attachFetch, useFakeApi } from './fake-api.ts';
+import {
+  answerOf,
+  authorizationOf,
+  CUSTOMER,
+  directWebhookOf,
+  errorOf,
+  KEYS,
+  paymentOf,
+  webhookOf,
+} from './iyzico-api.ts';
+
+const api = useFakeApi((request) => answerOf(request, api.delivered));
+
+afterEach(() => {
+  payments.$testReset();
+  provider.$testClear('http-client');
+  api.next.length = 0;
+});
+
+/** An iyzico connection to the fake, open. */
+async function connected(extra: Partial<PaymentIyzicoOptions> = {}): Promise<PaymentIyzico> {
+  attachFetch();
+  const payment = PaymentIyzico.configure({ ...KEYS, baseUrl: api.url(), ...extra }).attach();
+  await payment.connect();
+  return payment;
+}
+
+/** The requests made since `before`. */
+function since(before: number): ReturnType<typeof api.requests> {
+  return api.requests().slice(before);
+}
+
+const ORDER = {
+  amount: { value: 1050, currency: 'TRY' },
+  reference: 'R-1001',
+  returnUrl: 'https://velo.example/callback',
+  customer: CUSTOMER,
+};
+
+describe('[3.1] requests', () => {
+  test('[3.1.1] a checkout form: IYZWSv2 of the path and the body, the buyer, the basket', async () => {
+    const before = api.requests().length;
+    const payment = await connected();
+    // No call at connect.
+    assert.equal(api.requests().length, before);
+    const checkout = await payment.checkout({
+      ...ORDER,
+      locale: 'tr-TR',
+      items: [
+        { id: 'bike', name: 'City bike', quantity: 2, unitAmount: 300 },
+        { name: 'Helmet', quantity: 1, unitAmount: 450 },
+      ],
+    });
+    const [request] = since(before);
+    assert.equal(request?.method, 'POST');
+    assert.equal(request.path, '/payment/iyzipos/checkoutform/initialize/auth/ecom');
+    assert.match(String(request.headers['x-iyzi-rnd']), /^\d{22}$/);
+    assert.equal(request.headers.authorization, authorizationOf(request));
+    assert.equal(request.headers['correlation-id'], undefined);
+    assert.match(String(request.headers['content-type']), /^application\/json/);
+    testMatch.same(request.body, {
+      locale: 'tr',
+      conversationId: 'R-1001',
+      price: '10.5',
+      paidPrice: '10.5',
+      currency: 'TRY',
+      basketId: 'R-1001',
+      paymentGroup: 'PRODUCT',
+      callbackUrl: 'https://velo.example/callback',
+      buyer: {
+        id: 'C-1',
+        name: 'Deniz',
+        surname: 'Rider',
+        identityNumber: '74300864791',
+        email: 'rider@velo.example',
+        gsmNumber: '+905350000000',
+        registrationAddress: 'Moda Cd. 1',
+        city: 'Istanbul',
+        country: 'TR',
+        ip: '203.0.113.10',
+        zipCode: '34710',
+      },
+      billingAddress: {
+        contactName: 'Deniz Rider',
+        address: 'Moda Cd. 1',
+        city: 'Istanbul',
+        country: 'TR',
+        zipCode: '34710',
+      },
+      basketItems: [
+        { id: 'bike', name: 'City bike', category1: 'General', itemType: 'VIRTUAL', price: '6.0' },
+        { id: '2', name: 'Helmet', category1: 'General', itemType: 'VIRTUAL', price: '4.5' },
+      ],
+    });
+    testMatch.like(checkout, {
+      id: 'tok-1',
+      url: 'https://sandbox-cpp.iyzipay.com?token=tok-1&lang=en',
+    });
+    assert.ok(checkout.expiresAt instanceof Date);
+  });
+
+  test('[3.1.2] physical items carry the shipping address; refused fields before the call', async () => {
+    const payment = await connected({ itemType: 'PHYSICAL', itemCategory: 'Bikes' });
+    const before = api.requests().length;
+    await payment.checkout(ORDER);
+    testMatch.like(since(before)[0]?.body, {
+      shippingAddress: { contactName: 'Deniz Rider' },
+      basketItems: [{ category1: 'Bikes', itemType: 'PHYSICAL', price: '10.5', id: '1' }],
+    });
+    const after = api.requests().length;
+    const cases: [string, Promise<unknown>][] = [
+      ['currency', payment.checkout({ ...ORDER, amount: { value: 1050, currency: 'JPY' } })],
+      ['customer', payment.checkout({ ...ORDER, customer: { email: 'rider@velo.example' } })],
+      ['customer', payment.checkout({ ...ORDER, customer: { ...CUSTOMER, name: 'Deniz' } })],
+      ['locale', payment.checkout({ ...ORDER, locale: 'de' })],
+      ['metadata', payment.checkout({ ...ORDER, metadata: { a: 'b' } })],
+      ['cancel-url', payment.checkout({ ...ORDER, cancelUrl: 'https://velo.example/cart' })],
+      ['payment-id', payment.cancel({ paymentId: 'tok-1' })],
+      ['payment-id', payment.refund({ paymentId: 'tok-1' })],
+    ];
+    for (const [field, running] of cases) {
+      const e = await testTool.rejectionOf(running);
+      assert.ok(e instanceof PaymentInvalidError, `${field}: ${String(e)}`);
+      assert.equal(e.params['field'], field);
+    }
+    assert.equal(api.requests().length, after);
+  });
+
+  test('[3.1.3] get by id or by token, a cancel, refunds by the payment id', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    testMatch.like(await payment.get('42'), {
+      id: '42',
+      status: 'succeeded',
+      amount: { value: 1050, currency: 'TRY' },
+      capturedAmount: { value: 1050 },
+      reference: 'R-1001',
+    });
+    testMatch.like(await payment.get('tok-9'), { id: '7', status: 'succeeded' });
+    testMatch.like(await payment.cancel({ paymentId: '42', idempotencyKey: 'cancel-1' }), {
+      id: '42',
+      status: 'canceled',
+      amount: { value: 1050 },
+    });
+    const full = await payment.refund({ paymentId: '42', reference: 'RF-1' });
+    testMatch.like(full, {
+      id: 'RF-1',
+      paymentId: '42',
+      status: 'succeeded',
+      amount: { value: 1050 },
+    });
+    const part = await payment.refund({ paymentId: '42', amount: { value: 300, currency: 'TRY' } });
+    testMatch.like(part, { amount: { value: 300, currency: 'TRY' } });
+    const [get, form, cancel, read, refund, read2, refund2] = since(before);
+    testMatch.same(get?.body, { paymentId: '42' });
+    testMatch.same(form?.body, { token: 'tok-9' });
+    assert.equal(cancel?.path, '/payment/cancel');
+    testMatch.same(cancel.body, { conversationId: 'cancel-1', paymentId: '42' });
+    assert.equal(read?.path, '/payment/detail');
+    assert.equal(refund?.path, '/v2/payment/refund');
+    testMatch.same(refund.body, {
+      conversationId: 'RF-1',
+      paymentId: '42',
+      price: '10.5',
+      currency: 'TRY',
+    });
+    assert.equal(read2?.path, '/payment/detail');
+    testMatch.like(refund2?.body, { price: '3.0' });
+    assert.ok(refund2);
+    assert.equal(refund2.headers.authorization, authorizationOf(refund2));
+  });
+
+  test('[3.1.4] a basket of several items is not refunded by its id', async () => {
+    const payment = await connected();
+    api.next.push(paymentOf(42, {}, 2));
+    const e = await testTool.rejectionOf(payment.refund({ paymentId: '42' }));
+    assert.ok(e instanceof PaymentRejectedError, String(e));
+    assert.equal(e.params['reason'], 'several-items');
+  });
+
+  test('[3.1.5] statuses of a payment', async () => {
+    const payment = await connected();
+    for (const [status, fraud, expected] of [
+      ['SUCCESS', 1, 'succeeded'],
+      ['SUCCESS', 0, 'pending'],
+      ['SUCCESS', -1, 'failed'],
+      ['FAILURE', 1, 'failed'],
+      ['INIT_THREEDS', 1, 'requires-action'],
+      ['CALLBACK_THREEDS', 1, 'requires-action'],
+    ] as const) {
+      api.next.push(paymentOf(1, { paymentStatus: status, fraudStatus: fraud }));
+      assert.equal((await payment.get('1')).status, expected, `${status} ${String(fraud)}`);
+    }
+  });
+
+  test('[3.1.6] an answer whose signature does not match is refused', async () => {
+    const payment = await connected();
+    const reply = paymentOf(1);
+    api.next.push({ body: { ...(reply.body as object), price: 1000 } });
+    const e = await testTool.rejectionOf(payment.get('1'));
+    assert.ok(e instanceof PaymentProviderError, String(e));
+    assert.equal(e.params['reason'], 'signature');
+  });
+});
+
+describe('[3.2] webhooks', () => {
+  test('[3.2.1] a hosted page and a direct payment, signed with V3', async () => {
+    const payment = await connected();
+    const [hosted] = await payment.verify(webhookOf());
+    testMatch.like(hosted, {
+      id: 'ref-1',
+      type: 'CHECKOUT_FORM_AUTH',
+      paymentId: '42',
+      checkoutId: 'tok-1',
+      reference: 'R-1001',
+      status: 'succeeded',
+    });
+    assert.equal(hosted?.occurredAt?.getTime(), 1_763_700_000_000);
+    const [direct] = await payment.verify(directWebhookOf('FAILURE'));
+    testMatch.like(direct, { type: 'API_AUTH', paymentId: '43', status: 'failed' });
+    const [waiting] = await payment.verify(webhookOf('INIT_THREEDS'));
+    assert.equal(waiting?.status, undefined);
+  });
+
+  test('[3.2.2] another key, no header, a changed status, a body that is no JSON', async () => {
+    const payment = await connected();
+    const valid = webhookOf();
+    for (const notification of [
+      webhookOf('SUCCESS', 'other-key'),
+      { ...valid, headers: {} },
+      { ...valid, body: String(valid.body).replace('"SUCCESS"', '"FAILURE"') },
+      { ...valid, body: 'not json' },
+      { ...valid, body: '{}' },
+    ]) {
+      await assert.rejects(payment.verify(notification), PaymentSignatureError);
+    }
+  });
+});
+
+describe('[3.3] errors', () => {
+  test('[3.3.1] the codes of a failure (often with 200), then the status', async () => {
+    const payment = await connected();
+    const cases: [ReturnType<typeof errorOf>, PaymentErrorClass][] = [
+      [errorOf('10051', 'NOT_SUFFICIENT_FUNDS'), PaymentDeclinedError],
+      [errorOf('10005'), PaymentDeclinedError],
+      [errorOf('1000'), PaymentAuthenticationError],
+      [errorOf('1001', undefined, 401), PaymentAuthenticationError],
+      [errorOf('5086'), PaymentNotFoundError],
+      [errorOf('1'), PaymentProviderError],
+      [errorOf('11'), PaymentRejectedError],
+      [{ status: 503, body: {} }, PaymentUnavailableError],
+      [{ status: 404, body: {} }, PaymentNotFoundError],
+    ];
+    for (const [reply, cls] of cases) {
+      api.next.push(reply);
+      const e = await testTool.rejectionOf(payment.get('1'));
+      assert.ok(e instanceof cls, `${JSON.stringify(reply.body)}: ${String(e)}`);
+    }
+    api.next.push({ body: { status: 'success', paymentId: '1' } });
+    await assert.rejects(payment.get('1'), PaymentProviderError);
+    api.next.push({ body: 'not json', headers: { 'content-type': 'text/plain' } });
+    await assert.rejects(payment.get('1'), PaymentProviderError);
+  });
+
+  test('[3.3.2] a server nothing listens on, and missing keys', async () => {
+    const payment = await connected({ baseUrl: 'http://127.0.0.1:9' });
+    await assert.rejects(payment.get('1'), PaymentUnavailableError);
+    const none = PaymentIyzico.named('none')
+      .configure({ apiKey: KEYS.apiKey, secretKey: '' })
+      .attach();
+    assert.equal(
+      await testTool.rejectionCodeOf(none.connect()),
+      'leyyo.payment.iyzico.missing-credentials',
+    );
+  });
+
+  test('[3.3.3] the config and the addresses', () => {
+    assert.equal(PAYMENT_IYZICO_CONFIG, 'leyyo.payment.iyzico.PaymentIyzicoConfig');
+    assert.equal(PAYMENT_IYZICO_BASE_URL, 'https://api.iyzipay.com');
+    assert.equal(PAYMENT_IYZICO_SANDBOX_BASE_URL, 'https://sandbox-api.iyzipay.com');
+    assert.equal(typeof PaymentIyzicoConfig, 'function');
+  });
+});
+
+describe('[3.4] signatures', () => {
+  test("[3.4.1] IYZWSv2: the example of iyzico's own SDK (iyzipay-node, UtilsTest.js)", () => {
+    // generateAuthorizationHeaderV2('IYZWSv2', 'api_key', ':', 'secret_key', 'uri', 'body',
+    // 'random_string'): the SDK signs JSON.stringify(body), so the signed body is `"body"`.
+    const header = paymentIyzicoSigner.authorization(
+      { apiKey: 'api_key', secretKey: 'secret_key' },
+      'random_string',
+      'uri',
+      '"body"',
+    );
+    assert.equal(
+      header,
+      'IYZWSv2 YXBpS2V5OmFwaV9rZXkmcmFuZG9tS2V5OnJhbmRvbV9zdHJpbmcmc2lnbmF0dXJlOjAxNzUwODkyMWEyOWVlNTYwMWJjZDFmYmU4M2VmZDJlMmJlNDNhZjAyZWNlZmYzMGNmMmU5MWE1MzlhYWIzNTU=',
+    );
+  });
+
+  test("[3.4.2] an answer's signature: the example of iyzico's docs (Response Signature Validation)", () => {
+    const signature = paymentIyzicoSigner.responseSignature(
+      'sandbox-qaIiLIxhjMgx3LSKIVvp6j17NunHOFtD',
+      ['22416032', 'TRY', 'basketId', 'conversationId', '10.50', 10.5],
+    );
+    assert.equal(signature, '836c3a6c8db86c81043f2ca74edb13518b54a813f454f8dd762f0dd658610173');
+  });
+
+  test('[3.4.3] the signer: the path without the query, a fresh random key per request', async () => {
+    const signer = paymentIyzicoSigner.signer(() => KEYS);
+    const body = new TextEncoder().encode('{"a":1}');
+    const request = {
+      method: 'POST' as const,
+      url: 'https://sandbox-api.iyzipay.com/payment/detail?x=1',
+      headers: {},
+      body,
+      isStreamBody: false,
+    };
+    const first = await signer(request);
+    const second = await signer(request);
+    assert.notEqual(first['x-iyzi-rnd'], second['x-iyzi-rnd']);
+    assert.equal(
+      first['Authorization'],
+      paymentIyzicoSigner.authorization(
+        KEYS,
+        String(first['x-iyzi-rnd']),
+        '/payment/detail',
+        '{"a":1}',
+      ),
+    );
+    const empty = await signer({
+      method: 'POST',
+      url: request.url,
+      headers: {},
+      isStreamBody: false,
+    });
+    assert.equal(
+      empty['Authorization'],
+      paymentIyzicoSigner.authorization(KEYS, String(empty['x-iyzi-rnd']), '/payment/detail', ''),
+    );
+  });
+});

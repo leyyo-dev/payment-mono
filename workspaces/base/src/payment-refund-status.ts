@@ -1,4 +1,4 @@
-// samet-define:literal
+// leyyo-define:literal
 const ITEMS = ['pending', 'succeeded', 'failed', 'canceled'] as const;
 /**
  * Where a refund stands: `pending` (the provider took it and the money is on its way back),

@@ -2,32 +2,15 @@
 
 ## Future providers (2026-11-21)
 
-- [1][np] Add an iyzico driver (Checkout Form `POST /payment/iyzipos/checkoutform/initialize/auth/ecom`,
-  its retrieve, refunds and cancels) once `HttpClient` of `@leyyo/http` has a request signer ([7]):
-  iyzico signs every request as `Authorization: IYZWSv2 base64(apiKey:…&randomKey:…&signature:hex(HMAC-SHA256(secretKey, randomKey + uri path + body)))`
-  with `x-iyzi-rnd`. Its SDK `iyzipay` 2.0.71 is not used: it runs on `postman-request` with
-  callbacks, its own HTTP stack and no `AbortSignal` (`docs/design.md` decision 12). Checked
-  2026-11-21.
 - [2][np] Add the Turkish banks' virtual POS (Garanti BBVA Sanal POS, İş Bankası Sanal POS, Yapı
   Kredi Posnet) only if a model without card data on the server appears: their 3-D Secure models
   post the card number, the expiry and the CVC from the merchant, which decision 4 rules out (PCI
   DSS beyond SAQ A). Their cards are taken through Craftgate and PayTR meanwhile.
-- [3][low] Add an Amazon Pay driver (API v2: checkout sessions, charges, refunds). Its requests are
-  signed with RSASSA-PSS in `Authorization: AMZN-PAY-RSASSA-PSS-V2 PublicKeyId=…, SignedHeaders=…, Signature=…`,
-  which `HttpClient` cannot send: through the request signer ([7]), or through
-  `@amazonpay/amazon-pay-api-sdk-nodejs` 2.3.6 if its axios instance takes a timeout and a signal and
-  its retries can be switched off (as SES and OCI in leyyo/email-mono). Checked 2026-11-21.
 - [4][low] Add an Alipay+ (Antom) driver: its requests carry `client-id`, `request-time` and
   `signature: algorithm=RSA256, keyVersion=…, signature=…` (SHA256withRSA of
   `<METHOD> <URI>\n<client-id>.<request-time>.<body>` with the merchant's private key), headers of
   their own that `HttpClient` can send; answers and notifications are checked with Antom's public
   key. Needs an Antom merchant account. Alipay is also a method of Stripe and Adyen.
-- [5][np] Add a WeChat Pay (API v3) driver once `HttpClient` has the request signer ([7]): every
-  request is signed in `Authorization: WECHATPAY2-SHA256-RSA2048 mchid=…,nonce_str=…,signature=…,timestamp=…,serial_no=…`
-  with the merchant's API certificate; answers and callbacks are checked with the platform
-  certificates (`Wechatpay-Signature`, `-Timestamp`, `-Nonce`, `-Serial`) and the callback
-  resource is AES-256-GCM encrypted with the APIv3 key. Needs a mainland or cross-border merchant
-  id. WeChat Pay is also a method of Stripe and Adyen. Not checked against the docs on 2026-11-21.
 - [6][low] Add drivers for the other providers of `workspaces.md` as they are asked for: the global
   ones (Worldpay, Authorize.Net, 2Checkout / Verifone, CyberSource, Airwallex, Payoneer,
   FastSpring, Lemon Squeezy, Skrill, NETELLER), the Turkish ones (Sipay, Param, Moka, Hepsipay),
@@ -35,14 +18,6 @@
   Paytm, PhonePe, Xendit, ...), Latin America (PagSeguro, dLocal, EBANX, ...) and the Middle East and
   Africa (PayTabs, Tap, Paymob, Flutterwave, Paystack, ...); each checked against decisions 4 and 11
   first.
-
-## The HTTP client (2026-11-21)
-
-- [7][low] Add a request signer to `HttpClient` of leyyo/http-mono: a hook that gets the method,
-  the URL, the headers and the body and returns the headers to add, `Authorization` included. It
-  would bring iyzico ([1]), WeChat Pay ([5]), Amazon Pay ([3]) and Checkout.com's legacy secret keys
-  (sent without `Bearer`) onto `HttpClient`, as it would the drivers of leyyo/sms-mono and
-  leyyo/email-mono.
 
 ## The base (2026-11-21)
 
@@ -115,4 +90,17 @@
   `PAYMENT.CAPTURE.DECLINED`, Mollie's answer of a released authorization, Braintree's decline
   codes (2000 to 3000) and a reused `apiRequestKey`, Razorpay's answers of an unknown id and its
   `refund.*` and `payment_link.*` payloads, Mercado Pago's error body and `expiration_date_to`,
-  Paddle's error statuses and digits of each currency, PayTR's `returns` and its `TL`.
+  Paddle's error statuses and digits of each currency, PayTR's `returns` and its `TL`; iyzico's
+  signature of an answer with a missing field (signed as empty text now), its HTTP status of each
+  error and the result of an unpaid form; Amazon Pay's sandbox; WeChat Pay's error codes and the
+  H5 `redirect_url` (API v3 has no sandbox: a merchant id is needed); a Checkout.com key of the
+  previous platform (`sk_test_<uuid>`, sent without `Bearer`).
+
+## Drivers (2026-11-22)
+
+- [29][low] `@leyyo/payment-amazonpay`: add `verify` for Amazon Pay's notifications (IPN), which
+  come through Amazon SNS: the signature of the SNS message checked with the certificate of its
+  `SigningCertURL` (a host allow-list of `sns.<region>.amazonaws.com`, the certificate cached),
+  the subscription confirmation answered, then the charge or the refund read with `get`.
+- [30][low] `@leyyo/payment-iyzico`: refund a basket of several items (iyzico's refund v1 per item,
+  by its `paymentTransactionId`), refused now with `reason: several-items`.

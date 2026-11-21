@@ -279,6 +279,34 @@ describe('[3.3] errors', () => {
     await live.connect();
     assert.equal(live.native.baseUrl, 'https://api.checkout.com');
   });
+
+  test('[3.3.3] a key of the previous platform goes without Bearer; its sandbox key to the sandbox', async () => {
+    const previous = 'sk_test_fde517a8-3f01-41ef-b4bd-4282384b0a64';
+    const payment = await connected({ secretKey: previous });
+    const before = api.requests().length;
+    await payment.get('pay_1');
+    const [request] = api.requests().slice(before);
+    assert.equal(request?.headers.authorization, previous);
+    // Told by the option over the key's shape.
+    payments.$testReset();
+    const forced = await connected({ secretKey: 'sk_sbox_velo', platform: 'previous' });
+    await forced.get('pay_1');
+    assert.equal(api.requests().at(-1)?.headers.authorization, 'sk_sbox_velo');
+    payments.$testReset();
+    const bearer = await connected({ secretKey: previous, platform: 'nas' });
+    await bearer.get('pay_1');
+    assert.equal(api.requests().at(-1)?.headers.authorization, `Bearer ${previous}`);
+    const sandbox = PaymentCheckoutcom.named('previous-sandbox')
+      .configure({ secretKey: previous })
+      .attach();
+    await sandbox.connect();
+    assert.equal(sandbox.native.baseUrl, 'https://api.sandbox.checkout.com');
+    const live = PaymentCheckoutcom.named('previous-live')
+      .configure({ secretKey: 'sk_fde517a8-3f01-41ef-b4bd-4282384b0a64' })
+      .attach();
+    await live.connect();
+    assert.equal(live.native.baseUrl, 'https://api.checkout.com');
+  });
 });
 
 describe('[3.4] package', () => {

@@ -34,7 +34,10 @@
     "workspaces/mercadopago",
     "workspaces/paytr",
     "workspaces/craftgate",
-    "workspaces/paddle"
+    "workspaces/paddle",
+    "workspaces/iyzico",
+    "workspaces/amazonpay",
+    "workspaces/wechatpay"
   ],
   "engines": {
     "node": ">=26"

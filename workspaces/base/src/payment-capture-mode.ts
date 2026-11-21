@@ -1,4 +1,4 @@
-// samet-define:literal
+// leyyo-define:literal
 const ITEMS = ['automatic', 'manual'] as const;
 /**
  * When the money of a payment is taken: `automatic`, as soon as the customer authorized it, or

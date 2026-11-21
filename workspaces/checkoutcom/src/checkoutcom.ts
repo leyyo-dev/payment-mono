@@ -131,6 +131,12 @@ const CODES: Readonly<Partial<Record<string, PaymentErrorClass>>> = {
 const SOURCE = /^(tok|src)_[A-Za-z0-9]+$/;
 
 /**
+ * A secret key of the previous platform (ABC): `sk_test_` or `sk_` and a UUID, as Checkout.com's
+ * SDK tells them apart (`PREVIOUS_SECRET_KEY_REGEX`).
+ */
+const PREVIOUS_KEY = /^sk_(test_)?\w{8}-\w{4}-\w{4}-\w{4}-\w{12}$/;
+
+/**
  * Checkout.com over its Unified Payments API through `HttpClient` of `@leyyo/http`, without the
  * SDK: JSON bodies, the secret key as a bearer token, `Cko-Idempotency-Key` on every call that
  * changes something. `create` is a payment with a token of Frames or Flow (`tok_...`) or a stored
@@ -169,11 +175,13 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
   }
 
   /**
-   * Creates the client; makes no call. The host is the sandbox's for a `sk_sbox_` key.
+   * Creates the client; makes no call. The host is the sandbox's for a `sk_sbox_` or `sk_test_`
+   * key. A key of the previous platform goes without `Bearer`, through the client's request
+   * signer, which writes `Authorization` as it is.
    * @throws {DeveloperError} `leyyo.payment.checkoutcom.missing-key`.
    */
   protected open(): Promise<HttpClient> {
-    const { secretKey, prefix, baseUrl, callTimeoutMs } = this.resolved();
+    const { secretKey, prefix, baseUrl, callTimeoutMs, platform } = this.resolved();
     if (!secretKey.startsWith('sk_')) {
       throw new DeveloperError(
         'leyyo.payment.checkoutcom.missing-key',
@@ -185,7 +193,10 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
         },
       );
     }
-    const host = secretKey.startsWith('sk_sbox_') ? 'api.sandbox.checkout.com' : 'api.checkout.com';
+    const isSandbox = secretKey.startsWith('sk_sbox_') || secretKey.startsWith('sk_test_');
+    const host = isSandbox ? 'api.sandbox.checkout.com' : 'api.checkout.com';
+    const isPrevious =
+      (platform ?? (PREVIOUS_KEY.test(secretKey) ? 'previous' : 'nas')) === 'previous';
     const timeoutMs = callTimeoutMs ?? PAYMENT_CALL_TIMEOUT_MS;
     return Promise.resolve(
       new HttpClient({
@@ -194,7 +205,9 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
         // A third party: no correlation id, no baggage; only its own credentials.
         shouldSendCorrelationId: false,
         shouldPropagate: false,
-        tokenProvider: () => secretKey,
+        ...(isPrevious
+          ? { signer: () => ({ Authorization: secretKey }) }
+          : { tokenProvider: () => secretKey }),
         // 0 leaves the time to the client's provider.
         ...(timeoutMs === 0 ? {} : { timeoutMs }),
       }),

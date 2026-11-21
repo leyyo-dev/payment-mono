@@ -44,6 +44,9 @@ Workspaces (each versions on its own):
 | `workspaces/paytr`       | `@leyyo/payment-paytr`       | `PaymentPaytr`: the iFrame API, status queries, refunds, hashed callbacks                                                                                     |
 | `workspaces/craftgate`   | `@leyyo/payment-craftgate`   | `PaymentCraftgate`: the checkout form, stored-card payments, post-auth, refunds, signed webhooks                                                              |
 | `workspaces/paddle`      | `@leyyo/payment-paddle`      | `PaymentPaddle`: one-off Billing transactions with Paddle Checkout, adjustments, `Paddle-Signature`                                                           |
+| `workspaces/iyzico`      | `@leyyo/payment-iyzico`      | `PaymentIyzico`: the Checkout Form, payment details, cancels, refunds v2, `X-IYZ-SIGNATURE-V3`                                                                |
+| `workspaces/amazonpay`   | `@leyyo/payment-amazonpay`   | `PaymentAmazonpay`: API v2 Checkout Sessions, charges, captures, refunds, signed requests                                                                     |
+| `workspaces/wechatpay`   | `@leyyo/payment-wechatpay`   | `PaymentWechatpay`: API v3 Native and H5 orders, closes, refunds, verified notifications                                                                      |
 
 Every driver goes through `HttpClient` of `@leyyo/http`; none uses a vendor SDK.
 
@@ -66,9 +69,12 @@ README says why).
 | PayTR        |   ·    |    ✓     |  ✓  |    ·    |        ·        |   ·    |   ✓    |       ✓        |   ✓    |
 | Craftgate    |   ✓    |    ✓     |  ✓  |    ✓    |        ✓        |   ✓    |   ✓    |       ✓        |   ✓    |
 | Paddle       |   ·    |    ✓     |  ✓  |    ·    |        ·        |   ✓    |   ✓    |       ✓        |   ✓    |
+| iyzico       |   ·    |    ✓     |  ✓  |    ·    |        ·        |   ✓    |   ✓    |       ✓        |   ✓    |
+| Amazon Pay   |   ✓    |    ·     |  ✓  |    ✓    |        ✓        |   ✓    |   ✓    |       ✓        |   ·    |
+| WeChat Pay   |   ·    |    ✓     |  ✓  |    ·    |        ·        |   ✓    |   ✓    |       ✓        |   ✓    |
 
 The decisions of the base and of each driver are in `docs/design.md`; the providers without a
-driver (iyzico, Amazon Pay, WeChat Pay, Alipay+, the Turkish banks' virtual POS), the later phases
+driver (Alipay+, the Turkish banks' virtual POS), the later phases
 (subscriptions, payouts, marketplaces, disputes, saved cards) and the open work are in
 `docs/todo.md`.
 

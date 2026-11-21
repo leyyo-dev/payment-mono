@@ -52,6 +52,7 @@ PaymentCheckoutcom.configure(PAYMENT_CHECKOUTCOM_CONFIG); // `main`, PAYMENT_CHE
 | Option                | `PAYMENT_CHECKOUTCOM_*` | Default                     | What it is                                                  |
 | --------------------- | ----------------------- | --------------------------- | ----------------------------------------------------------- |
 | `secretKey`           | `SECRET_KEY`            | required                    | the secret key (`sk_sbox_...` in the sandbox, `sk_...`)     |
+| `platform`            | `PLATFORM`              | from the key's shape        | `nas` (sent with `Bearer`) or `previous` (sent as it is)    |
 | `processingChannelId` | `PROCESSING_CHANNEL_ID` | none                        | the processing channel (`pc_...`) of the payments and pages |
 | `prefix`              | `PREFIX`                | none: the shared host       | the account's prefix of the API's host, from the Dashboard  |
 | `webhookSecret`       | `WEBHOOK_SECRET`        | none                        | the signature key of the webhook (`Cko-Signature`)          |
@@ -59,12 +60,23 @@ PaymentCheckoutcom.configure(PAYMENT_CHECKOUTCOM_CONFIG); // `main`, PAYMENT_CHE
 | `callTimeoutMs`       | `CALL_TIMEOUT_MS`       | 1 minute                    | one call; also the client's limit; `0` for none             |
 
 Every option but `callTimeoutMs` is sealed; `secretKey` and `webhookSecret` are `@Secret()`. The
-host is `{prefix}.api.sandbox.checkout.com` for a `sk_sbox_` key and `{prefix}.api.checkout.com`
-otherwise (`api.sandbox.checkout.com`, `api.checkout.com` without a prefix). A key that is not a
-secret key (a public `pk_` key) stops the connect (`leyyo.payment.checkoutcom.missing-key`). The
-key goes as `Authorization: Bearer <key>`, the form Checkout.com documents for its current keys;
-the legacy keys sent without `Bearer` are not supported (`HttpClient` writes only `Bearer` or
-`Basic`). The client sends no correlation id and no baggage. Opening makes no call.
+host is `{prefix}.api.sandbox.checkout.com` for a `sk_sbox_` or `sk_test_` key and
+`{prefix}.api.checkout.com` otherwise (`api.sandbox.checkout.com`, `api.checkout.com` without a
+prefix). A key that is not a secret key (a public `pk_` key) stops the connect
+(`leyyo.payment.checkoutcom.missing-key`). The client sends no correlation id and no baggage.
+Opening makes no call.
+
+**The key in `Authorization`**: an account of the current platform (NAS) sends its key as
+`Authorization: Bearer <key>`, through the client's `tokenProvider`. An account of the previous
+platform (ABC) sends its secret key as it is, without `Bearer`; `HttpClient` writes only `Bearer`
+or `Basic` itself, so the driver gives it a request signer that writes `Authorization: <key>`.
+`platform` tells which; when it is missing the key's shape does, as Checkout.com's own SDK tells
+them apart: `sk_test_<uuid>` (sandbox) and `sk_<uuid>` (production) are keys of the previous
+platform, any other `sk_` key (`sk_sbox_...`, `sk_...` of 27 base32 characters) of the current
+one. Give `platform: 'previous'` (`PAYMENT_CHECKOUTCOM_PLATFORM=previous`) for a previous key of
+another shape, `nas` to send a key of that shape with `Bearer`. The features below are those of
+the current platform (the Hosted Payments Page, `processing_channel_id`); an account of the
+previous platform that lacks one gets the provider's error.
 
 ## Features
 
@@ -161,8 +173,14 @@ A declined payment is no error: `POST /payments` answers `201` with `status: Dec
 Relied on: [manage your Hosted Payments Page](https://www.checkout.com/docs/payments/accept-payments/accept-a-payment-on-a-hosted-page/manage-your-hosted-payments-page)
 (the request, `_links.redirect`, `cko-payment-id`), [the Hosted Payments Page in the API reference](https://api-reference.checkout.com/tag/Hosted-Payments-Page)
 (`cancel_url` and `failure_url`), [API keys](https://www.checkout.com/docs/developer-resources/api/manage-api-keys/api-keys)
-(`Bearer`, `sk_sbox_` keys) and [receive webhooks](https://www.checkout.com/docs/developer-resources/event-notifications/receive-webhooks)
-(`Cko-Signature`, hex HMAC-SHA256 of the body), read 2026-11-21.
+(`Bearer`, `sk_sbox_` keys), Checkout.com's official Node.js SDK
+[checkout-sdk-node](https://github.com/checkout/checkout-sdk-node) (`src/config.js`:
+`PREVIOUS_SECRET_KEY_REGEX` and the NAS key patterns; `src/auth-builder.js`: `Bearer` only for NAS
+keys, the previous key sent as it is, `sk_test_` keys to the sandbox), [the upgrade from the
+previous platform](https://www.checkout.com/docs/previous/upgrade-to-our-new-platform/payments/test-new-platform-payments/full-card-api) (the
+`Bearer` prefix comes with the new platform) and [receive webhooks](https://www.checkout.com/docs/developer-resources/event-notifications/receive-webhooks)
+(`Cko-Signature`, hex HMAC-SHA256 of the body), read 2026-11-21 (the previous platform's
+keys 2026-11-22). A key of the previous platform is not run against a sandbox here (`docs/todo.md`).
 
 ## Tests
 

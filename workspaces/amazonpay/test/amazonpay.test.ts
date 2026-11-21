@@ -1,0 +1,435 @@
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { constants, createHash, verify } from 'node:crypto';
+import { provider } from '@leyyo/core';
+import { testMatch, testTool } from '@leyyo/core/testing';
+import {
+  PaymentAuthenticationError,
+  PaymentConflictError,
+  PaymentDeclinedError,
+  PaymentInvalidError,
+  PaymentNotFoundError,
+  PaymentProviderError,
+  PaymentQuotaError,
+  PaymentRejectedError,
+  PaymentUnavailableError,
+  PaymentUnsupportedError,
+  payments,
+  type PaymentErrorClass,
+} from '@leyyo/payment';
+import {
+  PAYMENT_AMAZONPAY_CONFIG,
+  PAYMENT_AMAZONPAY_HOSTS,
+  PaymentAmazonpay,
+  PaymentAmazonpayConfig,
+  paymentAmazonpaySigner,
+  type PaymentAmazonpayOptions,
+} from '@leyyo/payment-amazonpay';
+import { attachFetch, useFakeApi } from './fake-api.ts';
+import {
+  answerOf,
+  CHARGE,
+  chargeOf,
+  errorOf,
+  isSigned,
+  KEYS,
+  PUBLIC_KEY,
+  SESSION,
+  sessionOf,
+} from './amazonpay-api.ts';
+
+const api = useFakeApi(answerOf);
+
+afterEach(() => {
+  payments.$testReset();
+  provider.$testClear('http-client');
+  api.next.length = 0;
+});
+
+/** An Amazon Pay connection to the fake, open. */
+async function connected(extra: Partial<PaymentAmazonpayOptions> = {}): Promise<PaymentAmazonpay> {
+  attachFetch();
+  const payment = PaymentAmazonpay.configure({ ...KEYS, baseUrl: api.url(), ...extra }).attach();
+  await payment.connect();
+  return payment;
+}
+
+/** The requests made since `before`. */
+function since(before: number): ReturnType<typeof api.requests> {
+  return api.requests().slice(before);
+}
+
+const ORDER = {
+  amount: { value: 1050, currency: 'USD' },
+  reference: 'R-1001',
+  returnUrl: 'https://velo.example/return',
+  paymentMethod: SESSION,
+};
+
+describe('[3.1] requests', () => {
+  test('[3.1.1] create updates the session the button made and answers the redirect', async () => {
+    const before = api.requests().length;
+    const payment = await connected();
+    // No call at connect.
+    assert.equal(api.requests().length, before);
+    const made = await payment.create({
+      ...ORDER,
+      description: 'Bike rental, one day',
+      cancelUrl: 'https://velo.example/cart',
+      metadata: { channel: 'web' },
+      capture: 'manual',
+      idempotencyKey: 'order-1001',
+    });
+    const [request] = since(before);
+    assert.equal(request?.method, 'PATCH');
+    assert.equal(request.path, `/v2/checkoutSessions/${SESSION}`);
+    assert.ok(isSigned(request));
+    assert.equal(request.headers['x-amz-pay-region'], 'na');
+    assert.equal(request.headers['x-amz-pay-host'], new URL(api.url()).host);
+    assert.match(String(request.headers['x-amz-pay-date']), /^\d{8}T\d{6}Z$/);
+    // Not on a PATCH, as Amazon Pay recommends.
+    assert.equal(request.headers['x-amz-pay-idempotency-key'], undefined);
+    assert.equal(request.headers['correlation-id'], undefined);
+    testMatch.same(request.body, {
+      webCheckoutDetails: {
+        checkoutResultReturnUrl: 'https://velo.example/return',
+        checkoutCancelUrl: 'https://velo.example/cart',
+      },
+      paymentDetails: {
+        paymentIntent: 'Authorize',
+        canHandlePendingAuthorization: false,
+        chargeAmount: { amount: '10.50', currencyCode: 'USD' },
+      },
+      merchantMetadata: {
+        merchantReferenceId: 'R-1001',
+        noteToBuyer: 'Bike rental, one day',
+        customInformation: '{"channel":"web"}',
+      },
+    });
+    testMatch.like(made, {
+      id: SESSION,
+      status: 'requires-action',
+      providerStatus: 'Open',
+      amount: { value: 1050, currency: 'USD' },
+      reference: 'R-1001',
+      action: { kind: 'redirect', url: `https://pay.amazon.com/redirect/checkoutId-${SESSION}` },
+    });
+  });
+
+  test('[3.1.2] capture completes an open session, then reads its charge', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    api.next.push(sessionOf('Open'));
+    const captured = await payment.capture({ paymentId: SESSION, idempotencyKey: 'complete-1' });
+    testMatch.like(captured, {
+      id: SESSION,
+      status: 'succeeded',
+      capturedAmount: { value: 1050, currency: 'USD' },
+    });
+    const [read, complete, charge] = since(before);
+    assert.equal(read?.method, 'GET');
+    assert.equal(complete?.path, `/v2/checkoutSessions/${SESSION}/complete`);
+    testMatch.same(complete.body, { chargeAmount: { amount: '10.50', currencyCode: 'USD' } });
+    // A key with a dash: the first 32 hex digits of its SHA-256, the same on every repeat.
+    assert.equal(
+      complete.headers['x-amz-pay-idempotency-key'],
+      createHash('sha256').update('complete-1').digest('hex').slice(0, 32),
+    );
+    assert.ok(isSigned(complete));
+    assert.equal(charge?.path, `/v2/charges/${CHARGE}`);
+  });
+
+  test('[3.1.3] capture, cancel and refund of a charge, by the session or by its id', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    api.next.push(sessionOf('Completed'), chargeOf('Authorized'));
+    testMatch.like(await payment.capture({ paymentId: SESSION, idempotencyKey: 'cap1' }), {
+      id: SESSION,
+      status: 'succeeded',
+    });
+    testMatch.like(
+      await payment.capture({ paymentId: CHARGE, amount: { value: 900, currency: 'USD' } }),
+      { id: CHARGE, capturedAmount: { value: 900 } },
+    );
+    testMatch.like(await payment.cancel({ paymentId: CHARGE }), {
+      status: 'canceled',
+      providerStatus: 'Canceled/MerchantCanceled',
+    });
+    const refund = await payment.refund({ paymentId: SESSION, idempotencyKey: 'refund1' });
+    testMatch.like(refund, {
+      paymentId: SESSION,
+      status: 'pending',
+      providerStatus: 'RefundInitiated',
+      amount: { value: 1050, currency: 'USD' },
+    });
+    const part = await payment.refund({
+      paymentId: CHARGE,
+      amount: { value: 300, currency: 'USD' },
+    });
+    testMatch.like(part, { amount: { value: 300 } });
+    const sent = since(before);
+    const [, read, capture, capture2, cancel, , , refunding, refunding2] = sent;
+    assert.equal(read?.path, `/v2/charges/${CHARGE}`);
+    assert.equal(capture?.path, `/v2/charges/${CHARGE}/capture`);
+    testMatch.same(capture.body, { captureAmount: { amount: '10.50', currencyCode: 'USD' } });
+    assert.equal(capture.headers['x-amz-pay-idempotency-key'], 'cap1');
+    testMatch.same(capture2?.body, { captureAmount: { amount: '9.00', currencyCode: 'USD' } });
+    assert.equal(cancel?.method, 'DELETE');
+    assert.equal(cancel.path, `/v2/charges/${CHARGE}/cancel`);
+    assert.ok(isSigned(cancel));
+    assert.equal(refunding?.path, '/v2/refunds');
+    testMatch.same(refunding.body, {
+      chargeId: CHARGE,
+      refundAmount: { amount: '10.50', currencyCode: 'USD' },
+    });
+    assert.equal(refunding.headers['x-amz-pay-idempotency-key'], 'refund1');
+    testMatch.same(refunding2?.body, {
+      chargeId: CHARGE,
+      refundAmount: { amount: '3.00', currencyCode: 'USD' },
+    });
+  });
+
+  test('[3.1.4] get: an open session, a complete one with its charge, the states of a charge', async () => {
+    const payment = await connected();
+    api.next.push(sessionOf('Open'));
+    testMatch.like(await payment.get(SESSION), { id: SESSION, status: 'requires-action' });
+    testMatch.like(await payment.get(SESSION), {
+      id: SESSION,
+      status: 'succeeded',
+      reference: 'R-1001',
+    });
+    api.next.push(
+      sessionOf('Canceled', { statusDetails: { state: 'Canceled', reasonCode: 'Expired' } }),
+    );
+    testMatch.like(await payment.get(SESSION), { status: 'expired' });
+    api.next.push(
+      sessionOf('Canceled', { statusDetails: { state: 'Canceled', reasonCode: 'BuyerCanceled' } }),
+    );
+    testMatch.like(await payment.get(SESSION), { status: 'canceled' });
+    for (const [state, reason, extra, expected] of [
+      ['Authorized', null, {}, 'authorized'],
+      ['AuthorizationInitiated', null, {}, 'pending'],
+      ['CaptureInitiated', null, {}, 'pending'],
+      ['Declined', 'HardDeclined', {}, 'failed'],
+      ['Canceled', 'ExpiredUnused', {}, 'expired'],
+      ['Captured', null, { refundedAmount: { amount: '10.50', currencyCode: 'USD' } }, 'refunded'],
+      [
+        'Captured',
+        null,
+        { refundedAmount: { amount: '1.00', currencyCode: 'USD' } },
+        'partially-refunded',
+      ],
+    ] as const) {
+      api.next.push(chargeOf(state, { ...extra, statusDetails: { state, reasonCode: reason } }));
+      assert.equal((await payment.get(CHARGE)).status, expected, `${state} ${String(reason)}`);
+    }
+  });
+
+  test('[3.1.5] refused before the call; a session without a charge; idempotency keys', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const cases: [string, Promise<unknown>][] = [
+      ['payment-method', payment.create({ ...ORDER, paymentMethod: undefined })],
+      ['payment-method', payment.create({ ...ORDER, paymentMethod: 'tok_visa' })],
+      ['return-url', payment.create({ ...ORDER, returnUrl: undefined })],
+      ['payment-id', payment.get('pay-1')],
+      ['payment-id', payment.refund({ paymentId: 'pay-1' })],
+    ];
+    for (const [field, running] of cases) {
+      const e = await testTool.rejectionOf(running);
+      assert.ok(e instanceof PaymentInvalidError, `${field}: ${String(e)}`);
+      assert.equal(e.params['field'], field);
+    }
+    await assert.rejects(payment.checkout({ ...ORDER }), PaymentUnsupportedError);
+    await assert.rejects(payment.verify({ headers: {}, body: '{}' }), PaymentUnsupportedError);
+    assert.equal(api.requests().length, before);
+    api.next.push(sessionOf('Open'));
+    const e = await testTool.rejectionOf(payment.cancel({ paymentId: SESSION }));
+    assert.ok(e instanceof PaymentRejectedError, String(e));
+    assert.equal(e.params['reason'], 'no-charge');
+    api.next.push(
+      sessionOf('Completed'),
+      chargeOf('Captured', { refundedAmount: { amount: '10.50', currencyCode: 'USD' } }),
+    );
+    await assert.rejects(payment.refund({ paymentId: SESSION }), PaymentRejectedError);
+  });
+});
+
+describe('[3.2] errors', () => {
+  test('[3.2.1] the reason codes, then the status', async () => {
+    const payment = await connected();
+    const cases: [ReturnType<typeof errorOf>, PaymentErrorClass][] = [
+      [errorOf(403, 'InvalidRequestSignature'), PaymentAuthenticationError],
+      [errorOf(401, 'UnauthorizedAccess'), PaymentAuthenticationError],
+      [errorOf(404, 'ResourceNotFound'), PaymentNotFoundError],
+      [errorOf(429, 'TooManyRequests'), PaymentQuotaError],
+      [errorOf(400, 'DuplicateIdempotencyKey'), PaymentConflictError],
+      [errorOf(400, 'HardDeclined'), PaymentDeclinedError],
+      [errorOf(422, 'TransactionAmountExceeded'), PaymentRejectedError],
+      [errorOf(400, 'InvalidParameterValue'), PaymentRejectedError],
+      [errorOf(500, 'InternalServerError'), PaymentProviderError],
+      [errorOf(503, 'ServiceUnavailable'), PaymentUnavailableError],
+    ];
+    for (const [reply, cls] of cases) {
+      api.next.push(reply);
+      const e = await testTool.rejectionOf(payment.get(CHARGE));
+      assert.ok(e instanceof cls, `${JSON.stringify(reply.body)}: ${String(e)}`);
+    }
+    api.next.push({ body: { chargeId: CHARGE } });
+    await assert.rejects(payment.get(CHARGE), PaymentProviderError);
+  });
+
+  test('[3.2.2] a server nothing listens on; missing or wrong keys and settings', async () => {
+    const payment = await connected({ baseUrl: 'http://127.0.0.1:9' });
+    await assert.rejects(payment.get(CHARGE), PaymentUnavailableError);
+    const cases: [Partial<PaymentAmazonpayOptions>, string][] = [
+      [{ privateKey: '' }, 'leyyo.payment.amazonpay.missing-credentials'],
+      [{ privateKey: 'not a key' }, 'leyyo.payment.amazonpay.wrong-key'],
+      [{ region: 'us' as 'na' }, 'leyyo.payment.amazonpay.wrong-region'],
+      [{ isSandbox: false }, 'leyyo.payment.amazonpay.wrong-environment'],
+    ];
+    for (const [index, [extra, code]] of cases.entries()) {
+      const none = PaymentAmazonpay.named(`none-${String(index)}`)
+        .configure({ ...KEYS, ...extra })
+        .attach();
+      assert.equal(await testTool.rejectionCodeOf(none.connect()), code);
+    }
+  });
+
+  test('[3.2.3] the environment in the path: a key id without a prefix', async () => {
+    const before = api.requests().length;
+    for (const [isSandbox, prefix] of [
+      [true, '/sandbox/v2/'],
+      [undefined, '/live/v2/'],
+    ] as const) {
+      const payment = await connected({
+        publicKeyId: 'AHEGSJCM3L2S637RBGABLAFW',
+        ...(isSandbox === undefined ? {} : { isSandbox }),
+      });
+      api.next.push(chargeOf());
+      await payment.get(CHARGE);
+      assert.ok(api.requests().at(-1)?.path.startsWith(prefix));
+      payments.$testReset();
+    }
+    assert.equal(api.requests().length, before + 2);
+  });
+
+  test('[3.2.4] the config and the hosts', () => {
+    assert.equal(PAYMENT_AMAZONPAY_CONFIG, 'leyyo.payment.amazonpay.PaymentAmazonpayConfig');
+    testMatch.same(PAYMENT_AMAZONPAY_HOSTS, {
+      na: 'pay-api.amazon.com',
+      eu: 'pay-api.amazon.eu',
+      jp: 'pay-api.amazon.jp',
+    });
+    assert.equal(typeof PaymentAmazonpayConfig, 'function');
+  });
+});
+
+describe('[3.3] signatures', () => {
+  test("[3.3.1] the canonical request in the layout of Amazon Pay's example (Signing requests)", () => {
+    const canonical = paymentAmazonpaySigner.canonicalRequest({
+      method: 'POST',
+      path: '/live/v2/checkoutSessions',
+      query: '',
+      headers: {
+        'x-amz-pay-region': 'na',
+        Accept: 'application/json',
+        'content-type': ' application/json ',
+        'x-amz-pay-date': '20190923T231908Z',
+        'x-amz-pay-host': 'pay-api.amazon.com',
+        'x-amz-pay-idempotency-key': 'cllHyiNvS8cJ8Zas',
+      },
+      body: '',
+    });
+    assert.equal(
+      canonical,
+      [
+        'POST',
+        '/live/v2/checkoutSessions',
+        '',
+        'accept:application/json',
+        'content-type:application/json',
+        'x-amz-pay-date:20190923T231908Z',
+        'x-amz-pay-host:pay-api.amazon.com',
+        'x-amz-pay-idempotency-key:cllHyiNvS8cJ8Zas',
+        'x-amz-pay-region:na',
+        '',
+        'accept;content-type;x-amz-pay-date;x-amz-pay-host;x-amz-pay-idempotency-key;x-amz-pay-region',
+        'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+      ].join('\n'),
+    );
+    assert.equal(
+      paymentAmazonpaySigner
+        .canonicalRequest({
+          method: 'GET',
+          path: '/v2/x',
+          query: 'b=2&a=x%20y&a=(1)',
+          headers: {},
+          body: '',
+        })
+        .split('\n')[2],
+      'a=%281%29&a=x%20y&b=2',
+    );
+  });
+
+  test('[3.3.2] the signature verifies with the public key (RSASSA-PSS, salt 32)', async () => {
+    const signer = paymentAmazonpaySigner.signer(
+      () => ({ ...KEYS, host: 'pay-api.amazon.com' }),
+      () => new Date('2019-09-23T23:19:08.123Z'),
+    );
+    const headers = await signer({
+      method: 'POST',
+      url: 'https://pay-api.amazon.com/v2/refunds',
+      headers: { 'X-Amz-Pay-Idempotency-Key': 'abc', 'Content-Type': 'application/json' },
+      body: new TextEncoder().encode('{"a":1}'),
+      isStreamBody: false,
+    });
+    assert.equal(headers['x-amz-pay-date'], '20190923T231908Z');
+    const signedHeaders = /SignedHeaders=([^,]+),/.exec(String(headers['authorization']))?.[1];
+    assert.equal(
+      signedHeaders,
+      'accept;content-type;x-amz-pay-date;x-amz-pay-host;x-amz-pay-idempotency-key;x-amz-pay-region',
+    );
+    const canonical = paymentAmazonpaySigner.canonicalRequest({
+      method: 'POST',
+      path: '/v2/refunds',
+      query: '',
+      headers: {
+        accept: 'application/json',
+        'content-type': 'application/json',
+        'x-amz-pay-date': '20190923T231908Z',
+        'x-amz-pay-host': 'pay-api.amazon.com',
+        'x-amz-pay-idempotency-key': 'abc',
+        'x-amz-pay-region': 'na',
+      },
+      body: '{"a":1}',
+    });
+    const signature = /Signature=(.+)$/.exec(String(headers['authorization']))?.[1];
+    assert.ok(
+      verify(
+        'sha256',
+        Buffer.from(paymentAmazonpaySigner.stringToSign(canonical)),
+        { key: PUBLIC_KEY, padding: constants.RSA_PKCS1_PSS_PADDING, saltLength: 32 },
+        Buffer.from(String(signature), 'base64'),
+      ),
+    );
+  });
+
+  test("[3.3.3] the button payload, signed with the connection's key", async () => {
+    const payment = await connected();
+    const payload =
+      '{"webCheckoutDetails":{"checkoutReviewReturnUrl":"https://velo.example/review"},"storeId":"amzn1.application-oa2-client.velo"}';
+    const signature = payment.signPayload(payload);
+    const toSign = `AMZN-PAY-RSASSA-PSS-V2\n${createHash('sha256').update(payload).digest('hex')}`;
+    assert.ok(
+      verify(
+        'sha256',
+        Buffer.from(toSign),
+        { key: PUBLIC_KEY, padding: constants.RSA_PKCS1_PSS_PADDING, saltLength: 32 },
+        Buffer.from(signature, 'base64'),
+      ),
+    );
+    await payment.close();
+    assert.throws(() => payment.signPayload(payload), PaymentUnavailableError);
+  });
+});

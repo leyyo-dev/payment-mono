@@ -5,12 +5,27 @@ import type { PaymentOptions } from '@leyyo/payment';
 export const PAYMENT_CHECKOUTCOM_CONFIG = 'leyyo.payment.checkoutcom.PaymentCheckoutcomConfig';
 
 /**
+ * The platform of a Checkout.com account: `nas` (the current one, its keys sent as
+ * `Authorization: Bearer <key>`) or `previous` (the platform before it, also called ABC, whose
+ * secret keys `sk_test_<uuid>` and `sk_<uuid>` are sent without `Bearer`).
+ */
+export type PaymentCheckoutcomPlatform = 'nas' | 'previous';
+
+/**
  * The options of a Checkout.com connection: a secret key of the account (`sk_sbox_...` in the
  * sandbox, `sk_...` in production), its processing channel and the webhook's signature key.
  */
 export interface PaymentCheckoutcomOptions extends PaymentOptions {
-  /** The secret API key, sent as a bearer token; `sk_sbox_` keys go to the sandbox. */
+  /**
+   * The secret API key: sent as a bearer token on the current platform, as it is on the previous
+   * one; `sk_sbox_` and `sk_test_` keys go to the sandbox.
+   */
   readonly secretKey: string;
+  /**
+   * The platform of the account; from the shape of the key when missing: `previous` for a key
+   * `sk_test_<uuid>` or `sk_<uuid>`, `nas` for any other.
+   */
+  readonly platform?: PaymentCheckoutcomPlatform | undefined;
   /** The processing channel of the payments and pages (`pc_...`). */
   readonly processingChannelId?: string | undefined;
   /**
@@ -33,6 +48,9 @@ export interface PaymentCheckoutcomOptions extends PaymentOptions {
 export class PaymentCheckoutcomConfig implements PaymentCheckoutcomOptions {
   /** `PAYMENT_CHECKOUTCOM_SECRET_KEY`: the secret API key. */
   @Field('leyyo.core.PlainText') @Secret() @Sealed() secretKey!: string;
+  /** `PAYMENT_CHECKOUTCOM_PLATFORM`: `nas` or `previous`; from the key's shape when missing. */
+  @Field("'nas' | 'previous' | undefined") @Sealed() platform:
+    PaymentCheckoutcomPlatform | undefined;
   /** `PAYMENT_CHECKOUTCOM_PROCESSING_CHANNEL_ID`: the processing channel (`pc_...`). */
   @Field('leyyo.core.PlainText | undefined') @Sealed() processingChannelId: string | undefined;
   /** `PAYMENT_CHECKOUTCOM_PREFIX`: the account's prefix of the API's host. */

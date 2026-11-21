@@ -22,9 +22,12 @@ with a health check, metrics and mapped errors. Decided 2026-11-21.
 | `workspaces/paytr`       | `@leyyo/payment-paytr`       | `PaymentPaytr`       | `HttpClient`                                   | built |
 | `workspaces/craftgate`   | `@leyyo/payment-craftgate`   | `PaymentCraftgate`   | `HttpClient` (no SDK)                          | built |
 | `workspaces/paddle`      | `@leyyo/payment-paddle`      | `PaymentPaddle`      | `HttpClient` (no SDK)                          | built |
+| `workspaces/iyzico`      | `@leyyo/payment-iyzico`      | `PaymentIyzico`      | `HttpClient` and its signer (no SDK)           | built |
+| `workspaces/amazonpay`   | `@leyyo/payment-amazonpay`   | `PaymentAmazonpay`   | `HttpClient` and its signer (no SDK)           | built |
+| `workspaces/wechatpay`   | `@leyyo/payment-wechatpay`   | `PaymentWechatpay`   | `HttpClient` and its signer (no SDK)           | built |
 
-iyzico, Amazon Pay, WeChat Pay, Alipay+ and the Turkish banks' virtual POS have no package; why is
-in the decisions below and in `docs/todo.md`.
+Alipay+ and the Turkish banks' virtual POS have no package; why is in the decisions below and in
+`docs/todo.md`.
 
 ## The base
 
@@ -137,12 +140,18 @@ in the decisions below and in `docs/todo.md`.
     each request), Amazon Pay (`AMZN-PAY-RSASSA-PSS-V2`), WeChat Pay API v3
     (`WECHATPAY2-SHA256-RSA2048`) and Checkout.com's legacy secret keys (sent without `Bearer`). A
     request signer of `HttpClient` (a hook that gets the method, the URL, the headers and the body
-    and returns headers, `Authorization` included) would bring them in; that is a change of
-    leyyo/http-mono (`docs/todo.md`).
-12. **iyzico is not built** (2026-11-21): its auth needs the request signer (decision 11), and its
-    SDK `iyzipay` 2.0.71 runs on `postman-request` (a fork of the deprecated `request`) with
-    callbacks, its own HTTP stack and no `AbortSignal` or per-call timeout, so it would bypass the
-    http-client provider, its metrics and limits. Craftgate and PayTR take Turkish cards meanwhile.
+    and returns headers, `Authorization` included) would bring them in. Changed 2026-11-22:
+    `HttpClientConfig.signer` came with `@leyyo/http` 2.0.22, and each of them signs inside its
+    driver (`paymentIyzicoSigner`, `paymentAmazonpaySigner`, `paymentWechatpaySigner`; Checkout.com
+    writes the previous platform's key as it is). The signer runs on every try, so a timestamp or
+    a nonce is fresh each time. The signatures are checked against the providers' own SDKs and
+    their test vectors where they have one (iyzipay-node, wechatpay-go; Amazon Pay's RSASSA-PSS is
+    randomized and has none).
+12. **iyzico without its SDK** (2026-11-21, built 2026-11-22): its SDK `iyzipay` 2.0.71 runs on
+    `postman-request` (a fork of the deprecated `request`) with callbacks, its own HTTP stack and
+    no `AbortSignal` or per-call timeout, so it would bypass the http-client provider, its metrics
+    and limits. The driver signs `IYZWSv2` itself (decision 11) and checks the `signature` of
+    every answer that has one, with the fields iyzico's SDK checks.
 13. **Apple Pay and Google Pay are methods, not drivers** (2026-11-21): the gateways show them on
     their hosted pages once enabled; on the server their token is the gateway's payment-method
     token (Stripe `pm_...`, a Braintree nonce, a Square source id), which `create` takes. The
@@ -192,6 +201,9 @@ webhook setup, its errors, the documents it relied on and its live test. In shor
 - **Checkout.com**: `POST /payments` with `tok_` / `src_`, the Hosted Payments Page, captures,
   voids and refunds answered `202` and read back; the host from the key (`sk_sbox_` the sandbox)
   and a `prefix`; `Cko-Signature` over the raw body (no timestamp, so no replay check).
+- **Checkout.com, the previous platform** (2026-11-22): a secret key `sk_test_<uuid>` or
+  `sk_<uuid>` (the pattern of Checkout.com's SDK), or `platform: 'previous'`, goes without
+  `Bearer` through the signer; `sk_test_` keys go to the sandbox.
 - **Mollie**: the Payments API v2; `_links.checkout.href` is the hosted page, `cardToken` of
   Mollie Components is `create`; manual capture with `captureMode: manual`, release of an
   authorization, `DELETE` of an open payment; classic webhooks read the payment, next-gen ones
@@ -222,3 +234,18 @@ webhook setup, its errors, the documents it relied on and its live test. In shor
 - **Paddle**: one-off transactions with non-catalog prices, `checkout.url` of the account's
   default payment link, adjustments for refunds (spread over the lines for a partial one), cancel
   of a `ready` transaction; `Paddle-Signature` (`ts`, every `h1`) of `ts:body`.
+- **iyzico** (2026-11-22): the Checkout Form (`checkoutform/initialize/auth/ecom` and its
+  retrieve), the payment detail, a cancel on the day, refunds v2 by the payment id (a basket of
+  several items is refused); `IYZWSv2` of the random key, the path and the body, a new random key
+  per try in `x-iyzi-rnd`; answers checked by their `signature`; `X-IYZ-SIGNATURE-V3` of the direct
+  and the hosted format. No `create` or `capture`: its API payments take the card on the server
+  (decision 4).
+- **Amazon Pay** (2026-11-22): API v2; the button makes the Checkout Session in the browser,
+  `create` updates it and answers the redirect, `capture` completes it or captures its charge;
+  `AMZN-PAY-RSASSA-PSS-V2` (salt 32) over the canonical request; `signPayload` signs the button's
+  payload. No `verify`: its notifications come through Amazon SNS (`docs/todo.md`).
+- **WeChat Pay** (2026-11-22): API v3, Native (`code_url`) and H5 (`h5_url`) orders, the query,
+  the close, domestic refunds; `WECHATPAY2-SHA256-RSA2048` with the merchant's API key, every
+  answer and notification checked with WeChat Pay's public key (or a platform certificate) by
+  `Wechatpay-Serial`, the time within 5 minutes; the notification's resource decrypted with the
+  APIv3 key (AES-256-GCM). No sandbox exists for API v3.
