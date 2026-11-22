@@ -113,7 +113,7 @@ through the session (one read more). A charge's id (`S01-...-C...`) works as wel
   `PaymentRejectedError` (`reason: no-charge`).
 - **verify** is not built: Amazon Pay's notifications (IPN) come through Amazon SNS, whose
   signature is checked with a certificate downloaded from the URL the message names; see
-  `docs/todo.md`. Read the payment with `get` meanwhile.
+  `docs/todo.md` of leyyo/common-mono. Read the payment with `get` meanwhile.
 - No retries (`docs/design.md`).
 
 ## Statuses
@@ -168,7 +168,7 @@ example on the signing page do not reproduce from the canonical request it shows
 check the canonical request's layout against that example and verify every signature with the
 public key. The SDK writes `x-amz-pay-date` as `2019-09-23T23:19:08Z` and does not trim header
 values; the driver follows the docs (`20190923T231908Z`, trimmed). Not run against the sandbox
-here (`docs/todo.md`).
+here (`docs/todo.md` of leyyo/common-mono).
 
 ## Tests
 

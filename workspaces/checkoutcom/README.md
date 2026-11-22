@@ -116,7 +116,7 @@ previous platform that lacks one gets the provider's error.
   | an `expiresAt` (the Hosted Payments Page has none)      | `expires-at`     |
 
 - **Amounts**: in minor units, as ISO 4217; Checkout.com's own table of digits was not checked
-  against ISO (`docs/todo.md`).
+  against ISO (`docs/todo.md` of leyyo/common-mono).
 - No retries (`docs/design.md`).
 
 ## Statuses
@@ -180,7 +180,7 @@ keys, the previous key sent as it is, `sk_test_` keys to the sandbox), [the upgr
 previous platform](https://www.checkout.com/docs/previous/upgrade-to-our-new-platform/payments/test-new-platform-payments/full-card-api) (the
 `Bearer` prefix comes with the new platform) and [receive webhooks](https://www.checkout.com/docs/developer-resources/event-notifications/receive-webhooks)
 (`Cko-Signature`, hex HMAC-SHA256 of the body), read 2026-11-21 (the previous platform's
-keys 2026-11-22). A key of the previous platform is not run against a sandbox here (`docs/todo.md`).
+keys 2026-11-22). A key of the previous platform is not run against a sandbox here (`docs/todo.md` of leyyo/common-mono).
 
 ## Tests
 

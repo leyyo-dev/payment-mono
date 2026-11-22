@@ -82,7 +82,7 @@ no baggage. `connectTimeoutMs` is not used: opening makes no call.
 
 - **Not features**: `create` (Paddle takes a card only in Paddle Checkout), `capture` and partial
   capture (Paddle has no deferred capture; a manual capture is refused by the base with
-  `field: 'capture'`). Subscriptions and catalog prices are not used (`docs/todo.md`).
+  `field: 'capture'`). Subscriptions and catalog prices are not used (`docs/todo.md` of leyyo/common-mono).
 - **checkout**: one line per item, each a non-catalog price with a non-catalog product
   (`price.description` and `name` the item's name, `unit_price.amount` its minor units as a
   string, `tax_mode`, `product.name`, `product.tax_category`; a quantity above 100 gets its own

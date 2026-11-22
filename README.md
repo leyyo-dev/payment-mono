@@ -76,7 +76,7 @@ README says why).
 The decisions of the base and of each driver are in `docs/design.md`; the providers without a
 driver (Alipay+, the Turkish banks' virtual POS), the later phases
 (subscriptions, payouts, marketplaces, disputes, saved cards) and the open work are in
-`docs/todo.md`.
+`docs/todo.md` of leyyo/common-mono.
 
 ## Apple Pay and Google Pay
 

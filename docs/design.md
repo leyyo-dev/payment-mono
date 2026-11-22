@@ -27,7 +27,7 @@ with a health check, metrics and mapped errors. Decided 2026-11-21.
 | `workspaces/wechatpay`   | `@leyyo/payment-wechatpay`   | `PaymentWechatpay`   | `HttpClient` and its signer (no SDK)           | built |
 
 Alipay+ and the Turkish banks' virtual POS have no package; why is in the decisions below and in
-`docs/todo.md`.
+`docs/todo.md` of leyyo/common-mono.
 
 ## The base
 
@@ -84,7 +84,7 @@ Alipay+ and the Turkish banks' virtual POS have no package; why is in the decisi
    only `cnon:` / `ccof:`, Craftgate only a stored card (`cardUserKey:cardToken`), Mercado Pago
    only a card token of its card form. Providers that need raw card data on the server (the
    Turkish banks' virtual POS: Garanti BBVA, İş Bankası, Yapı Kredi Posnet; PayTR's Direct API)
-   are not built (`docs/todo.md`, `np`).
+   are not built (`docs/todo.md` of leyyo/common-mono, `np`).
 5. **Money in minor units** (2026-11-21): an amount is `{ value, currency }`, `value` a safe
    integer of the minor unit, `currency` an active ISO 4217 code; an unknown code is refused. The
    base knows every exponent (JPY 0, KWD 3, CLF 4) and gives drivers the decimal text
@@ -166,7 +166,7 @@ Alipay+ and the Turkish banks' virtual POS have no package; why is in the decisi
 15. **Later phases** (2026-11-21): subscriptions and billing (Stripe Billing, Paddle Billing,
     Mollie subscriptions, Chargebee, Recurly, Zuora, Maxio, Lago, Orb, Polar: the scope of Laravel
     Cashier), payouts, marketplaces and split payments, disputes, saved cards and customers are
-    `docs/todo.md` items, not half-built here.
+    `docs/todo.md` of leyyo/common-mono items, not half-built here.
 16. **The provider's reference rules win** (2026-11-21): the base takes references of 1 to 64
     characters; a driver refuses what its provider cannot keep (`reference`): PayTR's
     `merchant_oid` is letters and digits only and is the payment's id, Mercado Pago takes
@@ -190,7 +190,7 @@ webhook setup, its errors, the documents it relied on and its live test. In shor
   metadata (`reference`); refunds read from `latest_charge`.
 - **Adyen**: Checkout API v72; `checkout` is `POST /sessions` with `mode: hosted`, `create`
   `POST /payments` with Drop-in's data; captures and refunds are asynchronous (`received` is
-  `pending`), no `get` and no `cancel` (a cancel answers no amount; `docs/todo.md`). Test
+  `pending`), no `get` and no `cancel` (a cancel answers no amount; `docs/todo.md` of leyyo/common-mono). Test
   environment unless `livePrefix` is given. HMAC notifications over the documented fields, checked
   per item with Adyen's published example in a test; Basic credentials of the webhook when
   configured.
@@ -215,13 +215,13 @@ webhook setup, its errors, the documents it relied on and its live test. In shor
 - **Braintree**: the GraphQL API (`chargePaymentMethod`, `authorizePaymentMethod`,
   `captureTransaction`, `voidTransaction`, `refundTransaction`, `node`); a required `currency`
   option, the merchant account's, since Braintree charges in it whatever the request says; no
-  `checkout` (Drop-in is in the browser) and no `verify` (its webhooks are XML; `docs/todo.md`).
+  `checkout` (Drop-in is in the browser) and no `verify` (its webhooks are XML; `docs/todo.md` of leyyo/common-mono).
 - **Razorpay**: Payment Links for `checkout` (Orders need its `checkout.js`), payments, captures
   (full only) and refunds; no void; `X-Razorpay-Signature` (no timestamp).
 - **Mercado Pago**: Checkout Pro preferences (`init_point`), `POST /v1/payments` with
   `<payment_method_id>:<card token>`, capture and cancel with `PUT`, refunds; `x-signature` over
   `id:<data.id>;request-id:<x-request-id>;ts:<ts>;`, `data.id` taken from the body (the base has
-  no query of a notification; `docs/todo.md`), then the payment is read.
+  no query of a notification; `docs/todo.md` of leyyo/common-mono), then the payment is read.
 - **PayTR**: the iFrame API (`get-token`, the page `odeme/guvenli/{token}`), the status query
   and refunds, each with its HMAC token; the payment id is the `merchant_oid`; the callback's hash
   covers `merchant_oid`, the salt, `status` and `total_amount` (no timestamp; the application
@@ -243,7 +243,7 @@ webhook setup, its errors, the documents it relied on and its live test. In shor
 - **Amazon Pay** (2026-11-22): API v2; the button makes the Checkout Session in the browser,
   `create` updates it and answers the redirect, `capture` completes it or captures its charge;
   `AMZN-PAY-RSASSA-PSS-V2` (salt 32) over the canonical request; `signPayload` signs the button's
-  payload. No `verify`: its notifications come through Amazon SNS (`docs/todo.md`).
+  payload. No `verify`: its notifications come through Amazon SNS (`docs/todo.md` of leyyo/common-mono).
 - **WeChat Pay** (2026-11-22): API v3, Native (`code_url`) and H5 (`h5_url`) orders, the query,
   the close, domestic refunds; `WECHATPAY2-SHA256-RSA2048` with the merchant's API key, every
   answer and notification checked with WeChat Pay's public key (or a platform certificate) by

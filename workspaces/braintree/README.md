@@ -126,7 +126,7 @@ A refund is a transaction of its own: `SETTLED`, `SETTLEMENT_CONFIRMED` are `suc
 
 ## Webhooks
 
-Not verified by this driver yet (`docs/todo.md`): Braintree posts `bt_signature` and `bt_payload`
+Not verified by this driver yet (`docs/todo.md` of leyyo/common-mono): Braintree posts `bt_signature` and `bt_payload`
 as a form, the payload a base64 XML document; the signature (`<public key>|<HMAC-SHA1 hex of the
 payload, keyed with the SHA-1 of the private key>`) is easy to check, but mapping the XML needs a
 parser, and the transaction notifications are only about settlement and disbursement. Read the

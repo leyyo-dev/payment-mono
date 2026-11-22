@@ -94,7 +94,7 @@ webhook is the event's (below).
   callback and the webhook, and `get(token)` reads the payment of a checkout.
 - **create**: a payment with a card of Craftgate's card storage, `paymentMethod` as
   `<cardUserKey>:<cardToken>`, without 3-D Secure (`walletPrice: 0`, `installment: 1`); never a
-  card number (`docs/design.md`). Storing cards is not built (`docs/todo.md`).
+  card number (`docs/design.md`). Storing cards is not built (`docs/todo.md` of leyyo/common-mono).
 - **capture**: the post-auth of a `PRE_AUTH` payment, with `paidPrice` for a part of it.
 - **cancel**: Craftgate has no void of its own: the refund API cancels a payment that is not
   settled yet (`refundType: CANCEL`, `canceled`) and refunds one that is (`REFUND`, `refunded`).
@@ -177,7 +177,7 @@ addresses, idempotency), [the transaction webhook](https://developer.craftgate.i
 (codes above 10000 are payment errors), read 2026-11-21. The developer portal shows its pages only
 after a sandbox login, so the HTTP statuses of the errors, the unit of `eventTimestamp`, what
 `payloadId` is for each event, `returnBackUrl` and cancelling through the refund API come from the
-client and are to be checked on a sandbox account (`docs/todo.md`).
+client and are to be checked on a sandbox account (`docs/todo.md` of leyyo/common-mono).
 
 ## Tests
 

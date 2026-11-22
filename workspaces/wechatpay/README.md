@@ -162,7 +162,7 @@ the fields and the states; the test vectors below), [the Native product](https:/
 and [signature generation](https://pay.weixin.qq.com/doc/global/v3/en/4012357147), read
 2026-11-22. WeChat Pay API v3 has no sandbox (the old simulation system was for API v2), so the
 driver was not run against WeChat Pay; its error codes and the H5 `redirect_url` are taken from the
-SDK and the docs, not from answers (`docs/todo.md`).
+SDK and the docs, not from answers (`docs/todo.md` of leyyo/common-mono).
 
 ## Tests
 
