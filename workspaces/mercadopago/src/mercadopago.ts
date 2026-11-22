@@ -401,6 +401,14 @@ export class PaymentMercadopago extends PaymentBase<HttpClient, PaymentMercadopa
     ];
   }
 
+  protected override errorReasonOf(e: unknown): string | undefined {
+    if (!(e instanceof BaseError)) {
+      return undefined;
+    }
+    const { error } = (e.sensitive['body'] ?? {}) as MercadopagoError;
+    return error;
+  }
+
   protected errorClassOf(e: unknown): PaymentErrorClass | undefined {
     if (e instanceof HttpClientTimeoutError || e instanceof HttpClientCanceledError) {
       return PaymentTimeoutError;

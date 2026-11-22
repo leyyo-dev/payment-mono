@@ -1,6 +1,6 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { provider } from '@leyyo/core';
+import { provider, BaseError } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   PaymentAuthenticationError,
@@ -281,6 +281,14 @@ describe('[3.3] errors', () => {
       await testTool.rejectionCodeOf(wrong.connect()),
       'leyyo.payment.paddle.missing-key',
     );
+  });
+
+  test("[3.3.3] the provider's code of a failure is the reason of the mapped class", async () => {
+    const payment = await connected();
+    api.next.push(errorOf(400, 'transaction_payment_method_declined'));
+    const e = await testTool.rejectionOf(payment.get('txn_1'));
+    assert.ok(e instanceof BaseError, String(e));
+    assert.equal(e.toPublicJSON().params['reason'], 'transaction_payment_method_declined');
   });
 });
 

@@ -458,6 +458,14 @@ export class PaymentWechatpay extends PaymentBase<PaymentWechatpayNative, Paymen
     return Promise.resolve([this._eventOf(notification, plain)]);
   }
 
+  protected override errorReasonOf(e: unknown): string | undefined {
+    if (!(e instanceof BaseError)) {
+      return undefined;
+    }
+    const { code } = (e.sensitive['body'] ?? {}) as WechatErrorBody;
+    return code;
+  }
+
   protected errorClassOf(e: unknown): PaymentErrorClass | undefined {
     // The signal of the call ran out, or the client's own limit.
     if (e instanceof HttpClientTimeoutError || e instanceof HttpClientCanceledError) {

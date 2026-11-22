@@ -392,6 +392,14 @@ export class PaymentSquare extends PaymentBase<HttpClient, PaymentSquareOptions>
     return Promise.resolve([this._eventOf(JSON.parse(wire.text) as SquareEvent)]);
   }
 
+  protected override errorReasonOf(e: unknown): string | undefined {
+    if (!(e instanceof BaseError)) {
+      return undefined;
+    }
+    const { errors } = (e.sensitive['body'] ?? {}) as SquareErrors;
+    return errors?.[0]?.code;
+  }
+
   protected errorClassOf(e: unknown): PaymentErrorClass | undefined {
     // The signal of the call ran out, or the client's own limit.
     if (e instanceof HttpClientTimeoutError || e instanceof HttpClientCanceledError) {

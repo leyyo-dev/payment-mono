@@ -1,6 +1,6 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { provider } from '@leyyo/core';
+import { provider, BaseError } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   PaymentAuthenticationError,
@@ -299,6 +299,14 @@ describe('[3.3] errors', () => {
       await testTool.rejectionCodeOf(empty.connect()),
       'leyyo.payment.square.missing-token',
     );
+  });
+
+  test("[3.3.3] the provider's code of a failure is the reason of the mapped class", async () => {
+    const payment = await connected();
+    api.next.push(errorOf(402, 'PAYMENT_METHOD_ERROR', 'INSUFFICIENT_FUNDS'));
+    const e = await testTool.rejectionOf(payment.get('P1'));
+    assert.ok(e instanceof BaseError, String(e));
+    assert.equal(e.toPublicJSON().params['reason'], 'INSUFFICIENT_FUNDS');
   });
 });
 

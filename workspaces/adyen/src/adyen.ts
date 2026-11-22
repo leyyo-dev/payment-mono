@@ -372,6 +372,14 @@ export class PaymentAdyen extends PaymentBase<HttpClient, PaymentAdyenOptions> {
     return Promise.resolve(items.map((i) => this._eventOf(i)));
   }
 
+  protected override errorReasonOf(e: unknown): string | undefined {
+    if (!(e instanceof BaseError)) {
+      return undefined;
+    }
+    const { errorCode } = (e.sensitive['body'] ?? {}) as AdyenError;
+    return errorCode;
+  }
+
   protected errorClassOf(e: unknown): PaymentErrorClass | undefined {
     // The signal of the call ran out, or the client's own limit.
     if (e instanceof HttpClientTimeoutError || e instanceof HttpClientCanceledError) {

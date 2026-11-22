@@ -1,7 +1,7 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { X509Certificate } from 'node:crypto';
-import { provider } from '@leyyo/core';
+import { provider, BaseError } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   PaymentAuthenticationError,
@@ -349,6 +349,14 @@ describe('[3.3] errors', () => {
     assert.equal(PAYMENT_WECHATPAY_CONFIG, 'leyyo.payment.wechatpay.PaymentWechatpayConfig');
     assert.equal(PAYMENT_WECHATPAY_BASE_URL, 'https://api.mch.weixin.qq.com');
     assert.equal(typeof PaymentWechatpayConfig, 'function');
+  });
+
+  test("[3.3.4] the provider's code of a failure is the reason of the mapped class", async () => {
+    const payment = await connected();
+    api.next.push(errorOf(403, 'USER_ACCOUNT_ABNORMAL'));
+    const e = await testTool.rejectionOf(payment.get('R-1001'));
+    assert.ok(e instanceof BaseError, String(e));
+    assert.equal(e.toPublicJSON().params['reason'], 'USER_ACCOUNT_ABNORMAL');
   });
 });
 

@@ -371,6 +371,14 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
     return Promise.resolve([this._eventOf(JSON.parse(wire.text) as CkoEvent)]);
   }
 
+  protected override errorReasonOf(e: unknown): string | undefined {
+    if (!(e instanceof BaseError)) {
+      return undefined;
+    }
+    const { error_codes: codes } = (e.sensitive['body'] ?? {}) as CkoError;
+    return codes?.[0];
+  }
+
   protected errorClassOf(e: unknown): PaymentErrorClass | undefined {
     // The signal of the call ran out, or the client's own limit.
     if (e instanceof HttpClientTimeoutError || e instanceof HttpClientCanceledError) {

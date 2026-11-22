@@ -1,7 +1,7 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { constants, createHash, verify } from 'node:crypto';
-import { provider } from '@leyyo/core';
+import { provider, BaseError } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   PaymentAuthenticationError,
@@ -322,6 +322,14 @@ describe('[3.2] errors', () => {
       jp: 'pay-api.amazon.jp',
     });
     assert.equal(typeof PaymentAmazonpayConfig, 'function');
+  });
+
+  test("[3.2.5] the provider's code of a failure is the reason of the mapped class", async () => {
+    const payment = await connected();
+    api.next.push(errorOf(400, 'HardDeclined'));
+    const e = await testTool.rejectionOf(payment.get(CHARGE));
+    assert.ok(e instanceof BaseError, String(e));
+    assert.equal(e.toPublicJSON().params['reason'], 'HardDeclined');
   });
 });
 

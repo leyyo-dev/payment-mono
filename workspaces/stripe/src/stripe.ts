@@ -109,7 +109,12 @@ interface StripeEvent {
 
 /** The body of Stripe's errors. */
 interface StripeError {
-  readonly error?: { readonly type?: string; readonly code?: string };
+  readonly error?: {
+    readonly type?: string;
+    readonly code?: string;
+    /** The issuer's reason of a declined card (`insufficient_funds`). */
+    readonly decline_code?: string;
+  };
 }
 
 /**
@@ -427,6 +432,14 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
       this.unverified('timestamp');
     }
     return Promise.resolve([this._eventOf(JSON.parse(wire.text) as StripeEvent)]);
+  }
+
+  protected override errorReasonOf(e: unknown): string | undefined {
+    if (!(e instanceof BaseError)) {
+      return undefined;
+    }
+    const { error } = (e.sensitive['body'] ?? {}) as StripeError;
+    return error?.decline_code ?? error?.code;
   }
 
   protected errorClassOf(e: unknown): PaymentErrorClass | undefined {

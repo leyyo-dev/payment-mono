@@ -480,6 +480,14 @@ export class PaymentCraftgate extends PaymentBase<PaymentCraftgateNative, Paymen
     return Promise.resolve([this._eventOf(eventType, eventTimestamp, status, String(payloadId))]);
   }
 
+  protected override errorReasonOf(e: unknown): string | undefined {
+    if (!(e instanceof BaseError)) {
+      return undefined;
+    }
+    const { errors } = (e.sensitive['body'] ?? {}) as CraftgateErrorBody;
+    return errors?.errorGroup ?? errors?.errorCode;
+  }
+
   protected errorClassOf(e: unknown): PaymentErrorClass | undefined {
     // The signal of the call ran out, or the client's own limit.
     if (e instanceof HttpClientTimeoutError || e instanceof HttpClientCanceledError) {

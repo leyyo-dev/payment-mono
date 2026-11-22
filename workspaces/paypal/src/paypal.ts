@@ -526,6 +526,16 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
     return [this._eventOf(event)];
   }
 
+  protected override errorReasonOf(e: unknown): string | undefined {
+    if (!(e instanceof BaseError)) {
+      return undefined;
+    }
+    const answer = (e.sensitive['body'] ?? {}) as PaypalError;
+    return (
+      answer.details?.find((d) => typeof d.issue === 'string')?.issue ?? answer.name ?? answer.error
+    );
+  }
+
   protected errorClassOf(e: unknown): PaymentErrorClass | undefined {
     // The signal of the call ran out, or the client's own limit.
     if (e instanceof HttpClientTimeoutError || e instanceof HttpClientCanceledError) {

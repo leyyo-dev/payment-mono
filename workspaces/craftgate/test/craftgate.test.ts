@@ -1,6 +1,6 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { provider } from '@leyyo/core';
+import { provider, BaseError } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   PaymentAuthenticationError,
@@ -315,5 +315,13 @@ describe('[3.3] errors', () => {
     assert.equal(PAYMENT_CRAFTGATE_BASE_URL, 'https://api.craftgate.io');
     assert.equal(PAYMENT_CRAFTGATE_SANDBOX_BASE_URL, 'https://sandbox-api.craftgate.io');
     assert.equal(typeof PaymentCraftgateConfig, 'function');
+  });
+
+  test("[3.3.4] the provider's code of a failure is the reason of the mapped class", async () => {
+    const payment = await connected();
+    api.next.push(errorOf(400, '10051', 'NOT_SUFFICIENT_FUNDS'));
+    const e = await testTool.rejectionOf(payment.get('1'));
+    assert.ok(e instanceof BaseError, String(e));
+    assert.equal(e.toPublicJSON().params['reason'], 'NOT_SUFFICIENT_FUNDS');
   });
 });

@@ -426,6 +426,14 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
     ]);
   }
 
+  protected override errorReasonOf(e: unknown): string | undefined {
+    if (!(e instanceof BaseError)) {
+      return undefined;
+    }
+    const answer = e.sensitive['body'] as IyzicoAnswer | undefined;
+    return answer?.errorGroup ?? answer?.errorCode;
+  }
+
   protected errorClassOf(e: unknown): PaymentErrorClass | undefined {
     // The signal of the call ran out, or the client's own limit.
     if (e instanceof HttpClientTimeoutError || e instanceof HttpClientCanceledError) {

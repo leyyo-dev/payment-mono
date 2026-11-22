@@ -171,6 +171,11 @@ One class per kind; none carries a code:
 | `PaymentUnavailableError`    | 503    | the provider cannot be reached; the only one that marks a connection down |
 | `PaymentTimeoutError`        | 504    | no answer within `callTimeoutMs`; the work may have been done             |
 
+A mapped error carries `connection`, `op` and, where the provider gives one, its code of the
+failure as `reason` (`insufficient_funds`, `INSTRUMENT_DECLINED`): a driver returns it from
+`errorReasonOf(e)`. Nothing else of the provider's answer or of the HTTP call (its URL, its status)
+reaches a caller; the library's error stays the cause, written to the log with it.
+
 `classOfStatus(status)` maps an HTTP status for a driver after its provider's own codes. No
 driver retries (`docs/design.md`).
 

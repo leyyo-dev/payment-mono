@@ -371,6 +371,31 @@ describe('[3.3] errors', () => {
       'leyyo.payment.stripe.missing-key',
     );
   });
+
+  test('[3.3.3] a declined card carries the decline code, else the code, as its reason', async () => {
+    const payment = await connected();
+    api.next.push({
+      status: 402,
+      body: {
+        error: {
+          type: 'card_error',
+          code: 'card_declined',
+          decline_code: 'insufficient_funds',
+          message: 'fake',
+        },
+      },
+    });
+    const first = await testTool.rejectionOf(payment.get('pi_1'));
+    assert.ok(first instanceof PaymentDeclinedError);
+    testMatch.like(first.toPublicJSON().params, {
+      connection: 'main',
+      op: 'get',
+      reason: 'insufficient_funds',
+    });
+    api.next.push(errorOf(402, 'card_error', 'expired_card'));
+    const second = await testTool.rejectionOf(payment.get('pi_1'));
+    assert.equal((second as PaymentDeclinedError).params['reason'], 'expired_card');
+  });
 });
 
 describe('[3.4] package', () => {

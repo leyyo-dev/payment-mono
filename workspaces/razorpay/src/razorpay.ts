@@ -326,6 +326,14 @@ export class PaymentRazorpay extends PaymentBase<HttpClient, PaymentRazorpayOpti
     return Promise.resolve([this._eventOf(event, wire.headers['x-razorpay-event-id'])]);
   }
 
+  protected override errorReasonOf(e: unknown): string | undefined {
+    if (!(e instanceof BaseError)) {
+      return undefined;
+    }
+    const { error } = (e.sensitive['body'] ?? {}) as RazorpayError;
+    return error?.code;
+  }
+
   protected errorClassOf(e: unknown): PaymentErrorClass | undefined {
     if (e instanceof HttpClientTimeoutError || e instanceof HttpClientCanceledError) {
       return PaymentTimeoutError;

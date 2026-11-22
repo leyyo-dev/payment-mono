@@ -425,6 +425,14 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
     };
   }
 
+  protected override errorReasonOf(e: unknown): string | undefined {
+    if (!(e instanceof BaseError)) {
+      return undefined;
+    }
+    const { reasonCode } = (e.sensitive['body'] ?? {}) as AmazonErrorBody;
+    return reasonCode;
+  }
+
   protected errorClassOf(e: unknown): PaymentErrorClass | undefined {
     // The signal of the call ran out, or the client's own limit.
     if (e instanceof HttpClientTimeoutError || e instanceof HttpClientCanceledError) {

@@ -495,7 +495,13 @@ export abstract class PaymentBase<
     }
     const cls = this.errorClassOf(e);
     if (cls !== undefined) {
-      return cls.from(e, { connection: this.name, op });
+      // The class takes none of the library error's params (its URL, its status): only these.
+      const reason = this.errorReasonOf(e);
+      return cls.from(e, {
+        connection: this.name,
+        op,
+        ...(reason === undefined ? {} : { reason }),
+      });
     }
     return e instanceof BaseError ? e : PaymentProviderError.from(e, { connection: this.name, op });
   }
@@ -612,6 +618,16 @@ export abstract class PaymentBase<
   protected abstract disconnect(native: N): Promise<void>;
   /** The error class of a library error; `undefined` for `PaymentProviderError`. */
   protected abstract errorClassOf(e: unknown): PaymentErrorClass | undefined;
+
+  /**
+   * The provider's code of a library error (a decline code: `insufficient_funds`), the `reason`
+   * of the mapped class, which a caller sees; never a message, an id or a value of the customer.
+   * None by default.
+   */
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the default reads nothing; drivers override it
+  protected errorReasonOf(_e: unknown): string | undefined {
+    return undefined;
+  }
 
   /** `create` of a driver with the `create` feature. `signal` aborts at `callTimeoutMs`. */
   protected createPayment?(native: N, wire: WireCreate, signal: AbortSignal): Promise<Payment>;

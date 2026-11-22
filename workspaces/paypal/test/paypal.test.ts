@@ -1,6 +1,6 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { provider } from '@leyyo/core';
+import { provider, BaseError } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   PaymentAuthenticationError,
@@ -361,6 +361,15 @@ describe('[3.3] errors', () => {
       await testTool.rejectionCodeOf(none.connect()),
       'leyyo.payment.paypal.missing-credentials',
     );
+  });
+
+  test("[3.3.3] the provider's code of a failure is the reason of the mapped class", async () => {
+    const payment = await connected();
+    await payment.get(ORDER_ID);
+    api.next.push(errorOf(422, 'UNPROCESSABLE_ENTITY', 'INSTRUMENT_DECLINED'));
+    const e = await testTool.rejectionOf(payment.get(ORDER_ID));
+    assert.ok(e instanceof BaseError, String(e));
+    assert.equal(e.toPublicJSON().params['reason'], 'INSTRUMENT_DECLINED');
   });
 });
 

@@ -368,6 +368,14 @@ export class PaymentPaddle extends PaymentBase<HttpClient, PaymentPaddleOptions>
     return Promise.resolve([this._eventOf(JSON.parse(wire.text) as PaddleNotification)]);
   }
 
+  protected override errorReasonOf(e: unknown): string | undefined {
+    if (!(e instanceof BaseError)) {
+      return undefined;
+    }
+    const { error } = (e.sensitive['body'] ?? {}) as PaddleError;
+    return error?.code;
+  }
+
   protected errorClassOf(e: unknown): PaymentErrorClass | undefined {
     if (e instanceof HttpClientTimeoutError || e instanceof HttpClientCanceledError) {
       return PaymentTimeoutError;

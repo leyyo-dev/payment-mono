@@ -1,6 +1,6 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { provider } from '@leyyo/core';
+import { provider, BaseError } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   PaymentAuthenticationError,
@@ -306,6 +306,14 @@ describe('[3.3] errors', () => {
       .attach();
     await live.connect();
     assert.equal(live.native.baseUrl, 'https://api.checkout.com');
+  });
+
+  test("[3.3.4] the provider's code of a failure is the reason of the mapped class", async () => {
+    const payment = await connected();
+    api.next.push(errorOf(422, ['card_declined']));
+    const e = await testTool.rejectionOf(payment.get('pay_1'));
+    assert.ok(e instanceof BaseError, String(e));
+    assert.equal(e.toPublicJSON().params['reason'], 'card_declined');
   });
 });
 
