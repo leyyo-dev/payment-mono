@@ -45,8 +45,8 @@ async function connected(
 
 const ORDER = { amount: { value: 1050, currency: 'BRL' }, reference: 'R-1001' };
 
-describe('[3.1] requests', () => {
-  test('[3.1.1] a preference: Bearer, the idempotency key, items as decimal numbers', async () => {
+describe('requests', () => {
+  test('[payment-t161] a preference: Bearer, the idempotency key, items as decimal numbers', async () => {
     const before = api.requests().length;
     const payment = await connected({ notificationUrl: 'https://velo.example/hooks/mp' });
     assert.equal(api.requests().length, before);
@@ -90,7 +90,7 @@ describe('[3.1] requests', () => {
     assert.ok(checkout.url.startsWith('https://www.mercadopago.com.br/'));
   });
 
-  test('[3.1.2] a card payment: the method and the token, the payer, a deferred capture', async () => {
+  test('[payment-t162] a card payment: the method and the token, the payer, a deferred capture', async () => {
     const payment = await connected();
     const before = api.requests().length;
     const made = await payment.create({
@@ -115,7 +115,7 @@ describe('[3.1] requests', () => {
     testMatch.like(made, { status: 'authorized', amount: { value: 1050, currency: 'BRL' } });
   });
 
-  test('[3.1.3] refused before the call: a method without its id, no e-mail, a reference, a manual checkout, three decimals', async () => {
+  test('[payment-t163] refused before the call: a method without its id, no e-mail, a reference, a manual checkout, three decimals', async () => {
     const payment = await connected();
     const before = api.requests().length;
     const cases: [string, Promise<unknown>][] = [
@@ -154,7 +154,7 @@ describe('[3.1] requests', () => {
     assert.equal(api.requests().length, before);
   });
 
-  test('[3.1.4] a partial capture, a cancel and a refund without an amount read the currency', async () => {
+  test('[payment-t164] a partial capture, a cancel and a refund without an amount read the currency', async () => {
     const payment = await connected();
     const before = api.requests().length;
     await payment.capture({ paymentId: '77', amount: { value: 900, currency: 'BRL' } });
@@ -175,7 +175,7 @@ describe('[3.1] requests', () => {
     assert.equal(new Set(keys).size, 3);
   });
 
-  test('[3.1.5] statuses: a challenge, a rejection, refunds', async () => {
+  test('[payment-t165] statuses: a challenge, a rejection, refunds', async () => {
     const payment = await connected();
     const cases: [ReturnType<typeof paymentOf>, Record<string, unknown>][] = [
       [
@@ -209,8 +209,8 @@ describe('[3.1] requests', () => {
   });
 });
 
-describe('[3.2] notifications', () => {
-  test('[3.2.1] a signed notification is verified and its payment read from the API', async () => {
+describe('notifications', () => {
+  test('[payment-t166] a signed notification is verified and its payment read from the API', async () => {
     const payment = await connected();
     const before = api.requests().length;
     const [event] = await payment.verify(notificationOf('1001'));
@@ -226,7 +226,7 @@ describe('[3.2] notifications', () => {
     assert.equal(read?.path, '/v1/payments/1001');
   });
 
-  test('[3.2.2] another id, another request id, a wrong secret, no secret configured', async () => {
+  test('[payment-t167] another id, another request id, a wrong secret, no secret configured', async () => {
     const payment = await connected();
     const valid = notificationOf('1001');
     const cases = [
@@ -249,8 +249,8 @@ describe('[3.2] notifications', () => {
   });
 });
 
-describe('[3.3] errors', () => {
-  test('[3.3.1] the error names of Mercado Pago first, then the status', async () => {
+describe('errors', () => {
+  test('[payment-t168] the error names of Mercado Pago first, then the status', async () => {
     const payment = await connected();
     const cases: [ReturnType<typeof errorOf>, PaymentErrorClass][] = [
       [errorOf(401, 'unauthorized'), PaymentAuthenticationError],
@@ -271,7 +271,7 @@ describe('[3.3] errors', () => {
     await assert.rejects(payment.get('1'), PaymentProviderError);
   });
 
-  test('[3.3.2] a server nothing listens on, and an empty token', async () => {
+  test('[payment-t169] a server nothing listens on, and an empty token', async () => {
     const payment = await connected({ baseUrl: 'http://127.0.0.1:9' });
     await assert.rejects(payment.get('1'), PaymentUnavailableError);
     const wrong = PaymentMercadopago.named('wrong').configure({ accessToken: ' ' }).attach();
@@ -281,7 +281,7 @@ describe('[3.3] errors', () => {
     );
   });
 
-  test("[3.3.3] the provider's code of a failure is the reason of the mapped class", async () => {
+  test("[payment-t170] the provider's code of a failure is the reason of the mapped class", async () => {
     const payment = await connected();
     api.next.push(errorOf(400, 'cc_rejected_insufficient_amount'));
     const e = await testTool.rejectionOf(payment.get('1'));
@@ -290,8 +290,8 @@ describe('[3.3] errors', () => {
   });
 });
 
-describe('[3.4] package', () => {
-  test('[3.4.1] the config and the default address', () => {
+describe('package', () => {
+  test('[payment-t171] the config and the default address', () => {
     assert.equal(PAYMENT_MERCADOPAGO_CONFIG, 'leyyo.payment.mercadopago.PaymentMercadopagoConfig');
     assert.equal(PAYMENT_MERCADOPAGO_BASE_URL, 'https://api.mercadopago.com');
     assert.equal(typeof PaymentMercadopagoConfig, 'function');

@@ -63,8 +63,8 @@ const ORDER = {
   customer: CUSTOMER,
 };
 
-describe('[3.1] requests', () => {
-  test('[3.1.1] a checkout form: IYZWSv2 of the path and the body, the buyer, the basket', async () => {
+describe('requests', () => {
+  test('[payment-t144] a checkout form: IYZWSv2 of the path and the body, the buyer, the basket', async () => {
     const before = api.requests().length;
     const payment = await connected();
     // No call at connect.
@@ -125,7 +125,7 @@ describe('[3.1] requests', () => {
     assert.ok(checkout.expiresAt instanceof Date);
   });
 
-  test('[3.1.2] physical items carry the shipping address; refused fields before the call', async () => {
+  test('[payment-t145] physical items carry the shipping address; refused fields before the call', async () => {
     const payment = await connected({ itemType: 'PHYSICAL', itemCategory: 'Bikes' });
     const before = api.requests().length;
     await payment.checkout(ORDER);
@@ -152,7 +152,7 @@ describe('[3.1] requests', () => {
     assert.equal(api.requests().length, after);
   });
 
-  test('[3.1.3] get by id or by token, a cancel, refunds by the payment id', async () => {
+  test('[payment-t146] get by id or by token, a cancel, refunds by the payment id', async () => {
     const payment = await connected();
     const before = api.requests().length;
     testMatch.like(await payment.get('42'), {
@@ -196,7 +196,7 @@ describe('[3.1] requests', () => {
     assert.equal(refund2.headers.authorization, authorizationOf(refund2));
   });
 
-  test('[3.1.4] a basket of several items is not refunded by its id', async () => {
+  test('[payment-t147] a basket of several items is not refunded by its id', async () => {
     const payment = await connected();
     api.next.push(paymentOf(42, {}, 2));
     const e = await testTool.rejectionOf(payment.refund({ paymentId: '42' }));
@@ -204,7 +204,7 @@ describe('[3.1] requests', () => {
     assert.equal(e.params['reason'], 'several-items');
   });
 
-  test('[3.1.5] statuses of a payment', async () => {
+  test('[payment-t148] statuses of a payment', async () => {
     const payment = await connected();
     for (const [status, fraud, expected] of [
       ['SUCCESS', 1, 'succeeded'],
@@ -219,7 +219,7 @@ describe('[3.1] requests', () => {
     }
   });
 
-  test('[3.1.6] an answer whose signature does not match is refused', async () => {
+  test('[payment-t149] an answer whose signature does not match is refused', async () => {
     const payment = await connected();
     const reply = paymentOf(1);
     api.next.push({ body: { ...(reply.body as object), price: 1000 } });
@@ -229,8 +229,8 @@ describe('[3.1] requests', () => {
   });
 });
 
-describe('[3.2] webhooks', () => {
-  test('[3.2.1] a hosted page and a direct payment, signed with V3', async () => {
+describe('webhooks', () => {
+  test('[payment-t150] a hosted page and a direct payment, signed with V3', async () => {
     const payment = await connected();
     const [hosted] = await payment.verify(webhookOf());
     testMatch.like(hosted, {
@@ -248,7 +248,7 @@ describe('[3.2] webhooks', () => {
     assert.equal(waiting?.status, undefined);
   });
 
-  test('[3.2.2] another key, no header, a changed status, a body that is no JSON', async () => {
+  test('[payment-t151] another key, no header, a changed status, a body that is no JSON', async () => {
     const payment = await connected();
     const valid = webhookOf();
     for (const notification of [
@@ -263,8 +263,8 @@ describe('[3.2] webhooks', () => {
   });
 });
 
-describe('[3.3] errors', () => {
-  test('[3.3.1] the codes of a failure (often with 200), then the status', async () => {
+describe('errors', () => {
+  test('[payment-t152] the codes of a failure (often with 200), then the status', async () => {
     const payment = await connected();
     const cases: [ReturnType<typeof errorOf>, PaymentErrorClass][] = [
       [errorOf('10051', 'NOT_SUFFICIENT_FUNDS'), PaymentDeclinedError],
@@ -288,7 +288,7 @@ describe('[3.3] errors', () => {
     await assert.rejects(payment.get('1'), PaymentProviderError);
   });
 
-  test('[3.3.2] a server nothing listens on, and missing keys', async () => {
+  test('[payment-t153] a server nothing listens on, and missing keys', async () => {
     const payment = await connected({ baseUrl: 'http://127.0.0.1:9' });
     await assert.rejects(payment.get('1'), PaymentUnavailableError);
     const none = PaymentIyzico.named('none')
@@ -300,14 +300,14 @@ describe('[3.3] errors', () => {
     );
   });
 
-  test('[3.3.3] the config and the addresses', () => {
+  test('[payment-t154] the config and the addresses', () => {
     assert.equal(PAYMENT_IYZICO_CONFIG, 'leyyo.payment.iyzico.PaymentIyzicoConfig');
     assert.equal(PAYMENT_IYZICO_BASE_URL, 'https://api.iyzipay.com');
     assert.equal(PAYMENT_IYZICO_SANDBOX_BASE_URL, 'https://sandbox-api.iyzipay.com');
     assert.equal(typeof PaymentIyzicoConfig, 'function');
   });
 
-  test("[3.3.4] the provider's code of a failure is the reason of the mapped class", async () => {
+  test("[payment-t155] the provider's code of a failure is the reason of the mapped class", async () => {
     const payment = await connected();
     api.next.push(errorOf('10051', 'NOT_SUFFICIENT_FUNDS'));
     const e = await testTool.rejectionOf(payment.get('1'));
@@ -316,8 +316,8 @@ describe('[3.3] errors', () => {
   });
 });
 
-describe('[3.4] signatures', () => {
-  test("[3.4.1] IYZWSv2: the example of iyzico's own SDK (iyzipay-node, UtilsTest.js)", () => {
+describe('signatures', () => {
+  test("[payment-t156] IYZWSv2: the example of iyzico's own SDK (iyzipay-node, UtilsTest.js)", () => {
     // generateAuthorizationHeaderV2('IYZWSv2', 'api_key', ':', 'secret_key', 'uri', 'body',
     // 'random_string'): the SDK signs JSON.stringify(body), so the signed body is `"body"`.
     const header = paymentIyzicoSigner.authorization(
@@ -332,7 +332,7 @@ describe('[3.4] signatures', () => {
     );
   });
 
-  test("[3.4.2] an answer's signature: the example of iyzico's docs (Response Signature Validation)", () => {
+  test("[payment-t157] an answer's signature: the example of iyzico's docs (Response Signature Validation)", () => {
     const signature = paymentIyzicoSigner.responseSignature(
       'sandbox-qaIiLIxhjMgx3LSKIVvp6j17NunHOFtD',
       ['22416032', 'TRY', 'basketId', 'conversationId', '10.50', 10.5],
@@ -340,7 +340,7 @@ describe('[3.4] signatures', () => {
     assert.equal(signature, '836c3a6c8db86c81043f2ca74edb13518b54a813f454f8dd762f0dd658610173');
   });
 
-  test('[3.4.3] the signer: the path without the query, a fresh random key per request', async () => {
+  test('[payment-t158] the signer: the path without the query, a fresh random key per request', async () => {
     const signer = paymentIyzicoSigner.signer(() => KEYS);
     const body = new TextEncoder().encode('{"a":1}');
     const request = {

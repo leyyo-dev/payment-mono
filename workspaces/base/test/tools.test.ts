@@ -3,8 +3,8 @@ import { strict as assert } from 'node:assert';
 import { testTool } from '@leyyo/core/testing';
 import { paymentCurrencyTool, paymentWebhookTool } from '@leyyo/payment';
 
-describe('[6.1] currencies', () => {
-  test('[6.1.1] the exponents of ISO 4217', () => {
+describe('currencies', () => {
+  test('[payment-t107] the exponents of ISO 4217', () => {
     for (const [code, exponent] of [
       ['EUR', 2],
       ['TRY', 2],
@@ -23,7 +23,7 @@ describe('[6.1] currencies', () => {
     assert.ok(paymentCurrencyTool.codes().length > 150);
   });
 
-  test('[6.1.2] minor units to decimal text and back, without floating point', () => {
+  test('[payment-t108] minor units to decimal text and back, without floating point', () => {
     for (const [value, currency, text] of [
       [1050, 'EUR', '10.50'],
       [5, 'EUR', '0.05'],
@@ -59,8 +59,8 @@ describe('[6.1] currencies', () => {
   });
 });
 
-describe('[6.2] webhook checks', () => {
-  test('[6.2.1] HMAC of RFC 4231 test case 2 and a constant-time comparison', () => {
+describe('webhook checks', () => {
+  test('[payment-t109] HMAC of RFC 4231 test case 2 and a constant-time comparison', () => {
     const digest = paymentWebhookTool.hmac('sha256', 'Jefe', 'what do ya want for nothing?', 'hex');
     assert.equal(digest, '5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843');
     assert.equal(paymentWebhookTool.isEqual(digest, digest), true);
@@ -68,7 +68,7 @@ describe('[6.2] webhook checks', () => {
     assert.equal(paymentWebhookTool.isEqual(digest, undefined), false);
   });
 
-  test('[6.2.2] a timestamp within the tolerance', () => {
+  test('[payment-t110] a timestamp within the tolerance', () => {
     const now = 1_700_000_000_000;
     assert.equal(paymentWebhookTool.isFresh(1_700_000_000, 300_000, now), true);
     assert.equal(paymentWebhookTool.isFresh('1699999800', 300_000, now), true);

@@ -19,8 +19,8 @@ afterAll(() => {
   config.$testReset();
 });
 
-describe.skipIf(!isSet)('[4.1] live', () => {
-  test('[4.1.1] opens a Hosted Payments Page in the sandbox', async () => {
+describe.skipIf(!isSet)('live', () => {
+  test('[payment-t130] opens a Hosted Payments Page in the sandbox', async () => {
     assert.ok(key?.startsWith('sk_sbox_'), 'PAYMENT_CHECKOUTCOM_SECRET_KEY is not a sandbox key');
     attachFetch();
     const payment = PaymentCheckoutcom.configure(PAYMENT_CHECKOUTCOM_CONFIG).attach();

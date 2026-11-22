@@ -48,8 +48,8 @@ function since(before: number): ReturnType<typeof api.requests> {
 
 const ORDER = { amount: { value: 1050, currency: 'EUR' }, reference: 'R-1001' };
 
-describe('[3.1] requests', () => {
-  test('[3.1.1] a charge: Basic of the key pair, the version, apiRequestKey, the order id', async () => {
+describe('requests', () => {
+  test('[payment-t111] a charge: Basic of the key pair, the version, apiRequestKey, the order id', async () => {
     const before = api.requests().length;
     const payment = await connected({ merchantAccountId: 'velo_eur' });
     // No call at connect.
@@ -77,7 +77,7 @@ describe('[3.1] requests', () => {
     testMatch.like(made, { status: 'succeeded', reference: 'R-1001', amount: { value: 1050 } });
   });
 
-  test('[3.1.2] a manual capture authorizes; capture, void and refund take the transaction', async () => {
+  test('[payment-t112] a manual capture authorizes; capture, void and refund take the transaction', async () => {
     const payment = await connected();
     const before = api.requests().length;
     const made = await payment.create({ ...ORDER, paymentMethod: 'nonce', capture: 'manual' });
@@ -107,7 +107,7 @@ describe('[3.1] requests', () => {
     testMatch.like(refund, { status: 'pending', amount: { value: 300, currency: 'EUR' } });
   });
 
-  test('[3.1.3] refused before the call: no payment method, another currency, metadata', async () => {
+  test('[payment-t113] refused before the call: no payment method, another currency, metadata', async () => {
     const payment = await connected();
     const before = api.requests().length;
     const cases: [string, Promise<unknown>][] = [
@@ -130,7 +130,7 @@ describe('[3.1] requests', () => {
     assert.equal(api.requests().length, before);
   });
 
-  test('[3.1.4] statuses of a transaction and its refunds; ping', async () => {
+  test('[payment-t114] statuses of a transaction and its refunds; ping', async () => {
     const payment = await connected();
     const refund = (value: string, status = 'SETTLED'): Record<string, unknown> => ({
       id: 'r',
@@ -167,8 +167,8 @@ describe('[3.1] requests', () => {
   });
 });
 
-describe('[3.2] errors', () => {
-  test('[3.2.1] errorClass and the decline codes of a 200, then the status', async () => {
+describe('errors', () => {
+  test('[payment-t115] errorClass and the decline codes of a 200, then the status', async () => {
     const payment = await connected();
     const cases: [Parameters<typeof api.next.push>[0], PaymentErrorClass][] = [
       [errorOf('AUTHENTICATION'), PaymentAuthenticationError],
@@ -196,7 +196,7 @@ describe('[3.2] errors', () => {
     await assert.rejects(payment.create({ ...ORDER, paymentMethod: 'n' }), PaymentDeclinedError);
   });
 
-  test('[3.2.2] a server nothing listens on, missing keys, an unknown currency', async () => {
+  test('[payment-t116] a server nothing listens on, missing keys, an unknown currency', async () => {
     const payment = await connected({ baseUrl: 'http://127.0.0.1:9' });
     await assert.rejects(payment.get(TRANSACTION_ID), PaymentUnavailableError);
     const none = PaymentBraintree.named('none')
@@ -216,8 +216,8 @@ describe('[3.2] errors', () => {
   });
 });
 
-describe('[3.3] package', () => {
-  test('[3.3.1] the config and the addresses', () => {
+describe('package', () => {
+  test('[payment-t117] the config and the addresses', () => {
     assert.equal(PAYMENT_BRAINTREE_CONFIG, 'leyyo.payment.braintree.PaymentBraintreeConfig');
     assert.equal(PAYMENT_BRAINTREE_BASE_URL, 'https://payments.braintree-api.com');
     assert.equal(PAYMENT_BRAINTREE_SANDBOX_URL, 'https://payments.sandbox.braintree-api.com');

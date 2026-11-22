@@ -59,8 +59,8 @@ function since(before: number): ReturnType<typeof api.requests> {
     .filter((r) => r.path !== '/v1/oauth2/token');
 }
 
-describe('[3.1] requests', () => {
-  test('[3.1.1] a checkout is an order: the token, PayPal-Request-Id, the approval page', async () => {
+describe('requests', () => {
+  test('[payment-t195] a checkout is an order: the token, PayPal-Request-Id, the approval page', async () => {
     const before = api.requests().length;
     const payment = await connected();
     // No call at connect.
@@ -128,7 +128,7 @@ describe('[3.1] requests', () => {
     assert.equal(checkout.paymentId, checkout.id);
   });
 
-  test('[3.1.2] HUF without decimals; currencies PayPal does not take are refused', async () => {
+  test('[payment-t196] HUF without decimals; currencies PayPal does not take are refused', async () => {
     const payment = await connected();
     const before = api.requests().length;
     await payment.checkout({
@@ -151,7 +151,7 @@ describe('[3.1] requests', () => {
     }
   });
 
-  test('[3.1.3] capture: an approved AUTHORIZE order is authorized, then its authorization captured', async () => {
+  test('[payment-t197] capture: an approved AUTHORIZE order is authorized, then its authorization captured', async () => {
     const payment = await connected();
     // The token first, so the answers below meet the calls.
     await payment.get(ORDER_ID);
@@ -175,7 +175,7 @@ describe('[3.1] requests', () => {
     assert.equal(captured.status, 'succeeded');
   });
 
-  test('[3.1.4] capture of a CAPTURE order is in full; a part is refused', async () => {
+  test('[payment-t198] capture of a CAPTURE order is in full; a part is refused', async () => {
     const payment = await connected();
     // The token first, so the answers below meet the calls.
     await payment.get(ORDER_ID);
@@ -194,7 +194,7 @@ describe('[3.1] requests', () => {
     await assert.rejects(payment.capture({ paymentId: ORDER_ID }), PaymentRejectedError);
   });
 
-  test('[3.1.5] cancel voids the authorization; refund refunds the capture with its note', async () => {
+  test('[payment-t199] cancel voids the authorization; refund refunds the capture with its note', async () => {
     const payment = await connected();
     const before = api.requests().length;
     await payment.cancel({ paymentId: ORDER_ID });
@@ -226,7 +226,7 @@ describe('[3.1] requests', () => {
     assert.ok(long instanceof PaymentInvalidError);
   });
 
-  test('[3.1.6] statuses of an order, its captures and refunds', async () => {
+  test('[payment-t200] statuses of an order, its captures and refunds', async () => {
     const payment = await connected();
     // The token first, so the answers below meet the calls.
     await payment.get(ORDER_ID);
@@ -273,8 +273,8 @@ describe('[3.1] requests', () => {
   });
 });
 
-describe('[3.2] notifications', () => {
-  test('[3.2.1] PayPal confirms the event, sent back as it came', async () => {
+describe('notifications', () => {
+  test('[payment-t201] PayPal confirms the event, sent back as it came', async () => {
     const payment = await connected();
     const before = api.requests().length;
     const notification = notificationOf(CAPTURED);
@@ -301,7 +301,7 @@ describe('[3.2] notifications', () => {
     testMatch.like(order, { paymentId: ORDER_ID, status: 'authorized', reference: 'R-1001' });
   });
 
-  test('[3.2.2] a missing header, a body that is no JSON, a FAILURE and no webhook id', async () => {
+  test('[payment-t202] a missing header, a body that is no JSON, a FAILURE and no webhook id', async () => {
     const payment = await connected();
     const valid = notificationOf(CAPTURED);
     const headers = { ...valid.headers, 'PAYPAL-TRANSMISSION-SIG': undefined };
@@ -322,8 +322,8 @@ describe('[3.2] notifications', () => {
   });
 });
 
-describe('[3.3] errors', () => {
-  test('[3.3.1] the issues and names of PayPal first, then the status', async () => {
+describe('errors', () => {
+  test('[payment-t203] the issues and names of PayPal first, then the status', async () => {
     const payment = await connected();
     await payment.get(ORDER_ID);
     const cases: [ReturnType<typeof errorOf>, PaymentErrorClass][] = [
@@ -345,7 +345,7 @@ describe('[3.3] errors', () => {
     await assert.rejects(payment.get(ORDER_ID), PaymentProviderError);
   });
 
-  test('[3.3.2] a refused token, a server nothing listens on, missing credentials', async () => {
+  test('[payment-t204] a refused token, a server nothing listens on, missing credentials', async () => {
     const payment = await connected();
     api.next.push({ status: 401, body: { error: 'invalid_client', error_description: 'fake' } });
     await assert.rejects(payment.get(ORDER_ID), PaymentAuthenticationError);
@@ -363,7 +363,7 @@ describe('[3.3] errors', () => {
     );
   });
 
-  test("[3.3.3] the provider's code of a failure is the reason of the mapped class", async () => {
+  test("[payment-t205] the provider's code of a failure is the reason of the mapped class", async () => {
     const payment = await connected();
     await payment.get(ORDER_ID);
     api.next.push(errorOf(422, 'UNPROCESSABLE_ENTITY', 'INSTRUMENT_DECLINED'));
@@ -373,8 +373,8 @@ describe('[3.3] errors', () => {
   });
 });
 
-describe('[3.4] package', () => {
-  test('[3.4.1] the config and the addresses', () => {
+describe('package', () => {
+  test('[payment-t206] the config and the addresses', () => {
     assert.equal(PAYMENT_PAYPAL_CONFIG, 'leyyo.payment.paypal.PaymentPaypalConfig');
     assert.equal(PAYMENT_PAYPAL_BASE_URL, 'https://api-m.paypal.com');
     assert.equal(PAYMENT_PAYPAL_SANDBOX_URL, 'https://api-m.sandbox.paypal.com');

@@ -36,8 +36,8 @@ async function opened(callTimeoutMs?: number): Promise<FakePayment> {
   return payment;
 }
 
-describe('[7.1] requests', () => {
-  test('[7.1.1] the driver gets the request checked, with decimals, a key and one item', async () => {
+describe('requests', () => {
+  test('[payment-t84] the driver gets the request checked, with decimals, a key and one item', async () => {
     const payment = await opened();
     await payment.create({ ...ORDER, description: 'Bike rental' });
     const [wire] = payment.native.wires;
@@ -58,7 +58,7 @@ describe('[7.1] requests', () => {
     assert.match(wire?.idempotencyKey ?? '', /^[0-9a-f-]{36}$/);
   });
 
-  test('[7.1.2] items are kept with their totals; a JPY amount has no decimals', async () => {
+  test('[payment-t85] items are kept with their totals; a JPY amount has no decimals', async () => {
     const payment = await opened();
     await payment.checkout({
       amount: { value: 3500, currency: 'JPY' },
@@ -79,7 +79,7 @@ describe('[7.1] requests', () => {
     assert.equal(payment.native.wires.length, 1);
   });
 
-  test('[7.1.3] invalid requests never reach the driver', async () => {
+  test('[payment-t86] invalid requests never reach the driver', async () => {
     const payment = await opened();
     const cases: [string, Parameters<FakePayment['create']>[0]][] = [
       ['amount', { ...ORDER, amount: { value: -5, currency: 'EUR' } }],
@@ -117,8 +117,8 @@ describe('[7.1] requests', () => {
   });
 });
 
-describe('[7.2] features', () => {
-  test('[7.2.1] what the driver lacks is unsupported; a manual capture without capture is invalid', async () => {
+describe('features', () => {
+  test('[payment-t87] what the driver lacks is unsupported; a manual capture without capture is invalid', async () => {
     const payment = await opened();
     assert.equal(payment.supports('create'), true);
     assert.equal(payment.supports('refund'), false);
@@ -130,7 +130,7 @@ describe('[7.2] features', () => {
     assert.equal(e.params['field'], 'capture');
   });
 
-  test('[7.2.2] a feature listed without its method is a developer error', async () => {
+  test('[payment-t88] a feature listed without its method is a developer error', async () => {
     const payment = await opened();
     assert.equal(
       await testTool.rejectionCodeOf(payment.cancel({ paymentId: 'pay-1' })),
@@ -139,8 +139,8 @@ describe('[7.2] features', () => {
   });
 });
 
-describe('[7.3] errors and limits', () => {
-  test('[7.3.1] statuses and network codes of the library map to the classes', async () => {
+describe('errors and limits', () => {
+  test('[payment-t89] statuses and network codes of the library map to the classes', async () => {
     const payment = await opened();
     const cases: [{ status?: number; code?: string }, PaymentErrorClass][] = [
       [{ status: 400 }, PaymentRejectedError],
@@ -166,7 +166,7 @@ describe('[7.3] errors and limits', () => {
     }
   });
 
-  test('[7.3.2] a call past callTimeoutMs fails as a timeout and aborts the signal', async () => {
+  test('[payment-t90] a call past callTimeoutMs fails as a timeout and aborts the signal', async () => {
     const payment = await opened(50);
     payment.native.gate = new Promise(() => undefined);
     const e = await testTool.rejectionOf(payment.create(ORDER));
@@ -175,7 +175,7 @@ describe('[7.3] errors and limits', () => {
     assert.equal(payment.native.signals[0]?.aborted, true);
   });
 
-  test('[7.3.3] a wrong name, native before open, ping and close', async () => {
+  test('[payment-t91] a wrong name, native before open, ping and close', async () => {
     assert.equal(
       testTool.codeOf(() => FakePayment.named('Main').configure({}).attach()),
       'leyyo.payment.invalid-name',

@@ -19,8 +19,8 @@ afterAll(() => {
   config.$testReset();
 });
 
-describe.skipIf(!isSet)('[4.1] live', () => {
-  test('[4.1.1] opens a Payment Link and reads an unknown payment as not found', async () => {
+describe.skipIf(!isSet)('live', () => {
+  test('[payment-t220] opens a Payment Link and reads an unknown payment as not found', async () => {
     assert.ok(
       isTestKey,
       'PAYMENT_RAZORPAY_KEY_ID is not a test key; the live test runs only in test mode',

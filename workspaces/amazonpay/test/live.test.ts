@@ -23,8 +23,8 @@ afterAll(() => {
   config.$testReset();
 });
 
-describe.skipIf(!isSet)('[4.1] live', () => {
-  test('[4.1.1] a signed call to the sandbox', async () => {
+describe.skipIf(!isSet)('live', () => {
+  test('[payment-t71] a signed call to the sandbox', async () => {
     const keyId = String(env['publicKeyId']).toUpperCase();
     assert.ok(
       keyId.startsWith('SANDBOX-') ||

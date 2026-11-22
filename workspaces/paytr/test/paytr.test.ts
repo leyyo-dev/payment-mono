@@ -61,8 +61,8 @@ const CHECKOUT = {
   customer: CUSTOMER,
 };
 
-describe('[3.1] checkout', () => {
-  test('[3.1.1] get-token with every field, the basket in base64 and the hash in order', async () => {
+describe('checkout', () => {
+  test('[payment-t208] get-token with every field, the basket in base64 and the hash in order', async () => {
     const before = api.requests().length;
     const payment = await connected({ testMode: true, maxInstallment: 6 });
     // No call at connect.
@@ -121,7 +121,7 @@ describe('[3.1] checkout', () => {
     assert.equal(checkout.url, `${api.url()}/odeme/guvenli/${checkout.id}`);
   });
 
-  test('[3.1.2] refused before the call: a reference with a dash, a customer, a currency, a language, metadata', async () => {
+  test('[payment-t209] refused before the call: a reference with a dash, a customer, a currency, a language, metadata', async () => {
     const payment = await connected();
     const before = api.requests().length;
     const cases: [string, Parameters<PaymentPaytr['checkout']>[0]][] = [
@@ -140,7 +140,7 @@ describe('[3.1] checkout', () => {
     assert.equal(api.requests().length, before);
   });
 
-  test("[3.1.3] a failed token is refused with PayTR's reason; the fail page defaults to the return page", async () => {
+  test("[payment-t210] a failed token is refused with PayTR's reason; the fail page defaults to the return page", async () => {
     const payment = await connected();
     const before = api.requests().length;
     api.next.push({ body: { status: 'failed', reason: 'paytr_token gecersiz' } });
@@ -154,8 +154,8 @@ describe('[3.1] checkout', () => {
   });
 });
 
-describe('[3.2] status and refunds', () => {
-  test('[3.2.1] the status query: its token, a comma decimal, refunds in part and in full', async () => {
+describe('status and refunds', () => {
+  test('[payment-t211] the status query: its token, a comma decimal, refunds in part and in full', async () => {
     const payment = await connected();
     const before = api.requests().length;
     testMatch.like(await payment.get('R1001'), {
@@ -188,7 +188,7 @@ describe('[3.2] status and refunds', () => {
     }
   });
 
-  test('[3.2.2] a refund of an amount in decimal TL, its token and its reference number', async () => {
+  test('[payment-t212] a refund of an amount in decimal TL, its token and its reference number', async () => {
     const payment = await connected();
     const before = api.requests().length;
     const refund = await payment.refund({
@@ -214,7 +214,7 @@ describe('[3.2] status and refunds', () => {
     });
   });
 
-  test('[3.2.3] a refund without an amount gives back what is left; its number comes from the key', async () => {
+  test('[payment-t213] a refund without an amount gives back what is left; its number comes from the key', async () => {
     const payment = await connected();
     const before = api.requests().length;
     api.next.push(statusOf(['2.50']));
@@ -231,7 +231,7 @@ describe('[3.2] status and refunds', () => {
     await assert.rejects(payment.refund({ paymentId: 'R1001' }), PaymentRejectedError);
   });
 
-  test('[3.2.4] the err_no of the refund API, and what is refused before the call', async () => {
+  test('[payment-t214] the err_no of the refund API, and what is refused before the call', async () => {
     const payment = await connected();
     const cases: [string, PaymentErrorClass][] = [
       ['000', PaymentQuotaError],
@@ -262,8 +262,8 @@ describe('[3.2] status and refunds', () => {
   });
 });
 
-describe('[3.3] callbacks', () => {
-  test('[3.3.1] a hashed callback form: success and failure', async () => {
+describe('callbacks', () => {
+  test('[payment-t215] a hashed callback form: success and failure', async () => {
     const payment = await connected();
     const events = await payment.verify(notificationOf());
     assert.equal(events.length, 1);
@@ -278,7 +278,7 @@ describe('[3.3] callbacks', () => {
     testMatch.like(failed, { paymentId: 'R1002', status: 'failed' });
   });
 
-  test('[3.3.2] another key, a missing hash and another content type are refused', async () => {
+  test('[payment-t216] another key, a missing hash and another content type are refused', async () => {
     const payment = await connected();
     const valid = notificationOf();
     const cases = [
@@ -293,8 +293,8 @@ describe('[3.3] callbacks', () => {
   });
 });
 
-describe('[3.4] errors and setup', () => {
-  test('[3.4.1] statuses of the HTTP answer, an answer that is no JSON, a server nothing listens on', async () => {
+describe('errors and setup', () => {
+  test('[payment-t217] statuses of the HTTP answer, an answer that is no JSON, a server nothing listens on', async () => {
     const payment = await connected();
     for (const [status, cls] of [
       [401, PaymentAuthenticationError],
@@ -314,7 +314,7 @@ describe('[3.4] errors and setup', () => {
     await assert.rejects(down.get('R1001'), PaymentUnavailableError);
   });
 
-  test('[3.4.2] missing credentials and a wrong number of installments stop the connect', async () => {
+  test('[payment-t218] missing credentials and a wrong number of installments stop the connect', async () => {
     attachFetch();
     const none = PaymentPaytr.named('none')
       .configure({ ...KEYS, merchantSalt: '' })
@@ -332,7 +332,7 @@ describe('[3.4] errors and setup', () => {
     );
   });
 
-  test('[3.4.3] the config and the default address', () => {
+  test('[payment-t219] the config and the default address', () => {
     assert.equal(PAYMENT_PAYTR_CONFIG, 'leyyo.payment.paytr.PaymentPaytrConfig');
     assert.equal(PAYMENT_PAYTR_BASE_URL, 'https://www.paytr.com');
     assert.equal(typeof PaymentPaytrConfig, 'function');

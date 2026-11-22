@@ -22,8 +22,8 @@ afterAll(() => {
   config.$testReset();
 });
 
-describe.skipIf(!isSet)('[4.1] live', () => {
-  test('[4.1.1] opens an iFrame of a test payment', async () => {
+describe.skipIf(!isSet)('live', () => {
+  test('[payment-t207] opens an iFrame of a test payment', async () => {
     assert.equal(
       env['testMode'],
       'true',

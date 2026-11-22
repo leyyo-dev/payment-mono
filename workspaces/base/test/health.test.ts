@@ -36,8 +36,8 @@ async function opened(): Promise<{ payment: PaymentMemory; host: PaymentHost }> 
   return { payment, host };
 }
 
-describe('[8.1] health checks', () => {
-  test('[8.1.1] every connection gets a non-critical check in healthChecks of the core', async () => {
+describe('health checks', () => {
+  test('[payment-t92] every connection gets a non-critical check in healthChecks of the core', async () => {
     config.load({ sources: [testTool.source()] });
     const infra = testTool.infra();
     PaymentMemory.create().configure({}).attach();
@@ -50,7 +50,7 @@ describe('[8.1] health checks', () => {
     await host.close();
   });
 
-  test('[8.1.2] a refused credential, a quota, a decline or an invalid request leaves the connection up', async () => {
+  test('[payment-t93] a refused credential, a quota, a decline or an invalid request leaves the connection up', async () => {
     const { payment, host } = await opened();
     payment.failNext(new PaymentAuthenticationError({ connection: 'eu', op: 'checkout' }));
     await assert.rejects(payment.checkout(CHECKOUT), PaymentAuthenticationError);
@@ -66,7 +66,7 @@ describe('[8.1] health checks', () => {
     await host.close();
   });
 
-  test('[8.1.3] an unavailable provider marks it down; one of another service does not', async () => {
+  test('[payment-t94] an unavailable provider marks it down; one of another service does not', async () => {
     const { payment, host } = await opened();
     const foreign = new ServiceUnavailableError();
     payment.failNext(foreign);

@@ -47,8 +47,8 @@ async function connected(extra: Partial<PaymentSquareOptions> = {}): Promise<Pay
 
 const ORDER = { amount: { value: 1050, currency: 'EUR' }, reference: 'R-1001' };
 
-describe('[3.1] requests', () => {
-  test('[3.1.1] a payment of a source id: the token as Bearer, Square-Version, the key in the body', async () => {
+describe('requests', () => {
+  test('[payment-t232] a payment of a source id: the token as Bearer, Square-Version, the key in the body', async () => {
     const before = api.requests().length;
     const payment = await connected();
     assert.equal(api.requests().length, before);
@@ -78,7 +78,7 @@ describe('[3.1] requests', () => {
     testMatch.like(made, { status: 'authorized', reference: 'R-1001' });
   });
 
-  test('[3.1.2] a payment link of an order with its lines', async () => {
+  test('[payment-t233] a payment link of an order with its lines', async () => {
     const payment = await connected();
     const before = api.requests().length;
     const checkout = await payment.checkout({
@@ -111,7 +111,7 @@ describe('[3.1] requests', () => {
     assert.ok(checkout.url.startsWith('https://square.link/'));
   });
 
-  test('[3.1.3] complete, cancel and refunds; a full refund reads what is left first', async () => {
+  test('[payment-t234] complete, cancel and refunds; a full refund reads what is left first', async () => {
     const payment = await connected();
     const before = api.requests().length;
     testMatch.like(await payment.capture({ paymentId: 'P7' }), { status: 'succeeded' });
@@ -148,7 +148,7 @@ describe('[3.1] requests', () => {
     );
   });
 
-  test('[3.1.4] statuses: refunded money and a failed card', async () => {
+  test('[payment-t235] statuses: refunded money and a failed card', async () => {
     const payment = await connected();
     const cases: [ReturnType<typeof paymentOf>, Record<string, unknown>][] = [
       [paymentOf('P1', 'PENDING'), { status: 'pending' }],
@@ -173,7 +173,7 @@ describe('[3.1] requests', () => {
     }
   });
 
-  test('[3.1.5] refused before the call', async () => {
+  test('[payment-t236] refused before the call', async () => {
     const payment = await connected();
     const before = api.requests().length;
     const link = { ...ORDER, returnUrl: 'https://velo.example/r' };
@@ -200,8 +200,8 @@ describe('[3.1] requests', () => {
   });
 });
 
-describe('[3.2] notifications', () => {
-  test("[3.2.1] the example of Square's docs and a signed event", async () => {
+describe('notifications', () => {
+  test("[payment-t237] the example of Square's docs and a signed event", async () => {
     // Square's documented example: key asdf1234, https://example.com/webhook, {"hello":"world"}.
     const example = await connected({
       webhookSecret: 'asdf1234',
@@ -230,7 +230,7 @@ describe('[3.2] notifications', () => {
     );
   });
 
-  test('[3.2.2] a refund event; no key is a developer error', async () => {
+  test('[payment-t238] a refund event; no key is a developer error', async () => {
     const payment = await connected();
     const [event] = await payment.verify(
       notificationOf({
@@ -260,8 +260,8 @@ describe('[3.2] notifications', () => {
   });
 });
 
-describe('[3.3] errors', () => {
-  test('[3.3.1] the codes and categories of Square first, then the status', async () => {
+describe('errors', () => {
+  test('[payment-t239] the codes and categories of Square first, then the status', async () => {
     const payment = await connected();
     const cases: [ReturnType<typeof errorOf>, PaymentErrorClass][] = [
       [errorOf(401, 'AUTHENTICATION_ERROR', 'UNAUTHORIZED'), PaymentAuthenticationError],
@@ -284,7 +284,7 @@ describe('[3.3] errors', () => {
     await assert.rejects(payment.get('P1'), PaymentProviderError);
   });
 
-  test('[3.3.2] a server nothing listens on; the sandbox address', async () => {
+  test('[payment-t240] a server nothing listens on; the sandbox address', async () => {
     const payment = await connected({ baseUrl: 'http://127.0.0.1:9' });
     await assert.rejects(payment.get('P1'), PaymentUnavailableError);
     const sandbox = PaymentSquare.named('sandbox')
@@ -301,7 +301,7 @@ describe('[3.3] errors', () => {
     );
   });
 
-  test("[3.3.3] the provider's code of a failure is the reason of the mapped class", async () => {
+  test("[payment-t241] the provider's code of a failure is the reason of the mapped class", async () => {
     const payment = await connected();
     api.next.push(errorOf(402, 'PAYMENT_METHOD_ERROR', 'INSUFFICIENT_FUNDS'));
     const e = await testTool.rejectionOf(payment.get('P1'));
@@ -310,8 +310,8 @@ describe('[3.3] errors', () => {
   });
 });
 
-describe('[3.4] package', () => {
-  test('[3.4.1] the config and the addresses', () => {
+describe('package', () => {
+  test('[payment-t242] the config and the addresses', () => {
     assert.equal(PAYMENT_SQUARE_CONFIG, 'leyyo.payment.square.PaymentSquareConfig');
     assert.equal(PAYMENT_SQUARE_BASE_URL, 'https://connect.squareup.com');
     assert.equal(typeof PaymentSquareConfig, 'function');

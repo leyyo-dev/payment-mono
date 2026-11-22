@@ -52,8 +52,8 @@ const ORDER = {
   returnUrl: 'https://velo.example/done',
 };
 
-describe('[3.1] requests', () => {
-  test('[3.1.1] a checkout is a payment: the key as Bearer, Idempotency-Key, the checkout page', async () => {
+describe('requests', () => {
+  test('[payment-t173] a checkout is a payment: the key as Bearer, Idempotency-Key, the checkout page', async () => {
     const before = api.requests().length;
     const payment = await connected({ webhookUrl: 'https://velo.example/hooks/mollie' });
     // No call at connect.
@@ -88,7 +88,7 @@ describe('[3.1] requests', () => {
     assert.equal(checkout.paymentId, checkout.id);
   });
 
-  test('[3.1.2] create with a card token of Mollie Components', async () => {
+  test('[payment-t174] create with a card token of Mollie Components', async () => {
     const payment = await connected();
     const before = api.requests().length;
     const made = await payment.create({ ...ORDER, paymentMethod: 'tkn_velo' });
@@ -101,7 +101,7 @@ describe('[3.1] requests', () => {
     testMatch.like(made, { status: 'requires-action', action: { kind: 'redirect' } });
   });
 
-  test('[3.1.3] refused before the call: no return page, a long text, a locale, an expiry', async () => {
+  test('[payment-t175] refused before the call: no return page, a long text, a locale, an expiry', async () => {
     const payment = await connected();
     const before = api.requests().length;
     const cases: [string, Promise<unknown>][] = [
@@ -125,7 +125,7 @@ describe('[3.1] requests', () => {
     assert.equal(api.requests().length, before);
   });
 
-  test('[3.1.4] a capture, a refund of what is left, a release and a cancel', async () => {
+  test('[payment-t176] a capture, a refund of what is left, a release and a cancel', async () => {
     const payment = await connected();
     const before = api.requests().length;
     await payment.capture({ paymentId: 'tr_1', amount: { value: 900, currency: 'EUR' } });
@@ -160,7 +160,7 @@ describe('[3.1] requests', () => {
     testMatch.like(refund, { status: 'pending', paymentId: 'tr_1', amount: { value: 1050 } });
   });
 
-  test('[3.1.5] statuses of a payment, its refunds and its failure', async () => {
+  test('[payment-t177] statuses of a payment, its refunds and its failure', async () => {
     const payment = await connected();
     const cases: [ReturnType<typeof paymentOf>, Record<string, unknown>][] = [
       [paymentOf('tr_1', 'open'), { status: 'requires-action', action: { kind: 'redirect' } }],
@@ -189,8 +189,8 @@ describe('[3.1] requests', () => {
   });
 });
 
-describe('[3.2] notifications', () => {
-  test('[3.2.1] a classic webhook is the payment read from the API', async () => {
+describe('notifications', () => {
+  test('[payment-t178] a classic webhook is the payment read from the API', async () => {
     const payment = await connected();
     const before = api.requests().length;
     const [event] = await payment.verify({
@@ -209,7 +209,7 @@ describe('[3.2] notifications', () => {
     }
   });
 
-  test('[3.2.2] a next-gen webhook is checked against X-Mollie-Signature', async () => {
+  test('[payment-t179] a next-gen webhook is checked against X-Mollie-Signature', async () => {
     const payment = await connected();
     const before = api.requests().length;
     const [event] = await payment.verify(signedOf(PAID));
@@ -234,8 +234,8 @@ describe('[3.2] notifications', () => {
   });
 });
 
-describe('[3.3] errors', () => {
-  test("[3.3.1] the status of Mollie's answer", async () => {
+describe('errors', () => {
+  test("[payment-t180] the status of Mollie's answer", async () => {
     const payment = await connected();
     const cases: [ReturnType<typeof errorOf>, PaymentErrorClass][] = [
       [errorOf(401, 'Unauthorized Request'), PaymentAuthenticationError],
@@ -255,7 +255,7 @@ describe('[3.3] errors', () => {
     await assert.rejects(payment.get('tr_1'), PaymentProviderError);
   });
 
-  test('[3.3.2] a server nothing listens on, and a key of no kind', async () => {
+  test('[payment-t181] a server nothing listens on, and a key of no kind', async () => {
     const payment = await connected({ baseUrl: 'http://127.0.0.1:9' });
     await assert.rejects(payment.get('tr_1'), PaymentUnavailableError);
     const wrong = PaymentMollie.named('wrong').configure({ apiKey: 'velo' }).attach();
@@ -266,8 +266,8 @@ describe('[3.3] errors', () => {
   });
 });
 
-describe('[3.4] package', () => {
-  test('[3.4.1] the config and the default address', () => {
+describe('package', () => {
+  test('[payment-t182] the config and the default address', () => {
     assert.equal(PAYMENT_MOLLIE_CONFIG, 'leyyo.payment.mollie.PaymentMollieConfig');
     assert.equal(PAYMENT_MOLLIE_BASE_URL, 'https://api.mollie.com');
     assert.equal(typeof PaymentMollieConfig, 'function');

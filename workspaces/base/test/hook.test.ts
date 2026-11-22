@@ -5,16 +5,16 @@ import { testMatch, testTool } from '@leyyo/core/testing';
 import { payments } from '@leyyo/payment';
 import { PaymentMemory } from '@leyyo/payment/testing';
 
-// The hooks of the area and of one connection are in the contract suite (contract.test.ts, [9.7]
-// and [9.8]); this is what a payment connection reports.
+// The hooks of the area and of one connection are in the contract suite (contract.test.ts);
+// this is what a payment connection reports.
 
 afterEach(() => {
   payments.$testReset();
   sourceHooks.$testReset();
 });
 
-describe('[10.1] hooks (docs/hooks.md)', () => {
-  test('[10.1.1] a hook object and a transport get opened and closed', async () => {
+describe('hooks (docs/hooks.md)', () => {
+  test('[payment-t95] a hook object and a transport get opened and closed', async () => {
     const opened: SourceOpened[] = [];
     const transport = testTool.transport();
     payments.hook({ opened: (e) => void opened.push(e) });

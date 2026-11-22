@@ -67,8 +67,8 @@ const ORDER = {
   returnUrl: 'https://velo.example/return',
 };
 
-describe('[3.1] requests', () => {
-  test('[3.1.1] a Native order: the signature, the order, the QR code text', async () => {
+describe('requests', () => {
+  test('[payment-t257] a Native order: the signature, the order, the QR code text', async () => {
     const before = api.requests().length;
     const payment = await connected();
     // No call at connect.
@@ -106,7 +106,7 @@ describe('[3.1] requests', () => {
     });
   });
 
-  test('[3.1.2] an H5 order: the scene and the return address', async () => {
+  test('[payment-t258] an H5 order: the scene and the return address', async () => {
     const payment = await connected({ mode: 'h5' });
     const before = api.requests().length;
     const checkout = await payment.checkout({
@@ -128,7 +128,7 @@ describe('[3.1] requests', () => {
     assert.equal(e.params['field'], 'customer');
   });
 
-  test('[3.1.3] get, close, refunds: the query, the 204 answer, the total read first', async () => {
+  test('[payment-t259] get, close, refunds: the query, the 204 answer, the total read first', async () => {
     const payment = await connected();
     const before = api.requests().length;
     testMatch.like(await payment.get('R-1001'), {
@@ -174,7 +174,7 @@ describe('[3.1] requests', () => {
     assert.match((refund2?.body as { out_refund_no: string }).out_refund_no, /^[0-9a-f]{32}$/);
   });
 
-  test('[3.1.4] the states of an order', async () => {
+  test('[payment-t260] the states of an order', async () => {
     const payment = await connected();
     for (const [state, expected] of [
       ['SUCCESS', 'succeeded'],
@@ -190,7 +190,7 @@ describe('[3.1] requests', () => {
     }
   });
 
-  test('[3.1.5] answers without a valid signature are refused', async () => {
+  test('[payment-t261] answers without a valid signature are refused', async () => {
     const payment = await connected();
     const body = JSON.stringify(orderOf('R-1001'));
     const cases = [
@@ -224,7 +224,7 @@ describe('[3.1] requests', () => {
     }
   });
 
-  test('[3.1.6] refused before the call', async () => {
+  test('[payment-t262] refused before the call', async () => {
     const payment = await connected();
     const before = api.requests().length;
     const cases: [string, Promise<unknown>][] = [
@@ -244,8 +244,8 @@ describe('[3.1] requests', () => {
   });
 });
 
-describe('[3.2] notifications', () => {
-  test('[3.2.1] a payment and a refund, verified and decrypted', async () => {
+describe('notifications', () => {
+  test('[payment-t263] a payment and a refund, verified and decrypted', async () => {
     const payment = await connected();
     const [paid] = await payment.verify(notificationOf());
     testMatch.like(paid, {
@@ -273,7 +273,7 @@ describe('[3.2] notifications', () => {
     assert.equal(refunded?.status, undefined);
   });
 
-  test('[3.2.2] refused: a changed body, another key, an old one, another serial, no headers', async () => {
+  test('[payment-t264] refused: a changed body, another key, an old one, another serial, no headers', async () => {
     const payment = await connected();
     const valid = notificationOf();
     const headers = valid.headers as Readonly<Record<string, string>>;
@@ -296,8 +296,8 @@ describe('[3.2] notifications', () => {
   });
 });
 
-describe('[3.3] errors', () => {
-  test('[3.3.1] the codes, then the status', async () => {
+describe('errors', () => {
+  test('[payment-t265] the codes, then the status', async () => {
     const payment = await connected();
     const cases: [ReturnType<typeof errorOf>, PaymentErrorClass][] = [
       [errorOf(401, 'SIGN_ERROR'), PaymentAuthenticationError],
@@ -319,7 +319,7 @@ describe('[3.3] errors', () => {
     await assert.rejects(payment.get('R-1001'), PaymentProviderError);
   });
 
-  test('[3.3.2] a server nothing listens on; missing or wrong keys', async () => {
+  test('[payment-t266] a server nothing listens on; missing or wrong keys', async () => {
     const payment = await connected({ baseUrl: 'http://127.0.0.1:9' });
     await assert.rejects(payment.get('R-1001'), PaymentUnavailableError);
     const publicKey = new X509Certificate(SDK_TEST_CERTIFICATE).publicKey.export({
@@ -345,13 +345,13 @@ describe('[3.3] errors', () => {
     testMatch.like(await byKey.get('R-1001'), { status: 'succeeded' });
   });
 
-  test('[3.3.3] the config and the address', () => {
+  test('[payment-t267] the config and the address', () => {
     assert.equal(PAYMENT_WECHATPAY_CONFIG, 'leyyo.payment.wechatpay.PaymentWechatpayConfig');
     assert.equal(PAYMENT_WECHATPAY_BASE_URL, 'https://api.mch.weixin.qq.com');
     assert.equal(typeof PaymentWechatpayConfig, 'function');
   });
 
-  test("[3.3.4] the provider's code of a failure is the reason of the mapped class", async () => {
+  test("[payment-t268] the provider's code of a failure is the reason of the mapped class", async () => {
     const payment = await connected();
     api.next.push(errorOf(403, 'USER_ACCOUNT_ABNORMAL'));
     const e = await testTool.rejectionOf(payment.get('R-1001'));
@@ -360,12 +360,12 @@ describe('[3.3] errors', () => {
   });
 });
 
-describe("[3.4] signatures: the vectors of WeChat Pay's own SDK (wechatpay-go)", () => {
-  test('[3.4.1] SHA256withRSA of "source" with the SDK\'s test key (utils/sign_test.go)', () => {
+describe("signatures: the vectors of WeChat Pay's own SDK (wechatpay-go)", () => {
+  test('[payment-t269] SHA256withRSA of "source" with the SDK\'s test key (utils/sign_test.go)', () => {
     assert.equal(paymentWechatpaySigner.sign(SDK_TEST_KEY, 'source'), SDK_TEST_SIGNATURE);
   });
 
-  test('[3.4.2] the message and Authorization (core/auth/credentials/wechat_pay_credential_test.go)', () => {
+  test('[payment-t270] the message and Authorization (core/auth/credentials/wechat_pay_credential_test.go)', () => {
     assert.equal(
       paymentWechatpaySigner.message(
         'POST',
@@ -394,7 +394,7 @@ describe("[3.4] signatures: the vectors of WeChat Pay's own SDK (wechatpay-go)",
     );
   });
 
-  test('[3.4.3] a notification of the SDK: its signature and its AES-GCM resource (core/notify/notify_test.go)', () => {
+  test('[payment-t271] a notification of the SDK: its signature and its AES-GCM resource (core/notify/notify_test.go)', () => {
     const body =
       '{"id":"3119dfba-e649-5eec-ab1e-3412bc4d2e17","create_time":"2021-06-24T16:37:26+08:00",' +
       '"resource_type":"encrypt-resource","event_type":"PAYSCORE.USER_OPEN_SERVICE","summary":"签约成功",' +

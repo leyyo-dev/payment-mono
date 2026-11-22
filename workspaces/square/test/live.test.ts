@@ -19,8 +19,8 @@ afterAll(() => {
   config.$testReset();
 });
 
-describe.skipIf(!isSet)('[4.1] live', () => {
-  test('[4.1.1] pays with the sandbox nonce, refunds a part and opens a payment link', async () => {
+describe.skipIf(!isSet)('live', () => {
+  test('[payment-t231] pays with the sandbox nonce, refunds a part and opens a payment link', async () => {
     assert.ok(
       env['isSandbox'] === 'true' && env['baseUrl'] === undefined,
       'PAYMENT_SQUARE_IS_SANDBOX is not true; the live test runs only in the sandbox',

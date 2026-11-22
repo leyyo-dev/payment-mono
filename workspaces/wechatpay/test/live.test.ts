@@ -22,8 +22,8 @@ afterAll(() => {
   config.$testReset();
 });
 
-describe.skipIf(!isSet)('[4.1] live', () => {
-  test('[4.1.1] places a Native order of 0.01 CNY, reads it and closes it', async () => {
+describe.skipIf(!isSet)('live', () => {
+  test('[payment-t256] places a Native order of 0.01 CNY, reads it and closes it', async () => {
     assert.notEqual(env['mode'], 'h5', 'the live test places a Native order only');
     attachFetch();
     const payment = PaymentWechatpay.configure(PAYMENT_WECHATPAY_CONFIG).attach();

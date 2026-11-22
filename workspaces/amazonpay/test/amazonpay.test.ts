@@ -66,8 +66,8 @@ const ORDER = {
   paymentMethod: SESSION,
 };
 
-describe('[3.1] requests', () => {
-  test('[3.1.1] create updates the session the button made and answers the redirect', async () => {
+describe('requests', () => {
+  test('[payment-t58] create updates the session the button made and answers the redirect', async () => {
     const before = api.requests().length;
     const payment = await connected();
     // No call at connect.
@@ -116,7 +116,7 @@ describe('[3.1] requests', () => {
     });
   });
 
-  test('[3.1.2] capture completes an open session, then reads its charge', async () => {
+  test('[payment-t59] capture completes an open session, then reads its charge', async () => {
     const payment = await connected();
     const before = api.requests().length;
     api.next.push(sessionOf('Open'));
@@ -139,7 +139,7 @@ describe('[3.1] requests', () => {
     assert.equal(charge?.path, `/v2/charges/${CHARGE}`);
   });
 
-  test('[3.1.3] capture, cancel and refund of a charge, by the session or by its id', async () => {
+  test('[payment-t60] capture, cancel and refund of a charge, by the session or by its id', async () => {
     const payment = await connected();
     const before = api.requests().length;
     api.next.push(sessionOf('Completed'), chargeOf('Authorized'));
@@ -189,7 +189,7 @@ describe('[3.1] requests', () => {
     });
   });
 
-  test('[3.1.4] get: an open session, a complete one with its charge, the states of a charge', async () => {
+  test('[payment-t61] get: an open session, a complete one with its charge, the states of a charge', async () => {
     const payment = await connected();
     api.next.push(sessionOf('Open'));
     testMatch.like(await payment.get(SESSION), { id: SESSION, status: 'requires-action' });
@@ -225,7 +225,7 @@ describe('[3.1] requests', () => {
     }
   });
 
-  test('[3.1.5] refused before the call; a session without a charge; idempotency keys', async () => {
+  test('[payment-t62] refused before the call; a session without a charge; idempotency keys', async () => {
     const payment = await connected();
     const before = api.requests().length;
     const cases: [string, Promise<unknown>][] = [
@@ -255,8 +255,8 @@ describe('[3.1] requests', () => {
   });
 });
 
-describe('[3.2] errors', () => {
-  test('[3.2.1] the reason codes, then the status', async () => {
+describe('errors', () => {
+  test('[payment-t63] the reason codes, then the status', async () => {
     const payment = await connected();
     const cases: [ReturnType<typeof errorOf>, PaymentErrorClass][] = [
       [errorOf(403, 'InvalidRequestSignature'), PaymentAuthenticationError],
@@ -279,7 +279,7 @@ describe('[3.2] errors', () => {
     await assert.rejects(payment.get(CHARGE), PaymentProviderError);
   });
 
-  test('[3.2.2] a server nothing listens on; missing or wrong keys and settings', async () => {
+  test('[payment-t64] a server nothing listens on; missing or wrong keys and settings', async () => {
     const payment = await connected({ baseUrl: 'http://127.0.0.1:9' });
     await assert.rejects(payment.get(CHARGE), PaymentUnavailableError);
     const cases: [Partial<PaymentAmazonpayOptions>, string][] = [
@@ -296,7 +296,7 @@ describe('[3.2] errors', () => {
     }
   });
 
-  test('[3.2.3] the environment in the path: a key id without a prefix', async () => {
+  test('[payment-t65] the environment in the path: a key id without a prefix', async () => {
     const before = api.requests().length;
     for (const [isSandbox, prefix] of [
       [true, '/sandbox/v2/'],
@@ -314,7 +314,7 @@ describe('[3.2] errors', () => {
     assert.equal(api.requests().length, before + 2);
   });
 
-  test('[3.2.4] the config and the hosts', () => {
+  test('[payment-t66] the config and the hosts', () => {
     assert.equal(PAYMENT_AMAZONPAY_CONFIG, 'leyyo.payment.amazonpay.PaymentAmazonpayConfig');
     testMatch.same(PAYMENT_AMAZONPAY_HOSTS, {
       na: 'pay-api.amazon.com',
@@ -324,7 +324,7 @@ describe('[3.2] errors', () => {
     assert.equal(typeof PaymentAmazonpayConfig, 'function');
   });
 
-  test("[3.2.5] the provider's code of a failure is the reason of the mapped class", async () => {
+  test("[payment-t67] the provider's code of a failure is the reason of the mapped class", async () => {
     const payment = await connected();
     api.next.push(errorOf(400, 'HardDeclined'));
     const e = await testTool.rejectionOf(payment.get(CHARGE));
@@ -333,8 +333,8 @@ describe('[3.2] errors', () => {
   });
 });
 
-describe('[3.3] signatures', () => {
-  test("[3.3.1] the canonical request in the layout of Amazon Pay's example (Signing requests)", () => {
+describe('signatures', () => {
+  test("[payment-t68] the canonical request in the layout of Amazon Pay's example (Signing requests)", () => {
     const canonical = paymentAmazonpaySigner.canonicalRequest({
       method: 'POST',
       path: '/live/v2/checkoutSessions',
@@ -380,7 +380,7 @@ describe('[3.3] signatures', () => {
     );
   });
 
-  test('[3.3.2] the signature verifies with the public key (RSASSA-PSS, salt 32)', async () => {
+  test('[payment-t69] the signature verifies with the public key (RSASSA-PSS, salt 32)', async () => {
     const signer = paymentAmazonpaySigner.signer(
       () => ({ ...KEYS, host: 'pay-api.amazon.com' }),
       () => new Date('2019-09-23T23:19:08.123Z'),
@@ -423,7 +423,7 @@ describe('[3.3] signatures', () => {
     );
   });
 
-  test("[3.3.3] the button payload, signed with the connection's key", async () => {
+  test("[payment-t70] the button payload, signed with the connection's key", async () => {
     const payment = await connected();
     const payload =
       '{"webCheckoutDetails":{"checkoutReviewReturnUrl":"https://velo.example/review"},"storeId":"amzn1.application-oa2-client.velo"}';

@@ -32,8 +32,8 @@ function render(infra: RecordingInfra): string {
   return [...values].map(([key, value]) => `${key} ${String(value)}`).join('\n');
 }
 
-describe('[11.1] metrics', () => {
-  test('[11.1.1] operations are counted by operation and outcome, labelled by connection only', async () => {
+describe('metrics', () => {
+  test('[payment-t101] operations are counted by operation and outcome, labelled by connection only', async () => {
     config.load({ sources: [testTool.source()] });
     const infra = testTool.infra();
     const payment = PaymentMemory.create().configure({}).attach();

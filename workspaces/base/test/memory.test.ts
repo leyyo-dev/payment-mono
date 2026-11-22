@@ -28,7 +28,7 @@ paymentSuite(4, async () => {
   };
 });
 
-describe('[5.1] memory', () => {
+describe('memory', () => {
   afterEach(() => {
     payments.$testReset();
   });
@@ -40,7 +40,7 @@ describe('[5.1] memory', () => {
     return payment;
   }
 
-  test('[5.1.1] a payment without a method waits for the customer until complete', async () => {
+  test('[payment-t96] a payment without a method waits for the customer until complete', async () => {
     const payment = await opened();
     const waiting = await payment.create({ ...ORDER, capture: 'manual' });
     testMatch.like(waiting, { status: 'requires-action', action: { kind: 'client' } });
@@ -50,7 +50,7 @@ describe('[5.1] memory', () => {
     assert.throws(() => payment.complete(waiting.id), PaymentRejectedError);
   });
 
-  test('[5.1.2] refunds until nothing is left, then refuses', async () => {
+  test('[payment-t97] refunds until nothing is left, then refuses', async () => {
     const payment = await opened();
     const made = await payment.create({ ...ORDER, paymentMethod: 'memory-card' });
     const part = { value: 50, currency: 'EUR' };
@@ -71,7 +71,7 @@ describe('[5.1] memory', () => {
     assert.equal(payment.last?.refunds.length, 2);
   });
 
-  test('[5.1.3] the same key answers the first result; another request with it conflicts', async () => {
+  test('[payment-t98] the same key answers the first result; another request with it conflicts', async () => {
     const payment = await opened();
     const keyed = { ...ORDER, paymentMethod: 'memory-card', idempotencyKey: 'order-1001' };
     const first = await payment.create(keyed);
@@ -86,7 +86,7 @@ describe('[5.1] memory', () => {
     assert.equal(e.params['idempotencyKey'], 'order-1001');
   });
 
-  test('[5.1.4] a checkout is a payment that waits; a cancel voids it', async () => {
+  test('[payment-t99] a checkout is a payment that waits; a cancel voids it', async () => {
     const payment = await opened();
     const checkout = await payment.checkout({ ...ORDER, returnUrl: 'https://velo.example/r' });
     assert.ok(checkout.url.startsWith('https://'));
@@ -95,7 +95,7 @@ describe('[5.1] memory', () => {
     await assert.rejects(payment.cancel({ paymentId: id }), PaymentRejectedError);
   });
 
-  test('[5.1.5] an unknown id, a capture above the amount and a forged notification', async () => {
+  test('[payment-t100] an unknown id, a capture above the amount and a forged notification', async () => {
     const payment = await opened();
     await assert.rejects(payment.get('memory-404'), PaymentNotFoundError);
     const made = await payment.create({ ...ORDER, paymentMethod: 'm', capture: 'manual' });

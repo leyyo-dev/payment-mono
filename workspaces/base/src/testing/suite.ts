@@ -137,8 +137,7 @@ const HOUR_MS = 60 * 60 * 1000;
  * errors (with `failNext`); verifies a notification and refuses a tampered one; and fails an
  * operation after `close`.
  */
-export function paymentSuite(file: number, create: PaymentSuiteFactory): void {
-  const n = String(file);
+export function paymentSuite(_file: number, create: PaymentSuiteFactory): void {
   let target: PaymentSuiteTarget | undefined;
 
   /** The target, once `beforeAll` opened it. */
@@ -226,8 +225,8 @@ export function paymentSuite(file: number, create: PaymentSuiteFactory): void {
     await target.dispose?.();
   });
 
-  describe(`[${n}.1] operations`, () => {
-    test(`[${n}.1.1] creates a payment with every field`, async (context) => {
+  describe(`operations`, () => {
+    test(`[payment-t72] creates a payment with every field`, async (context) => {
       if (!has('create')) {
         context.skip();
       }
@@ -240,7 +239,7 @@ export function paymentSuite(file: number, create: PaymentSuiteFactory): void {
       assert.equal(made.amount.value, value());
     });
 
-    test(`[${n}.1.2] opens a hosted checkout`, async (context) => {
+    test(`[payment-t73] opens a hosted checkout`, async (context) => {
       if (!has('checkout')) {
         context.skip();
       }
@@ -249,7 +248,7 @@ export function paymentSuite(file: number, create: PaymentSuiteFactory): void {
       assert.ok(/^https?:\/\//.test(checkout.url), checkout.url);
     });
 
-    test(`[${n}.1.3] reads a payment`, async (context) => {
+    test(`[payment-t74] reads a payment`, async (context) => {
       if (!has('get')) {
         context.skip();
       }
@@ -259,7 +258,7 @@ export function paymentSuite(file: number, create: PaymentSuiteFactory): void {
       assert.equal(read.id, id);
     });
 
-    test(`[${n}.1.4] captures an authorized payment, in part when it can`, async (context) => {
+    test(`[payment-t75] captures an authorized payment, in part when it can`, async (context) => {
       if (!has('capture')) {
         context.skip();
       }
@@ -273,7 +272,7 @@ export function paymentSuite(file: number, create: PaymentSuiteFactory): void {
       assertPayment(captured);
     });
 
-    test(`[${n}.1.5] cancels a payment`, async (context) => {
+    test(`[payment-t76] cancels a payment`, async (context) => {
       if (!has('cancel')) {
         context.skip();
       }
@@ -281,7 +280,7 @@ export function paymentSuite(file: number, create: PaymentSuiteFactory): void {
       assertPayment(await opened().payment.cancel({ paymentId: id }));
     });
 
-    test(`[${n}.1.6] refunds a payment, in part and then the rest`, async (context) => {
+    test(`[payment-t77] refunds a payment, in part and then the rest`, async (context) => {
       if (!has('refund')) {
         context.skip();
       }
@@ -310,7 +309,7 @@ export function paymentSuite(file: number, create: PaymentSuiteFactory): void {
       }
     });
 
-    test(`[${n}.1.7] refuses the fields its provider cannot take, before the call`, async () => {
+    test(`[payment-t78] refuses the fields its provider cannot take, before the call`, async () => {
       const { payment, calls } = opened();
       const before = calls?.();
       const extra: Readonly<Record<PaymentSuiteRefusal, Partial<PaymentCheckoutRequest>>> = {
@@ -347,8 +346,8 @@ export function paymentSuite(file: number, create: PaymentSuiteFactory): void {
     });
   });
 
-  describe(`[${n}.2] invalid requests`, () => {
-    test(`[${n}.2.1] refuses an invalid request before the driver`, async () => {
+  describe(`invalid requests`, () => {
+    test(`[payment-t79] refuses an invalid request before the driver`, async () => {
       const { payment, calls } = opened();
       const before = calls?.();
       const op = has('checkout') ? 'checkout' : has('create') ? 'create' : undefined;
@@ -385,7 +384,7 @@ export function paymentSuite(file: number, create: PaymentSuiteFactory): void {
       assert.equal(calls?.(), before);
     });
 
-    test(`[${n}.2.2] refuses what the driver lacks, before the call`, async () => {
+    test(`[payment-t80] refuses what the driver lacks, before the call`, async () => {
       const { payment, calls } = opened();
       const before = calls?.();
       const id = opened().paymentId ?? 'pay-1';
@@ -417,8 +416,8 @@ export function paymentSuite(file: number, create: PaymentSuiteFactory): void {
     });
   });
 
-  describe(`[${n}.3] errors`, () => {
-    test(`[${n}.3.1] every failure of the library comes out as its class`, async () => {
+  describe(`errors`, () => {
+    test(`[payment-t81] every failure of the library comes out as its class`, async () => {
       const { payment, failNext } = opened();
       // A driver that cannot fake its failures leaves them to its own tests.
       const failures = failNext === undefined ? [] : FAILURES;
@@ -439,8 +438,8 @@ export function paymentSuite(file: number, create: PaymentSuiteFactory): void {
     });
   });
 
-  describe(`[${n}.4] notifications`, () => {
-    test(`[${n}.4.1] verifies a notification and refuses a tampered one`, async (context) => {
+  describe(`notifications`, () => {
+    test(`[payment-t82] verifies a notification and refuses a tampered one`, async (context) => {
       const { payment, notification, tampered } = opened();
       if (!has('verify') || notification === undefined) {
         context.skip();
@@ -466,8 +465,8 @@ export function paymentSuite(file: number, create: PaymentSuiteFactory): void {
     });
   });
 
-  describe(`[${n}.5] closed`, () => {
-    test(`[${n}.5.1] an operation after close fails as unavailable`, async () => {
+  describe(`closed`, () => {
+    test(`[payment-t83] an operation after close fails as unavailable`, async () => {
       const { payment } = opened();
       await payment.close();
       assert.equal(payment.isConnected, false);

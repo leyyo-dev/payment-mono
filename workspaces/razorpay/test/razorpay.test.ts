@@ -47,8 +47,8 @@ const ORDER = {
   returnUrl: 'https://velo.example/done',
 };
 
-describe('[3.1] requests', () => {
-  test('[3.1.1] a Payment Link: JSON, Basic of the key, the reference and the notes', async () => {
+describe('requests', () => {
+  test('[payment-t221] a Payment Link: JSON, Basic of the key, the reference and the notes', async () => {
     const before = api.requests().length;
     const payment = await connected();
     assert.equal(api.requests().length, before);
@@ -83,7 +83,7 @@ describe('[3.1] requests', () => {
     assert.ok(checkout.url.startsWith('https://rzp.io/'));
   });
 
-  test('[3.1.2] refused before the call: a cancel page, a manual capture, a long reference, crowded notes', async () => {
+  test('[payment-t222] refused before the call: a cancel page, a manual capture, a long reference, crowded notes', async () => {
     const payment = await connected();
     const before = api.requests().length;
     const cases: [string, Parameters<PaymentRazorpay['checkout']>[0]][] = [
@@ -107,7 +107,7 @@ describe('[3.1] requests', () => {
     assert.equal(api.requests().length, before);
   });
 
-  test('[3.1.3] a capture reads the amount first; a refund carries X-Refund-Idempotency', async () => {
+  test('[payment-t223] a capture reads the amount first; a refund carries X-Refund-Idempotency', async () => {
     const payment = await connected();
     const before = api.requests().length;
     testMatch.like(await payment.capture({ paymentId: 'pay_7' }), { status: 'succeeded' });
@@ -137,7 +137,7 @@ describe('[3.1] requests', () => {
     });
   });
 
-  test('[3.1.4] statuses of a payment and its refunds', async () => {
+  test('[payment-t224] statuses of a payment and its refunds', async () => {
     const payment = await connected();
     const cases: [ReturnType<typeof paymentOf>, Record<string, unknown>][] = [
       [paymentOf('pay_1', 'created'), { status: 'requires-action' }],
@@ -159,8 +159,8 @@ describe('[3.1] requests', () => {
   });
 });
 
-describe('[3.2] notifications', () => {
-  test('[3.2.1] a signed event of a payment, of a refund and of a Payment Link', async () => {
+describe('notifications', () => {
+  test('[payment-t225] a signed event of a payment, of a refund and of a Payment Link', async () => {
     const payment = await connected();
     const [captured] = await payment.verify(notificationOf(CAPTURED));
     testMatch.like(captured, {
@@ -214,7 +214,7 @@ describe('[3.2] notifications', () => {
     testMatch.like(refund, { refundId: 'rfnd_1', amount: { value: 50 } });
   });
 
-  test('[3.2.2] a wrong secret, a missing header and no secret configured', async () => {
+  test('[payment-t226] a wrong secret, a missing header and no secret configured', async () => {
     const payment = await connected();
     await assert.rejects(payment.verify(notificationOf(CAPTURED, 'other')), PaymentSignatureError);
     await assert.rejects(payment.verify({ headers: {}, body: '{}' }), PaymentSignatureError);
@@ -229,8 +229,8 @@ describe('[3.2] notifications', () => {
   });
 });
 
-describe('[3.3] errors', () => {
-  test('[3.3.1] the description of a missing id first, then the status', async () => {
+describe('errors', () => {
+  test('[payment-t227] the description of a missing id first, then the status', async () => {
     const payment = await connected();
     const cases: [ReturnType<typeof errorOf>, PaymentErrorClass][] = [
       [errorOf(401), PaymentAuthenticationError],
@@ -250,7 +250,7 @@ describe('[3.3] errors', () => {
     await assert.rejects(payment.get('pay_1'), PaymentProviderError);
   });
 
-  test('[3.3.2] a server nothing listens on, and a key that is no Razorpay key', async () => {
+  test('[payment-t228] a server nothing listens on, and a key that is no Razorpay key', async () => {
     const payment = await connected({ baseUrl: 'http://127.0.0.1:9' });
     await assert.rejects(payment.get('pay_1'), PaymentUnavailableError);
     const wrong = PaymentRazorpay.named('wrong')
@@ -262,7 +262,7 @@ describe('[3.3] errors', () => {
     );
   });
 
-  test("[3.3.3] the provider's code of a failure is the reason of the mapped class", async () => {
+  test("[payment-t229] the provider's code of a failure is the reason of the mapped class", async () => {
     const payment = await connected();
     api.next.push({
       status: 400,
@@ -274,8 +274,8 @@ describe('[3.3] errors', () => {
   });
 });
 
-describe('[3.4] package', () => {
-  test('[3.4.1] the config and the default address', () => {
+describe('package', () => {
+  test('[payment-t230] the config and the default address', () => {
     assert.equal(PAYMENT_RAZORPAY_CONFIG, 'leyyo.payment.razorpay.PaymentRazorpayConfig');
     assert.equal(PAYMENT_RAZORPAY_BASE_URL, 'https://api.razorpay.com');
     assert.equal(typeof PaymentRazorpayConfig, 'function');

@@ -18,8 +18,8 @@ afterAll(() => {
   config.$testReset();
 });
 
-describe.skipIf(!isSet)('[4.1] live', () => {
-  test('[4.1.1] pays with a test card of Adyen, captures and refunds a part, opens a session', async () => {
+describe.skipIf(!isSet)('live', () => {
+  test('[payment-t57] pays with a test card of Adyen, captures and refunds a part, opens a session', async () => {
     assert.ok(
       env['livePrefix'] === undefined && env['baseUrl'] === undefined,
       'PAYMENT_ADYEN_LIVE_PREFIX is set; the live test runs only in the test environment',

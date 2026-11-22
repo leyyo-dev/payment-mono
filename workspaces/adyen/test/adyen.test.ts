@@ -57,8 +57,8 @@ const ORDER = {
   returnUrl: 'https://velo.example/done',
 };
 
-describe('[3.1] requests', () => {
-  test('[3.1.1] a payment of Drop-in: X-API-Key, the idempotency key, a manual capture', async () => {
+describe('requests', () => {
+  test('[payment-t45] a payment of Drop-in: X-API-Key, the idempotency key, a manual capture', async () => {
     const before = api.requests().length;
     const payment = await connected();
     assert.equal(api.requests().length, before);
@@ -92,7 +92,7 @@ describe('[3.1] requests', () => {
     testMatch.like(made, { id: 'PSP1', status: 'authorized', reference: 'R-1001' });
   });
 
-  test('[3.1.2] a session of Hosted Checkout with its lines', async () => {
+  test('[payment-t46] a session of Hosted Checkout with its lines', async () => {
     const payment = await connected();
     const before = api.requests().length;
     const expiresAt = new Date(Date.now() + 2 * 3_600_000);
@@ -118,7 +118,7 @@ describe('[3.1] requests', () => {
     assert.ok(checkout.url.startsWith('https://checkoutshopper-test.adyen.com/'));
   });
 
-  test('[3.1.3] captures and refunds are received modifications with their amounts', async () => {
+  test('[payment-t47] captures and refunds are received modifications with their amounts', async () => {
     const payment = await connected();
     const before = api.requests().length;
     const captured = await payment.capture({
@@ -149,7 +149,7 @@ describe('[3.1] requests', () => {
     await assert.rejects(payment.cancel({ paymentId: 'PSP7' }), PaymentUnsupportedError);
   });
 
-  test("[3.1.4] Adyen's own digits: CLP and ISK times 100, IDR and CVE without decimals", async () => {
+  test("[payment-t48] Adyen's own digits: CLP and ISK times 100, IDR and CVE without decimals", async () => {
     const payment = await connected();
     const before = api.requests().length;
     for (const amount of [
@@ -171,7 +171,7 @@ describe('[3.1] requests', () => {
     assert.equal(e.params['field'], 'amount');
   });
 
-  test('[3.1.5] results: a redirect, a refusal, an action for Drop-in', async () => {
+  test('[payment-t49] results: a redirect, a refusal, an action for Drop-in', async () => {
     const payment = await connected();
     const cases: [Record<string, unknown>, Record<string, unknown>][] = [
       [
@@ -203,7 +203,7 @@ describe('[3.1] requests', () => {
     }
   });
 
-  test('[3.1.6] refused before the call', async () => {
+  test('[payment-t50] refused before the call', async () => {
     const payment = await connected();
     const before = api.requests().length;
     const raw = JSON.stringify({ type: 'scheme', number: '4111111111111111', cvc: '737' });
@@ -236,8 +236,8 @@ describe('[3.1] requests', () => {
   });
 });
 
-describe('[3.2] notifications', () => {
-  test("[3.2.1] the example of Adyen's docs verifies", async () => {
+describe('notifications', () => {
+  test("[payment-t51] the example of Adyen's docs verifies", async () => {
     // Adyen's documented example: its HMAC key, item and signature.
     const payment = await connected({ merchantAccount: 'TestMerchant', webhookUser: undefined });
     const body = JSON.stringify({
@@ -270,7 +270,7 @@ describe('[3.2] notifications', () => {
     assert.equal(EXAMPLE_HMAC_KEY.length, 64);
   });
 
-  test('[3.2.2] modifications, a failure, every item checked', async () => {
+  test('[payment-t52] modifications, a failure, every item checked', async () => {
     const payment = await connected();
     const events = await payment.verify(
       notificationOf([
@@ -309,8 +309,8 @@ describe('[3.2] notifications', () => {
   });
 });
 
-describe('[3.3] errors', () => {
-  test('[3.3.1] the error type of Adyen first, then the status', async () => {
+describe('errors', () => {
+  test('[payment-t53] the error type of Adyen first, then the status', async () => {
     const payment = await connected();
     const cases: [ReturnType<typeof errorOf>, PaymentErrorClass][] = [
       [errorOf(401, 'security'), PaymentAuthenticationError],
@@ -331,7 +331,7 @@ describe('[3.3] errors', () => {
     await assert.rejects(payment.create({ ...ORDER, paymentMethod: CARD }), PaymentProviderError);
   });
 
-  test('[3.3.2] a server nothing listens on, the live address, no key', async () => {
+  test('[payment-t54] a server nothing listens on, the live address, no key', async () => {
     const payment = await connected({ baseUrl: 'http://127.0.0.1:9' });
     await assert.rejects(payment.checkout(ORDER), PaymentUnavailableError);
     const live = PaymentAdyen.named('live')
@@ -351,7 +351,7 @@ describe('[3.3] errors', () => {
     );
   });
 
-  test("[3.3.3] the provider's code of a failure is the reason of the mapped class", async () => {
+  test("[payment-t55] the provider's code of a failure is the reason of the mapped class", async () => {
     const payment = await connected();
     api.next.push(errorOf(422, 'validation', '174'));
     const e = await testTool.rejectionOf(payment.checkout(ORDER));
@@ -360,8 +360,8 @@ describe('[3.3] errors', () => {
   });
 });
 
-describe('[3.4] package', () => {
-  test('[3.4.1] the config and the test address', () => {
+describe('package', () => {
+  test('[payment-t56] the config and the test address', () => {
     assert.equal(PAYMENT_ADYEN_CONFIG, 'leyyo.payment.adyen.PaymentAdyenConfig');
     assert.equal(PAYMENT_ADYEN_TEST_URL, 'https://checkout-test.adyen.com');
     assert.equal(typeof PaymentAdyenConfig, 'function');

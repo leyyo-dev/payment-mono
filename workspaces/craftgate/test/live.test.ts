@@ -22,8 +22,8 @@ afterAll(() => {
   config.$testReset();
 });
 
-describe.skipIf(!isSet)('[4.1] live', () => {
-  test('[4.1.1] opens a checkout form in the sandbox', async () => {
+describe.skipIf(!isSet)('live', () => {
+  test('[payment-t143] opens a checkout form in the sandbox', async () => {
     assert.equal(
       env['baseUrl'],
       PAYMENT_CRAFTGATE_SANDBOX_BASE_URL,

@@ -20,8 +20,8 @@ afterAll(() => {
   config.$testReset();
 });
 
-describe.skipIf(!isSet)('[4.1] live', () => {
-  test('[4.1.1] creates, captures in part and refunds a test payment, and opens a checkout', async () => {
+describe.skipIf(!isSet)('live', () => {
+  test('[payment-t243] creates, captures in part and refunds a test payment, and opens a checkout', async () => {
     assert.ok(
       isTestKey,
       'PAYMENT_STRIPE_SECRET_KEY is not a test key; the live test runs only in test mode',

@@ -26,8 +26,8 @@ afterAll(() => {
   config.$testReset();
 });
 
-describe.skipIf(!isSet)('[4.1] live', () => {
-  test('[4.1.1] authorizes, captures in part and reads a sandbox payment', async () => {
+describe.skipIf(!isSet)('live', () => {
+  test('[payment-t118] authorizes, captures in part and reads a sandbox payment', async () => {
     assert.equal(
       env['baseUrl'],
       PAYMENT_BRAINTREE_SANDBOX_URL,

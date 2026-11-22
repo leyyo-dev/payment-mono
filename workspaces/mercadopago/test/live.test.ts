@@ -21,8 +21,8 @@ afterAll(() => {
   config.$testReset();
 });
 
-describe.skipIf(!isSet)('[4.1] live', () => {
-  test('[4.1.1] creates a preference and reads an unknown payment as not found', async () => {
+describe.skipIf(!isSet)('live', () => {
+  test('[payment-t160] creates a preference and reads an unknown payment as not found', async () => {
     attachFetch();
     const payment = PaymentMercadopago.configure(PAYMENT_MERCADOPAGO_CONFIG).attach();
     config.load({ sources: [envSource()] });

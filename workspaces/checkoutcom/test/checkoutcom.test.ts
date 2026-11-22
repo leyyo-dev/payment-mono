@@ -52,8 +52,8 @@ async function connected(
 
 const ORDER = { amount: { value: 1050, currency: 'EUR' }, reference: 'R-1001' };
 
-describe('[3.1] requests', () => {
-  test('[3.1.1] a payment with a token: JSON, the key as Bearer, the idempotency key', async () => {
+describe('requests', () => {
+  test('[payment-t119] a payment with a token: JSON, the key as Bearer, the idempotency key', async () => {
     const before = api.requests().length;
     const payment = await connected();
     // No call at connect.
@@ -93,7 +93,7 @@ describe('[3.1] requests', () => {
     testMatch.like(api.requests().at(-1)?.body, { source: { type: 'id', id: 'src_velo' } });
   });
 
-  test('[3.1.2] a Hosted Payments Page with its products and pages', async () => {
+  test('[payment-t120] a Hosted Payments Page with its products and pages', async () => {
     const payment = await connected();
     const before = api.requests().length;
     const checkout = await payment.checkout({
@@ -124,7 +124,7 @@ describe('[3.1] requests', () => {
     assert.ok(checkout.url.startsWith('https://pay.sandbox.checkout.com/page/hpp_'));
   });
 
-  test('[3.1.3] capture, void and refund are actions; the payment is read after them', async () => {
+  test('[payment-t121] capture, void and refund are actions; the payment is read after them', async () => {
     const payment = await connected();
     const before = api.requests().length;
     await payment.capture({ paymentId: 'pay_7', amount: { value: 900, currency: 'EUR' } });
@@ -161,7 +161,7 @@ describe('[3.1] requests', () => {
     testMatch.like(full, { status: 'pending', amount: { value: 1050, currency: 'EUR' } });
   });
 
-  test('[3.1.4] statuses: 3-D Secure, declined, refunds', async () => {
+  test('[payment-t122] statuses: 3-D Secure, declined, refunds', async () => {
     const payment = await connected();
     const cases: [ReturnType<typeof paymentOf>, Record<string, unknown>][] = [
       [
@@ -191,7 +191,7 @@ describe('[3.1] requests', () => {
     }
   });
 
-  test('[3.1.5] refused before the call: a raw value as the source, a page without a country', async () => {
+  test('[payment-t123] refused before the call: a raw value as the source, a page without a country', async () => {
     const payment = await connected();
     const before = api.requests().length;
     const cases: [string, Promise<unknown>][] = [
@@ -208,8 +208,8 @@ describe('[3.1] requests', () => {
   });
 });
 
-describe('[3.2] notifications', () => {
-  test('[3.2.1] a signed event, an upper-case signature, a wrong key', async () => {
+describe('notifications', () => {
+  test('[payment-t124] a signed event, an upper-case signature, a wrong key', async () => {
     const payment = await connected();
     const [event] = await payment.verify(notificationOf(CAPTURED));
     testMatch.like(event, {
@@ -238,8 +238,8 @@ describe('[3.2] notifications', () => {
   });
 });
 
-describe('[3.3] errors', () => {
-  test('[3.3.1] the codes of Checkout.com first, then the status', async () => {
+describe('errors', () => {
+  test('[payment-t125] the codes of Checkout.com first, then the status', async () => {
     const payment = await connected();
     const cases: [ReturnType<typeof errorOf>, PaymentErrorClass][] = [
       [{ status: 401 }, PaymentAuthenticationError],
@@ -260,7 +260,7 @@ describe('[3.3] errors', () => {
     await assert.rejects(payment.get('pay_1'), PaymentProviderError);
   });
 
-  test('[3.3.2] a server nothing listens on, a public key, the hosts of the keys', async () => {
+  test('[payment-t126] a server nothing listens on, a public key, the hosts of the keys', async () => {
     const payment = await connected({ baseUrl: 'http://127.0.0.1:9' });
     await assert.rejects(payment.get('pay_1'), PaymentUnavailableError);
     const wrong = PaymentCheckoutcom.named('wrong')
@@ -280,7 +280,7 @@ describe('[3.3] errors', () => {
     assert.equal(live.native.baseUrl, 'https://api.checkout.com');
   });
 
-  test('[3.3.3] a key of the previous platform goes without Bearer; its sandbox key to the sandbox', async () => {
+  test('[payment-t127] a key of the previous platform goes without Bearer; its sandbox key to the sandbox', async () => {
     const previous = 'sk_test_fde517a8-3f01-41ef-b4bd-4282384b0a64';
     const payment = await connected({ secretKey: previous });
     const before = api.requests().length;
@@ -308,7 +308,7 @@ describe('[3.3] errors', () => {
     assert.equal(live.native.baseUrl, 'https://api.checkout.com');
   });
 
-  test("[3.3.4] the provider's code of a failure is the reason of the mapped class", async () => {
+  test("[payment-t128] the provider's code of a failure is the reason of the mapped class", async () => {
     const payment = await connected();
     api.next.push(errorOf(422, ['card_declined']));
     const e = await testTool.rejectionOf(payment.get('pay_1'));
@@ -317,8 +317,8 @@ describe('[3.3] errors', () => {
   });
 });
 
-describe('[3.4] package', () => {
-  test('[3.4.1] the config', () => {
+describe('package', () => {
+  test('[payment-t129] the config', () => {
     assert.equal(PAYMENT_CHECKOUTCOM_CONFIG, 'leyyo.payment.checkoutcom.PaymentCheckoutcomConfig');
     assert.equal(typeof PaymentCheckoutcomConfig, 'function');
   });

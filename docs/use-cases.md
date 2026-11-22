@@ -35,6 +35,10 @@ class RentalPayments {
   `payment_operation_duration_seconds` by operation and outcome, hooks on open and close, config
   from the environment.
 
+**payment-u31** payment-t92, payment-t101, payment-t95, payment-t91
+
+**payment-e272** payment-t93, payment-t94
+
 ## A hosted page instead of a card form (2026-11-21)
 
 **Situation.** The rental wants to take cards without being audited for them: a card number that
@@ -57,6 +61,12 @@ const { url } = await payment.checkout({
 **What it brings.** The rental stays in the smallest scope of PCI DSS (SAQ A); 3-D Secure and SCA
 are the provider's work.
 
+**payment-u32** payment-t245, payment-t46, payment-t195, payment-t131, payment-t173, payment-t174
+
+**payment-e273** payment-t257, payment-t258, payment-t58, payment-t70
+
+**payment-d274** payment-t123, payment-t136
+
 ## Money without floating point (2026-11-21)
 
 **Situation.** A price of 10.10 EUR multiplied by three in JavaScript is `30.299999999999997`; a
@@ -72,6 +82,12 @@ Each driver rescales to its provider's digits and refuses an amount that does no
 
 **What it brings.** No rounding error reaches a provider, and a wrong currency fails before it
 costs anything.
+
+**payment-u33** payment-t107, payment-t108, payment-t85
+
+**payment-e275** payment-t246, payment-t48, payment-t196, payment-t211
+
+**payment-d276** payment-t86, payment-t163
 
 ## Safe to repeat (2026-11-21)
 
@@ -97,6 +113,10 @@ try {
 **What it brings.** A retry, by the caller or by a queue, never charges or refunds twice where the
 provider supports keys; the READMEs say which do not.
 
+**payment-u34** payment-t98, payment-t84, payment-t244, payment-t195, payment-t223
+
+**payment-e277** payment-t90, payment-t111, payment-t62, payment-t213
+
 ## Webhooks that cannot be forged (2026-11-21)
 
 **Situation.** The rental marks an order paid when its webhook says so. Anyone who finds the
@@ -112,6 +132,12 @@ nothing; the result is a list of `PaymentEvent`s with the same statuses for ever
 **What it brings.** Nothing of a notification is trusted before it is verified, and the handler
 reads the same event shape whichever provider sent it.
 
+**payment-u35** payment-t109, payment-t110, payment-t250, payment-t51, payment-t201, payment-t178, payment-t179, payment-t215
+
+**payment-e278** payment-t251, payment-t189, payment-t166, payment-t263, payment-t264, payment-t138, payment-t216
+
+**payment-d279** payment-t238
+
 ## Tests without an account (2026-11-21)
 
 **Situation.** The rental's tests should take payments, capture and refund them and receive
@@ -126,3 +152,170 @@ takes.
 
 **What it brings.** The application's payment code is tested in memory; each driver is tested by
 the same `paymentSuite` against a fake of its provider.
+
+**payment-u36** payment-t96, payment-t97, payment-t99
+
+**payment-e280** payment-t100
+
+## Authorize now, capture when the bike comes back (2026-11-21)
+
+**Situation.** A rental holds 450.00 TRY when the bike leaves and takes only what the ride cost
+when it comes back; a cancelled booking releases the hold. Each provider calls it differently
+(a manual capture, an `AUTHORIZE` intent, a post-auth, a void), and some capture only in full.
+
+**In NestJS.** Each SDK's own two-step flow, written per provider.
+
+**What Leyyo offers.** `create` or `checkout` with a manual capture, then `capture(paymentId,
+amount?)` for all or a part and `cancel(paymentId)` to release the hold, the same calls for every
+driver. A driver whose provider cannot capture a part refuses the amount before the call; a
+driver without captures answers the manual capture with `PaymentUnsupportedError`.
+
+**What it brings.**
+
+- The rental flow is written once; the provider's two-step dance stays in the driver.
+- A partial capture the provider cannot do fails at once, not after the customer left.
+
+**payment-u37** payment-t247, payment-t112, payment-t197, payment-t199, payment-t133, payment-t164
+
+**payment-e281** payment-t198, payment-t222
+
+**payment-d282** payment-t87
+
+## Partial refunds (2026-11-21)
+
+**Situation.** A ride is cut short by a flat tyre and the customer gets 120.00 TRY back; a week
+later the rest is refunded. Some providers refund a basket line by line, others only what is left,
+and a few refund a multi-item payment only through its transactions.
+
+**In NestJS.** Each SDK's refund call, with the provider's own rules about what can be refunded
+found in production.
+
+**What Leyyo offers.** `refund({ paymentId, amount? })`: with an amount a part, without one what is
+left. The driver reads what is left first where the provider needs the amount, refunds through the
+transactions or the lines where the provider works so, and refuses what it cannot do before the
+call.
+
+**What it brings.**
+
+- One call for every partial refund; the result carries the refunds made so far.
+- A refund the provider cannot do fails with `PaymentInvalidError` instead of a half-done refund.
+
+**payment-u38** payment-t47, payment-t134, payment-t234, payment-t186, payment-t176
+
+**payment-e283** payment-t147, payment-t212, payment-t259
+
+**payment-d284** payment-t214
+
+## Why a card was declined (2026-11-21)
+
+**Situation.** A customer's payment fails. Support needs to know whether the card had no funds,
+was expired or was flagged as fraud; each provider puts it elsewhere (a decline code, a code
+above 10000, an error group), and some answer a failure with HTTP 200.
+
+**In NestJS.** The SDK's error object is logged and read by hand; the code that shows a message
+to the customer parses each provider's shape.
+
+**What Leyyo offers.** A refused card is `PaymentDeclinedError` (402) for every driver, with the
+provider's own code as its `reason` param (`insufficient_funds`), and the other failures map to
+the same classes by the provider's codes first, then the status.
+
+```ts
+catch (e) {
+  if (e instanceof PaymentDeclinedError) await this.notify(rental, e.params.reason);
+}
+```
+
+**What it brings.**
+
+- One `catch` for every provider; the reason is there for support and the customer's message.
+- A failure inside a 200 answer is still an error, never a success.
+
+**payment-u39** payment-t254, payment-t55, payment-t49, payment-t142, payment-t155, payment-t205
+
+**payment-e285** payment-t115, payment-t152, payment-t139
+
+## One set of statuses for every provider (2026-11-21)
+
+**Situation.** The rental's back office lists payments: waiting for 3-D Secure, paid, partly
+refunded, failed. Stripe has `requires_action`, PayPal `APPROVED`, iyzico its own words, WeChat
+Pay its trade states.
+
+**In NestJS.** Each provider's statuses are mapped by hand in every screen that shows them.
+
+**What Leyyo offers.** `get(paymentId)` answers one `PaymentStatus` literal for every provider,
+with the captured and refunded amounts and the refunds of the payment, read from the provider's
+payment, its charges and its refunds.
+
+**What it brings.**
+
+- One status column, one filter and one translation of the statuses in the back office.
+
+**payment-u40** payment-t248, payment-t200, payment-t148, payment-t135, payment-t122
+
+**payment-e286** payment-t260, payment-t235, payment-t61
+
+## Signatures checked against the vendor's own SDK (2026-11-21)
+
+**Situation.** iyzico, WeChat Pay and Amazon Pay sign each request with their own schemes
+(IYZWSv2, SHA256withRSA, RSASSA-PSS) and sign their answers too; WeChat Pay encrypts its
+notifications. A signature that differs in one byte fails every payment.
+
+**In NestJS.** The vendor SDK of each, with its own HTTP stack and retries.
+
+**What Leyyo offers.** The drivers sign through `HttpClient` on `node:crypto`; their tests hold the
+examples of each vendor's own SDK and docs, so the signature equals the vendor's. An answer whose
+signature does not match is refused, never read.
+
+**What it brings.**
+
+- One HTTP stack, one timeout and one error mapping, without the SDKs.
+- A forged or changed answer never marks a payment paid.
+
+**payment-u41** payment-t156, payment-t157, payment-t158, payment-t269, payment-t270, payment-t271, payment-t68, payment-t69
+
+**payment-e287** payment-t149, payment-t261
+
+## A wrong key found at the start (2026-11-21)
+
+**Situation.** A deploy carries Stripe's publishable key instead of the secret one, a sandbox key
+pointed at the live address, or no merchant salt for PayTR. Nothing fails until the first
+customer pays.
+
+**In NestJS.** The SDK client is built without a check; the first payment finds the problem.
+
+**What Leyyo offers.** Every driver checks its keys and options at connect: a missing key, a key of
+the wrong kind or a setting that cannot work stops the start; where a key says its environment,
+the driver sends it to the right address.
+
+**What it brings.**
+
+- A broken setup fails the deploy's readiness, not a customer's payment.
+
+**payment-u42** payment-t127, payment-t65
+
+**payment-e288** payment-t240, payment-t54
+
+**payment-d289** payment-t253, payment-t218, payment-t228, payment-t181, payment-t64
+
+## Turkish payment providers (2026-11-21)
+
+**Situation.** A Turkish rental takes cards through iyzico, Craftgate or PayTR: hosted forms with
+the buyer and the basket, installments, prices as decimal TL, and callbacks signed with a hash of
+fields in a fixed order.
+
+**In NestJS.** iyzipay-node, or the hash of PayTR written by hand from its PHP example.
+
+**What Leyyo offers.** One driver each, with the same calls as Stripe or Adyen: `checkout` opens
+the hosted form, `verify` checks the callback, `get` and `refund` work by the payment id. Amounts
+stay integers of minor units; the drivers write the decimals.
+
+**What it brings.**
+
+- A rental can move between the Turkish providers, or add one abroad, in the setup.
+- The order of hashed fields lives in a tested driver, not in the application.
+
+**payment-u43** payment-t144, payment-t150, payment-t208, payment-t211, payment-t132, payment-t137
+
+**payment-e290** payment-t145, payment-t210
+
+**payment-d291** payment-t209

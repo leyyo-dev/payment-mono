@@ -48,8 +48,8 @@ const ORDER = {
   returnUrl: 'https://velo.example/done',
 };
 
-describe('[3.1] requests', () => {
-  test('[3.1.1] a transaction of non-catalog prices: Bearer, the lines, the custom data', async () => {
+describe('requests', () => {
+  test('[payment-t184] a transaction of non-catalog prices: Bearer, the lines, the custom data', async () => {
     const before = api.requests().length;
     const payment = await connected({
       checkoutUrl: 'https://velo.example/pay',
@@ -101,7 +101,7 @@ describe('[3.1] requests', () => {
     assert.ok(checkout.url.includes('_ptxn=txn_1'));
   });
 
-  test('[3.1.2] refused before the call: a cancel page, an expiry, a reference in the metadata', async () => {
+  test('[payment-t185] refused before the call: a cancel page, an expiry, a reference in the metadata', async () => {
     const payment = await connected();
     const before = api.requests().length;
     const cases: [string, Parameters<PaymentPaddle['checkout']>[0]][] = [
@@ -117,7 +117,7 @@ describe('[3.1] requests', () => {
     assert.equal(api.requests().length, before);
   });
 
-  test('[3.1.3] a cancel, a full refund and a partial refund over the lines', async () => {
+  test('[payment-t186] a cancel, a full refund and a partial refund over the lines', async () => {
     const payment = await connected();
     const before = api.requests().length;
     testMatch.like(await payment.cancel({ paymentId: 'txn_8' }), { status: 'canceled' });
@@ -154,7 +154,7 @@ describe('[3.1] requests', () => {
     assert.ok(e instanceof PaymentInvalidError);
   });
 
-  test('[3.1.4] statuses of a transaction and its approved refunds', async () => {
+  test('[payment-t187] statuses of a transaction and its approved refunds', async () => {
     const payment = await connected();
     const refund = (total: string): Record<string, unknown> => ({
       action: 'refund',
@@ -188,8 +188,8 @@ describe('[3.1] requests', () => {
   });
 });
 
-describe('[3.2] notifications', () => {
-  test('[3.2.1] a signed transaction and a refund adjustment', async () => {
+describe('notifications', () => {
+  test('[payment-t188] a signed transaction and a refund adjustment', async () => {
     const payment = await connected();
     const [completed] = await payment.verify(notificationOf(COMPLETED));
     assert.ok(completed !== undefined);
@@ -218,7 +218,7 @@ describe('[3.2] notifications', () => {
     testMatch.like(adjusted, { refundId: 'adj_1', paymentId: 'txn_1', amount: { value: 50 } });
   });
 
-  test('[3.2.2] a wrong secret, an old timestamp, a missing header, a rotated secret', async () => {
+  test('[payment-t189] a wrong secret, an old timestamp, a missing header, a rotated secret', async () => {
     const payment = await connected();
     const cases = [
       notificationOf(COMPLETED, 'other'),
@@ -248,8 +248,8 @@ describe('[3.2] notifications', () => {
   });
 });
 
-describe('[3.3] errors', () => {
-  test('[3.3.1] the codes of Paddle first, then the status', async () => {
+describe('errors', () => {
+  test('[payment-t190] the codes of Paddle first, then the status', async () => {
     const payment = await connected();
     const cases: [ReturnType<typeof errorOf>, PaymentErrorClass][] = [
       [errorOf(401, 'authentication_malformed'), PaymentAuthenticationError],
@@ -273,7 +273,7 @@ describe('[3.3] errors', () => {
     await assert.rejects(payment.checkout(ORDER), PaymentProviderError);
   });
 
-  test('[3.3.2] a server nothing listens on, an empty key', async () => {
+  test('[payment-t191] a server nothing listens on, an empty key', async () => {
     const payment = await connected({ baseUrl: 'http://127.0.0.1:9' });
     await assert.rejects(payment.get('txn_1'), PaymentUnavailableError);
     const wrong = PaymentPaddle.named('wrong').configure({ apiKey: ' ' }).attach();
@@ -283,7 +283,7 @@ describe('[3.3] errors', () => {
     );
   });
 
-  test("[3.3.3] the provider's code of a failure is the reason of the mapped class", async () => {
+  test("[payment-t192] the provider's code of a failure is the reason of the mapped class", async () => {
     const payment = await connected();
     api.next.push(errorOf(400, 'transaction_payment_method_declined'));
     const e = await testTool.rejectionOf(payment.get('txn_1'));
@@ -292,8 +292,8 @@ describe('[3.3] errors', () => {
   });
 });
 
-describe('[3.4] package', () => {
-  test('[3.4.1] the config and the addresses', () => {
+describe('package', () => {
+  test('[payment-t193] the config and the addresses', () => {
     assert.equal(PAYMENT_PADDLE_CONFIG, 'leyyo.payment.paddle.PaymentPaddleConfig');
     assert.equal(PAYMENT_PADDLE_BASE_URL, 'https://api.paddle.com');
     assert.equal(PAYMENT_PADDLE_SANDBOX_URL, 'https://sandbox-api.paddle.com');

@@ -59,8 +59,8 @@ const ORDER = {
   reference: 'R-1001',
 };
 
-describe('[3.1] requests', () => {
-  test('[3.1.1] a checkout form: signed headers, the idempotency key, prices as decimals, lines as totals', async () => {
+describe('requests', () => {
+  test('[payment-t131] a checkout form: signed headers, the idempotency key, prices as decimals, lines as totals', async () => {
     const before = api.requests().length;
     const payment = await connected();
     // No call at connect.
@@ -109,7 +109,7 @@ describe('[3.1] requests', () => {
     assert.ok(checkout.expiresAt instanceof Date);
   });
 
-  test('[3.1.2] a payment with a stored card; a key of three decimals', async () => {
+  test('[payment-t132] a payment with a stored card; a key of three decimals', async () => {
     const payment = await connected();
     const before = api.requests().length;
     const made = await payment.create({ ...ORDER, paymentMethod: STORED_CARD });
@@ -136,7 +136,7 @@ describe('[3.1] requests', () => {
     testMatch.like(since(before)[1]?.body, { price: 1.005, currency: 'KWD' });
   });
 
-  test('[3.1.3] get by number or by checkout token, a partial post-auth, a cancel', async () => {
+  test('[payment-t133] get by number or by checkout token, a partial post-auth, a cancel', async () => {
     const payment = await connected();
     const before = api.requests().length;
     testMatch.like(await payment.get('42'), { id: '42', status: 'succeeded' });
@@ -159,7 +159,7 @@ describe('[3.1] requests', () => {
     testMatch.same(cancel.body, { paymentId: 42 });
   });
 
-  test('[3.1.4] a full refund, a partial one through its transaction, several transactions refused', async () => {
+  test('[payment-t134] a full refund, a partial one through its transaction, several transactions refused', async () => {
     const payment = await connected();
     const before = api.requests().length;
     testMatch.like(await payment.refund({ paymentId: '42', reference: 'RF-1' }), {
@@ -183,7 +183,7 @@ describe('[3.1] requests', () => {
     );
   });
 
-  test('[3.1.5] statuses of a payment', async () => {
+  test('[payment-t135] statuses of a payment', async () => {
     const payment = await connected();
     for (const [status, phase, expected] of [
       ['SUCCESS', 'PRE_AUTH', 'authorized'],
@@ -207,7 +207,7 @@ describe('[3.1] requests', () => {
     testMatch.like(await payment.get('1'), { failure: 'DO_NOT_HONOUR' });
   });
 
-  test('[3.1.6] refused before the call: a currency, a card that is not stored, an id that is no number', async () => {
+  test('[payment-t136] refused before the call: a currency, a card that is not stored, an id that is no number', async () => {
     const payment = await connected();
     const before = api.requests().length;
     const cases: [string, Promise<unknown>][] = [
@@ -234,8 +234,8 @@ describe('[3.1] requests', () => {
   });
 });
 
-describe('[3.2] webhooks', () => {
-  test('[3.2.1] the signed fields of each kind of event', async () => {
+describe('webhooks', () => {
+  test('[payment-t137] the signed fields of each kind of event', async () => {
     const payment = await connected();
     const cases: [ReturnType<typeof webhookOf>, Record<string, unknown>][] = [
       [webhookOf('API_AUTH', 'SUCCESS', '42'), { type: 'API_AUTH', paymentId: '42' }],
@@ -253,7 +253,7 @@ describe('[3.2] webhooks', () => {
     assert.equal(event.status, undefined);
   });
 
-  test('[3.2.2] another key, no header, a body that is no JSON; no webhook key', async () => {
+  test('[payment-t138] another key, no header, a body that is no JSON; no webhook key', async () => {
     const payment = await connected();
     const valid = webhookOf();
     for (const notification of [
@@ -275,8 +275,8 @@ describe('[3.2] webhooks', () => {
   });
 });
 
-describe('[3.3] errors', () => {
-  test('[3.3.1] a payment error (a group, a code above 10000), then the status', async () => {
+describe('errors', () => {
+  test('[payment-t139] a payment error (a group, a code above 10000), then the status', async () => {
     const payment = await connected();
     const cases: [ReturnType<typeof errorOf>, PaymentErrorClass][] = [
       [errorOf(400, '10051', 'NOT_SUFFICIENT_FUNDS'), PaymentDeclinedError],
@@ -298,7 +298,7 @@ describe('[3.3] errors', () => {
     await assert.rejects(payment.get('1'), PaymentProviderError);
   });
 
-  test('[3.3.2] a server nothing listens on, and missing keys', async () => {
+  test('[payment-t140] a server nothing listens on, and missing keys', async () => {
     const payment = await connected({ baseUrl: 'http://127.0.0.1:9' });
     await assert.rejects(payment.get('1'), PaymentUnavailableError);
     const none = PaymentCraftgate.named('none')
@@ -310,14 +310,14 @@ describe('[3.3] errors', () => {
     );
   });
 
-  test('[3.3.3] the config and the addresses', () => {
+  test('[payment-t141] the config and the addresses', () => {
     assert.equal(PAYMENT_CRAFTGATE_CONFIG, 'leyyo.payment.craftgate.PaymentCraftgateConfig');
     assert.equal(PAYMENT_CRAFTGATE_BASE_URL, 'https://api.craftgate.io');
     assert.equal(PAYMENT_CRAFTGATE_SANDBOX_BASE_URL, 'https://sandbox-api.craftgate.io');
     assert.equal(typeof PaymentCraftgateConfig, 'function');
   });
 
-  test("[3.3.4] the provider's code of a failure is the reason of the mapped class", async () => {
+  test("[payment-t142] the provider's code of a failure is the reason of the mapped class", async () => {
     const payment = await connected();
     api.next.push(errorOf(400, '10051', 'NOT_SUFFICIENT_FUNDS'));
     const e = await testTool.rejectionOf(payment.get('1'));

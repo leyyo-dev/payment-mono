@@ -55,8 +55,8 @@ function since(before: number): ReturnType<typeof api.requests> {
   return api.requests().slice(before);
 }
 
-describe('[3.1] requests', () => {
-  test('[3.1.1] a confirmed PaymentIntent: a form, the key as Bearer, the idempotency key', async () => {
+describe('requests', () => {
+  test('[payment-t244] a confirmed PaymentIntent: a form, the key as Bearer, the idempotency key', async () => {
     const before = api.requests().length;
     const payment = await connected({ apiVersion: '2026-10-28.clover' });
     // No call at connect.
@@ -94,7 +94,7 @@ describe('[3.1] requests', () => {
     testMatch.like(made, { status: 'succeeded', amount: { value: 1050, currency: 'EUR' } });
   });
 
-  test('[3.1.2] a Checkout Session with its lines, pages and expiry', async () => {
+  test('[payment-t245] a Checkout Session with its lines, pages and expiry', async () => {
     const payment = await connected();
     const before = api.requests().length;
     const expiresAt = new Date(Date.now() + 2 * 60 * 60 * 1000);
@@ -132,7 +132,7 @@ describe('[3.1] requests', () => {
     assert.ok(checkout.expiresAt instanceof Date);
   });
 
-  test("[3.1.3] Stripe's own digits: ISK times 100, MGA without decimals, three decimals end in 0", async () => {
+  test("[payment-t246] Stripe's own digits: ISK times 100, MGA without decimals, three decimals end in 0", async () => {
     const payment = await connected();
     const before = api.requests().length;
     await payment.create({ amount: { value: 500, currency: 'ISK' }, reference: 'R-1' });
@@ -151,7 +151,7 @@ describe('[3.1] requests', () => {
     }
   });
 
-  test('[3.1.4] get, a partial capture, cancel and a refund with its texts in metadata', async () => {
+  test('[payment-t247] get, a partial capture, cancel and a refund with its texts in metadata', async () => {
     const payment = await connected();
     const before = api.requests().length;
     testMatch.like(await payment.get('pi_7'), { id: 'pi_7', status: 'authorized' });
@@ -182,7 +182,7 @@ describe('[3.1] requests', () => {
     assert.equal(new Set(keys).size, 3);
   });
 
-  test('[3.1.5] statuses: an action, a failure, refunds of the latest charge', async () => {
+  test('[payment-t248] statuses: an action, a failure, refunds of the latest charge', async () => {
     const payment = await connected();
     const cases: [ReturnType<typeof intentOf>, Record<string, unknown>][] = [
       [
@@ -226,7 +226,7 @@ describe('[3.1] requests', () => {
     }
   });
 
-  test('[3.1.6] refused before the call: a reference key of the metadata, a session too short', async () => {
+  test('[payment-t249] refused before the call: a reference key of the metadata, a session too short', async () => {
     const payment = await connected();
     const before = api.requests().length;
     const order = { amount: { value: 1050, currency: 'EUR' }, reference: 'R-1' };
@@ -250,8 +250,8 @@ describe('[3.1] requests', () => {
   });
 });
 
-describe('[3.2] notifications', () => {
-  test('[3.2.1] a signed event of a PaymentIntent, of a session and of a refund', async () => {
+describe('notifications', () => {
+  test('[payment-t250] a signed event of a PaymentIntent, of a session and of a refund', async () => {
     const payment = await connected();
     const [succeeded] = await payment.verify(notificationOf(SUCCEEDED));
     testMatch.like(succeeded, {
@@ -308,7 +308,7 @@ describe('[3.2] notifications', () => {
     });
   });
 
-  test('[3.2.2] a wrong secret, an old timestamp, a missing header and a rolled secret', async () => {
+  test('[payment-t251] a wrong secret, an old timestamp, a missing header and a rolled secret', async () => {
     const payment = await connected();
     const cases = [
       notificationOf(SUCCEEDED, 'whsec_other'),
@@ -339,8 +339,8 @@ describe('[3.2] notifications', () => {
   });
 });
 
-describe('[3.3] errors', () => {
-  test('[3.3.1] the codes and types of Stripe first, then the status', async () => {
+describe('errors', () => {
+  test('[payment-t252] the codes and types of Stripe first, then the status', async () => {
     const payment = await connected();
     const cases: [ReturnType<typeof errorOf>, PaymentErrorClass][] = [
       [errorOf(401, 'invalid_request_error'), PaymentAuthenticationError],
@@ -362,7 +362,7 @@ describe('[3.3] errors', () => {
     await assert.rejects(payment.get('pi_1'), PaymentProviderError);
   });
 
-  test('[3.3.2] a server nothing listens on, and a publishable key', async () => {
+  test('[payment-t253] a server nothing listens on, and a publishable key', async () => {
     const payment = await connected({ baseUrl: 'http://127.0.0.1:9' });
     await assert.rejects(payment.get('pi_1'), PaymentUnavailableError);
     const wrong = PaymentStripe.named('wrong').configure({ secretKey: 'pk_test_velo' }).attach();
@@ -372,7 +372,7 @@ describe('[3.3] errors', () => {
     );
   });
 
-  test('[3.3.3] a declined card carries the decline code, else the code, as its reason', async () => {
+  test('[payment-t254] a declined card carries the decline code, else the code, as its reason', async () => {
     const payment = await connected();
     api.next.push({
       status: 402,
@@ -398,8 +398,8 @@ describe('[3.3] errors', () => {
   });
 });
 
-describe('[3.4] package', () => {
-  test('[3.4.1] the config and the default address', () => {
+describe('package', () => {
+  test('[payment-t255] the config and the default address', () => {
     assert.equal(PAYMENT_STRIPE_CONFIG, 'leyyo.payment.stripe.PaymentStripeConfig');
     assert.equal(PAYMENT_STRIPE_BASE_URL, 'https://api.stripe.com');
     assert.equal(typeof PaymentStripeConfig, 'function');

@@ -20,8 +20,8 @@ afterAll(() => {
   config.$testReset();
 });
 
-describe.skipIf(!isSet)('[4.1] live', () => {
-  test('[4.1.1] opens a checkout, reads it and cancels it', async () => {
+describe.skipIf(!isSet)('live', () => {
+  test('[payment-t183] opens a checkout, reads it and cancels it', async () => {
     assert.ok(
       isSandbox,
       'PAYMENT_PADDLE_API_KEY is not a sandbox key; the live test runs only in the sandbox',

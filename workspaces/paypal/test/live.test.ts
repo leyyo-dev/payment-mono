@@ -22,8 +22,8 @@ afterAll(() => {
   config.$testReset();
 });
 
-describe.skipIf(!isSet)('[4.1] live', () => {
-  test('[4.1.1] creates an order in the sandbox and reads it', async () => {
+describe.skipIf(!isSet)('live', () => {
+  test('[payment-t194] creates an order in the sandbox and reads it', async () => {
     assert.equal(
       env['baseUrl'],
       PAYMENT_PAYPAL_SANDBOX_URL,

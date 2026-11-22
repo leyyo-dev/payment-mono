@@ -17,8 +17,8 @@ afterAll(() => {
   config.$testReset();
 });
 
-describe.skipIf(key === undefined)('[4.1] live', () => {
-  test('[4.1.1] opens a checkout in test mode and reads it', async () => {
+describe.skipIf(key === undefined)('live', () => {
+  test('[payment-t172] opens a checkout in test mode and reads it', async () => {
     assert.ok(
       key?.startsWith('test_'),
       'PAYMENT_MOLLIE_API_KEY is not a test key; the live test runs only in test mode',
