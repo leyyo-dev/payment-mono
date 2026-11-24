@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/payment-checkoutcom",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "The Checkout.com driver of the Leyyo payment providers: Payments, the Hosted Payments Page and signed webhooks through HttpClient of @leyyo/http, without the SDK",
   "keywords": [
     "leyyo",
@@ -11,13 +11,13 @@
     "x-be-component",
     "x-mr-child"
   ],
-  "homepage": "https://github.com/leyyonet/payment-mono#readme",
+  "homepage": "https://github.com/leyyo-dev/payment-mono#readme",
   "bugs": {
-    "url": "https://github.com/leyyonet/payment-mono/issues"
+    "url": "https://github.com/leyyo-dev/payment-mono/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/leyyonet/payment-mono.git",
+    "url": "git+https://github.com/leyyo-dev/payment-mono.git",
     "directory": "workspaces/checkoutcom"
   },
   "license": "ISC",
