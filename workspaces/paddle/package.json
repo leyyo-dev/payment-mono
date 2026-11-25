@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/payment-paddle",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "The Paddle driver of the Leyyo payment providers: one-off Billing transactions with Paddle Checkout, adjustments and signed webhooks through HttpClient of @leyyo/http, without the SDK",
   "keywords": [
     "leyyo",
@@ -36,7 +36,7 @@
     "dist"
   ],
   "engines": {
-    "node": ">=26"
+    "node": ">=24"
   },
   "scripts": {
     "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
