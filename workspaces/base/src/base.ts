@@ -615,9 +615,15 @@ export abstract class PaymentBase<
     return status >= 400 && status < 500 ? PaymentRejectedError : PaymentProviderError;
   }
 
-  /** The timestamp tolerance of signed notifications, from the options. */
+  /**
+   * The timestamp tolerance of signed notifications when the options give none: 5 minutes; a
+   * driver whose provider advises another sets its own (Paddle: 5 seconds).
+   */
+  protected readonly defaultWebhookToleranceMs: number = PAYMENT_WEBHOOK_TOLERANCE_MS;
+
+  /** The timestamp tolerance of signed notifications: the options', else the driver's default. */
   protected get webhookToleranceMs(): number {
-    return this.resolved().webhookToleranceMs ?? PAYMENT_WEBHOOK_TOLERANCE_MS;
+    return this.resolved().webhookToleranceMs ?? this.defaultWebhookToleranceMs;
   }
 
   /**

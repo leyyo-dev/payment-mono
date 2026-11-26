@@ -115,6 +115,28 @@ describe('requests', () => {
     testMatch.like(made, { status: 'authorized', amount: { value: 1050, currency: 'BRL' } });
   });
 
+  test('[payment-t304] the method kind in paymentMethodType, the token alone in paymentMethod', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    await payment.create({
+      ...ORDER,
+      paymentMethod: 'cardtoken123',
+      paymentMethodType: 'visa',
+      customer: { email: 'rider@velo.example' },
+    });
+    const [request] = api.requests().slice(before);
+    testMatch.like(request?.body, { token: 'cardtoken123', payment_method_id: 'visa' });
+    const error = await testTool.rejectionOf(
+      payment.create({
+        ...ORDER,
+        paymentMethod: 'visa:cardtoken123',
+        paymentMethodType: 'visa',
+        customer: { email: 'rider@velo.example' },
+      }),
+    );
+    assert.equal((error as PaymentInvalidError).params['field'], 'payment-method');
+  });
+
   test('[payment-t163] refused before the call: a method without its id, no e-mail, a reference, a manual checkout, three decimals', async () => {
     const payment = await connected();
     const before = api.requests().length;

@@ -119,6 +119,11 @@ export interface PaymentOrder extends PaymentIdempotent {
 export interface PaymentCreateRequest extends PaymentOrder {
   /** The provider's token or id of the payment method; never a card number or a CVC. */
   readonly paymentMethod?: string | undefined;
+  /**
+   * The kind of the payment method, for a provider that wants it beside the token (Mercado Pago's
+   * `payment_method_id`: `visa`, `master`, `pix`); 1 to 64 characters.
+   */
+  readonly paymentMethodType?: string | undefined;
 }
 
 /** A hosted page of the provider that takes the payment (`checkout`). */
@@ -228,6 +233,7 @@ export interface WireOrder {
 /** A `create` as drivers get it. */
 export interface WireCreate extends WireOrder {
   readonly paymentMethod?: string | undefined;
+  readonly paymentMethodType?: string | undefined;
 }
 
 /** A `checkout` as drivers get it. */

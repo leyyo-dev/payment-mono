@@ -69,7 +69,9 @@ its partial feature.
 
 **Never a card number.** The platform takes no PAN and no CVC: a payment is made on the provider's
 page (`checkout`) or with a token the provider's browser component made (`create` with
-`paymentMethod`: a Stripe `pm_...`, a Square `cnon:...`, a Braintree nonce). The platform stays in
+`paymentMethod`: a Stripe `pm_...`, a Square `cnon:...`, a Braintree nonce; `paymentMethodType` gives
+the kind of the method where a provider wants it beside the token, Mercado Pago's `visa`). The
+platform stays in
 the scope of PCI DSS SAQ A.
 
 ## Requests

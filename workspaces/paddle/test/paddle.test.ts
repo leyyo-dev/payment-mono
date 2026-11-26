@@ -301,4 +301,16 @@ describe('package', () => {
     assert.equal(PAYMENT_PADDLE_SANDBOX_URL, 'https://sandbox-api.paddle.com');
     assert.equal(typeof PaymentPaddleConfig, 'function');
   });
+
+  describe('the tolerance of Paddle', () => {
+    test('[payment-t305] a ts more than 5 seconds old is refused by default; the options may widen it', async () => {
+      const payment = await connected();
+      const old = notificationOf(COMPLETED, KEYS.webhookSecret, Math.floor(Date.now() / 1000) - 60);
+      assert.ok((await testTool.rejectionOf(payment.verify(old))) instanceof PaymentSignatureError);
+      payments.$testReset();
+      const wide = await connected({ webhookToleranceMs: 300_000 });
+      const [event] = await wide.verify(old);
+      assert.ok(event !== undefined);
+    });
+  });
 });

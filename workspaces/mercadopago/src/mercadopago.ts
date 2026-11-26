@@ -112,8 +112,12 @@ const REFUND_STATUSES: Readonly<Record<string, PaymentRefundStatus>> = {
 
 /** `external_reference`: at most 64 letters, digits, `-` and `_`. */
 const REFERENCE = /^[A-Za-z0-9_-]{1,64}$/;
-/** `paymentMethod` of `create`: `<payment_method_id>:<card token>`. */
+/** `paymentMethod` of `create` without `paymentMethodType`: `<payment_method_id>:<card token>`. */
 const METHOD = /^([a-z][a-z0-9_]*):([A-Za-z0-9]+)$/;
+/** `paymentMethodType` of `create`: a `payment_method_id` of Mercado Pago. */
+const METHOD_TYPE = /^[a-z][a-z0-9_]*$/;
+/** `paymentMethod` of `create` with `paymentMethodType`: the card token. */
+const TOKEN = /^[A-Za-z0-9]+$/;
 /** The most digits `unit_price` and `transaction_amount` take after the point. */
 const MAX_DIGITS = 2;
 
@@ -190,21 +194,40 @@ export class PaymentMercadopago extends PaymentBase<HttpClient, PaymentMercadopa
     return Promise.resolve();
   }
 
+  /**
+   * The `payment_method_id` and the card token of a `create`: `paymentMethodType` and
+   * `paymentMethod`, or both in `paymentMethod` as `<payment_method_id>:<card token>`.
+   */
+  private _methodOf(wire: WireCreate): { readonly type: string; readonly token: string } {
+    const given = wire.paymentMethod ?? '';
+    if (wire.paymentMethodType !== undefined) {
+      if (!METHOD_TYPE.test(wire.paymentMethodType)) {
+        this.refuse('create', 'payment-method-type');
+      }
+      if (!TOKEN.test(given)) {
+        this.refuse('create', 'payment-method');
+      }
+      return { type: wire.paymentMethodType, token: given };
+    }
+    const method = METHOD.exec(given);
+    if (method?.[1] === undefined || method[2] === undefined) {
+      this.refuse('create', 'payment-method');
+    }
+    return { type: method[1], token: method[2] };
+  }
+
   protected override async createPayment(
     native: HttpClient,
     wire: WireCreate,
     signal: AbortSignal,
   ): Promise<Payment> {
-    const method = METHOD.exec(wire.paymentMethod ?? '');
-    if (method === null) {
-      this.refuse('create', 'payment-method');
-    }
+    const method = this._methodOf(wire);
     const email = wire.customer?.email ?? this.refuse('create', 'customer');
     this._checkReference(wire.reference, 'create');
     const body = {
       transaction_amount: this._numberOf(wire.amount, 'create'),
-      token: method[2],
-      payment_method_id: method[1],
+      token: method.token,
+      payment_method_id: method.type,
       installments: 1,
       description: wire.description,
       external_reference: wire.reference,

@@ -137,6 +137,8 @@ const DIGITS = /^\d+$/;
  * server-side payment with a token. Opening makes no call.
  */
 export class PaymentPaddle extends PaymentBase<HttpClient, PaymentPaddleOptions> {
+  /** Paddle's SDKs take a `ts` at most 5 seconds from now. */
+  protected override readonly defaultWebhookToleranceMs: number = 5_000;
   readonly features: readonly PaymentFeature[] = [
     'checkout',
     'get',

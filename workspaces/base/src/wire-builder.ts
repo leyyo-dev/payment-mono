@@ -59,11 +59,18 @@ interface WireBuilder {
 class WireBuilderImpl implements WireBuilder {
   create(request: PaymentCreateRequest, connection: string): WireCreate {
     const order = this._order(request, connection, 'create');
-    const { paymentMethod } = request;
+    const { paymentMethod, paymentMethodType } = request;
     if (paymentMethod !== undefined && !this._isText(paymentMethod, 255)) {
       this._refuse(connection, 'create', 'payment-method');
     }
-    return paymentMethod === undefined ? order : { ...order, paymentMethod };
+    if (paymentMethodType !== undefined && !this._isText(paymentMethodType, 64)) {
+      this._refuse(connection, 'create', 'payment-method-type');
+    }
+    return {
+      ...order,
+      ...(paymentMethod === undefined ? {} : { paymentMethod }),
+      ...(paymentMethodType === undefined ? {} : { paymentMethodType }),
+    };
   }
 
   checkout(request: PaymentCheckoutRequest, connection: string): WireCheckout {

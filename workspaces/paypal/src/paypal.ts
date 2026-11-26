@@ -1,3 +1,6 @@
+import { verify, X509Certificate } from 'node:crypto';
+import { rootCertificates } from 'node:tls';
+import { crc32 } from 'node:zlib';
 import { BaseError, DeveloperError, type HookSet } from '@leyyo/core';
 import {
   PAYMENT_CALL_TIMEOUT_MS,
@@ -140,6 +143,17 @@ const CURRENCIES: Readonly<Record<string, number | undefined>> = {
 const MAX_NOTE = 255;
 
 /** The headers of a notification that `verify-webhook-signature` takes. */
+/** The hosts PayPal serves its certificates from. */
+const CERT_HOSTS: ReadonlySet<string> = new Set([
+  'api.paypal.com',
+  'api-m.paypal.com',
+  'api.sandbox.paypal.com',
+  'api-m.sandbox.paypal.com',
+]);
+
+/** The most certificates a connection keeps. */
+const MAX_CERTIFICATES = 16;
+
 const SIGNATURE_HEADERS = {
   auth_algo: 'paypal-auth-algo',
   cert_url: 'paypal-cert-url',
@@ -208,6 +222,10 @@ const ISSUES: Readonly<Partial<Record<string, PaymentErrorClass>>> = {
  * call; the first call takes the token.
  */
 export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions> {
+  /** PayPal's certificates by address, kept until they expire. */
+  private readonly _certificates = new Map<string, X509Certificate>();
+  /** The roots of certificate chains in place of those of Node.js; only tests set them. */
+  private _roots: readonly X509Certificate[] | undefined;
   readonly features: readonly PaymentFeature[] = [
     'checkout',
     'get',
@@ -501,6 +519,16 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
         },
       );
     }
+    if (this.resolved().shouldVerifyOffline === true) {
+      await this._verifyOffline(wire, webhookId);
+      let offline: PaypalEvent;
+      try {
+        offline = JSON.parse(wire.text) as PaypalEvent;
+      } catch {
+        return this.unverified('body');
+      }
+      return [this._eventOf(offline)];
+    }
     const fields: string[] = [];
     for (const [field, header] of Object.entries(SIGNATURE_HEADERS)) {
       const value = wire.headers[header] ?? this.unverified('no-signature');
@@ -523,6 +551,125 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
       this.unverified('signature');
     }
     return [this._eventOf(event)];
+  }
+
+  /**
+   * Checks a notification with PayPal's certificate: `PAYPAL-AUTH-ALGO` is `SHA256withRSA`,
+   * `PAYPAL-CERT-URL` an https address of PayPal's API under `/v1/notifications/certs/`, its
+   * certificate (kept until it expires) valid now, for a PayPal name and chained to a root of
+   * Node.js, `PAYPAL-TRANSMISSION-TIME` within `webhookToleranceMs`, and `PAYPAL-TRANSMISSION-SIG`
+   * the RSA-SHA256 signature of `{transmission id}|{transmission time}|{webhook id}|{CRC32 of the
+   * body, unsigned decimal}` under it.
+   * @see https://developer.paypal.com/api/rest/webhooks/rest/
+   */
+  private async _verifyOffline(wire: WireNotification, webhookId: string): Promise<void> {
+    const header = (name: string): string => wire.headers[name] ?? this.unverified('no-signature');
+    if (header('paypal-auth-algo') !== 'SHA256withRSA') {
+      this.unverified('algorithm');
+    }
+    const id = header('paypal-transmission-id');
+    const time = header('paypal-transmission-time');
+    const at = Date.parse(time);
+    if (Number.isNaN(at) || Math.abs(Date.now() - at) > this.webhookToleranceMs) {
+      this.unverified('stale');
+    }
+    const certificate = await this._certificateOf(header('paypal-cert-url'));
+    const message = `${id}|${time}|${webhookId}|${String(crc32(wire.bytes))}`;
+    const signature = Buffer.from(header('paypal-transmission-sig'), 'base64');
+    if (!verify('sha256', Buffer.from(message, 'utf8'), certificate.publicKey, signature)) {
+      this.unverified('signature');
+    }
+  }
+
+  /** The certificate of an allowed address, read once and kept until it expires. */
+  private async _certificateOf(address: string): Promise<X509Certificate> {
+    let url: URL;
+    try {
+      url = new URL(address);
+    } catch {
+      return this.unverified('certificate-url');
+    }
+    if (
+      url.protocol !== 'https:' ||
+      !CERT_HOSTS.has(url.hostname) ||
+      url.port !== '' ||
+      !url.pathname.startsWith('/v1/notifications/certs/')
+    ) {
+      return this.unverified('certificate-url');
+    }
+    const kept = this._certificates.get(url.href);
+    if (kept !== undefined && Date.parse(kept.validTo) > Date.now()) {
+      return kept;
+    }
+    const client = new HttpClient({
+      name: 'paypal-certs',
+      baseUrl: url.origin,
+      shouldSendCorrelationId: false,
+      shouldPropagate: false,
+    });
+    const { body } = await client.get<string | Uint8Array>(url.pathname);
+    const pem = typeof body === 'string' ? body : Buffer.from(body).toString('utf8');
+    const certificate = this._chainedCertificate(pem);
+    if (this._certificates.size >= MAX_CERTIFICATES) {
+      this._certificates.delete(this._certificates.keys().next().value ?? '');
+    }
+    this._certificates.set(url.href, certificate);
+    return certificate;
+  }
+
+  /**
+   * The first certificate of a PEM chain, when it is valid now, names PayPal, and each certificate
+   * is signed by the next one up to a root that Node.js trusts.
+   */
+  private _chainedCertificate(pem: string): X509Certificate {
+    const blocks = pem.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) ?? [];
+    let chain: X509Certificate[];
+    try {
+      chain = blocks.map((b) => new X509Certificate(b));
+    } catch {
+      return this.unverified('certificate');
+    }
+    const [leaf] = chain;
+    const now = Date.now();
+    if (
+      leaf === undefined ||
+      Date.parse(leaf.validFrom) > now ||
+      Date.parse(leaf.validTo) < now ||
+      !/(^|\n)CN=[^\n]*paypal\.com/i.test(leaf.subject)
+    ) {
+      return this.unverified('certificate');
+    }
+    for (let index = 0; index + 1 < chain.length; index++) {
+      const child = chain[index];
+      const parent = chain[index + 1];
+      if (
+        child === undefined ||
+        parent === undefined ||
+        !child.checkIssued(parent) ||
+        !child.verify(parent.publicKey)
+      ) {
+        return this.unverified('certificate-chain');
+      }
+    }
+    const top = chain[chain.length - 1] ?? leaf;
+    const roots = this._roots ?? rootCertificates.map((r) => new X509Certificate(r));
+    const isRooted = roots.some(
+      (root) =>
+        root.fingerprint256 === top.fingerprint256 ||
+        (top.checkIssued(root) && top.verify(root.publicKey)),
+    );
+    if (!isRooted) {
+      return this.unverified('certificate-chain');
+    }
+    return leaf;
+  }
+
+  /**
+   * Trusts `pem` as the only root of certificate chains, in place of the roots of Node.js. Only
+   * for tests, whose certificates no public authority signs.
+   */
+  $testTrust(pem: string): void {
+    this._roots = [new X509Certificate(pem)];
   }
 
   protected override errorReasonOf(e: unknown): string | undefined {
