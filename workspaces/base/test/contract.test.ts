@@ -36,6 +36,15 @@ dataSourceContractSuite<PaymentBase>(9, {
       );
     }
   },
+  drop: (connection, isDropped) => {
+    if (connection instanceof PaymentMemory) {
+      connection.$testDrop(
+        isDropped
+          ? new PaymentUnavailableError({ connection: connection.name, op: 'ping' })
+          : undefined,
+      );
+    }
+  },
   inject: (name) => InjectPayment(name),
   // Health checks and metrics through the core contracts, read from testTool.infra().
   infra: true,

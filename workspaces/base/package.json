@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/payment",
-  "version": "0.1.13",
+  "version": "0.1.14",
   "description": "The base of the Leyyo payment providers: lifecycle, pool, setup, request checks, ISO 4217 amounts, idempotency keys, webhook verification helpers, errors, metrics and a memory provider",
   "keywords": [
     "leyyo",
@@ -69,7 +69,7 @@
   },
   "devDependencies": {
     "@leyyo/core": "^2.0.92",
-    "@leyyo/test": "^2.0.18",
+    "@leyyo/test": "^2.0.27",
     "@leyyo/webhook-signature": "^0.1.3"
   },
   "peerDependenciesMeta": {

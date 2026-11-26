@@ -55,8 +55,9 @@ export class PaymentMemorySetup extends PaymentSetup<PaymentMemory, PaymentMemor
  * one whose money was not taken, `refund` gives back at most what is left. The same idempotency
  * key answers the first result again, and with another request fails with
  * `PaymentConflictError`. `notificationOf(id)` makes a signed notification that `verify` takes.
- * `failNext(e)` makes the next operation fail, `failOpen(e)` every open until it is cleared. It
- * has no config: `.configure(...)` takes only options (`leyyo.payment.no-config` otherwise).
+ * `failNext(e)` makes the next operation fail, `failOpen(e)` every open until it is cleared,
+ * `$testDrop(e)` (only for tests) the pings and operations of the open connection. It has no
+ * config: `.configure(...)` takes only options (`leyyo.payment.no-config` otherwise).
  */
 export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>> {
   readonly features: readonly PaymentFeature[] = [
@@ -82,6 +83,7 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
   private _count = 0;
   private _next: Error | undefined;
   private _openError: Error | undefined;
+  private _dropError: Error | undefined;
 
   /** The setup of a memory connection; `main` without a name. */
   static create(name?: string): PaymentMemorySetup {
@@ -170,6 +172,15 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
     this._openError = error;
   }
 
+  /**
+   * Only for tests: makes the pings and operations of the open connection fail with `error`, as
+   * a provider cut off after it opened would (`PaymentUnavailableError`); `undefined` lets it
+   * answer again. The connection stays open.
+   */
+  $testDrop(error: Error | undefined): void {
+    this._dropError = error;
+  }
+
   protected open(): Promise<Map<string, PaymentMemoryRecord>> {
     return this._openError === undefined
       ? Promise.resolve(this._records)
@@ -178,6 +189,15 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
 
   protected disconnect(): Promise<void> {
     return Promise.resolve();
+  }
+
+  protected override pingServer(
+    native: Map<string, PaymentMemoryRecord>,
+    signal: AbortSignal,
+  ): Promise<void> {
+    return this._dropError === undefined
+      ? super.pingServer(native, signal)
+      : Promise.reject(this._dropError);
   }
 
   protected errorClassOf(): PaymentErrorClass | undefined {
@@ -423,10 +443,12 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
     });
   }
 
-  /** Runs `work`, failing with the error of `failNext` first. */
+  /** Runs `work`, failing with the error of `$testDrop` or `failNext` first. */
   private async _failing<T>(work: () => T): Promise<T> {
-    const next = this._next;
-    this._next = undefined;
+    const next = this._dropError ?? this._next;
+    if (this._dropError === undefined) {
+      this._next = undefined;
+    }
     await Promise.resolve();
     if (next !== undefined) {
       throw next;

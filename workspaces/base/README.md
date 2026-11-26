@@ -241,7 +241,8 @@ const [event] = await payment.verify(payment.notificationOf(checkout.paymentId ?
 wait until `complete(id)`; captures, cancels and refunds follow the state and the amounts left;
 the same idempotency key answers the first result and fails with `PaymentConflictError` for
 another request; `notificationOf(id)` makes a signed notification; `failNext(e)` and `failOpen(e)`
-make failures. It reads no environment variable and is for tests, not for a running application.
+make failures, and `$testDrop(e)` (only for tests) cuts the open connection from its provider
+until it is given `undefined`. It reads no environment variable and is for tests, not for a running application.
 
 `paymentSuite(file, factory)` is the behaviour every driver passes against a fake of its provider
 (`refuses`, `failNext`, `calls`, `notification`, `tampered`, `reference`, `explicitAmounts` of the
