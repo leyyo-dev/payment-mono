@@ -1,4 +1,5 @@
 import { BaseError, DeveloperError, type HookSet } from '@leyyo/core';
+import { webhookHmac } from '@leyyo/webhook-signature';
 import {
   PAYMENT_CALL_TIMEOUT_MS,
   PaymentAuthenticationError,
@@ -11,7 +12,6 @@ import {
   PaymentSetup,
   PaymentTimeoutError,
   PaymentUnavailableError,
-  paymentWebhookTool,
   type Payment,
   type PaymentAmount,
   type PaymentCheckout,
@@ -385,8 +385,8 @@ export class PaymentSquare extends PaymentBase<HttpClient, PaymentSquareOptions>
     }
     const given = wire.headers['x-square-hmacsha256-signature'] ?? this.unverified('no-signature');
     const signed = Buffer.concat([Buffer.from(webhookUrl, 'utf8'), wire.bytes]);
-    const expected = paymentWebhookTool.hmac('sha256', webhookSecret, signed, 'base64');
-    if (!paymentWebhookTool.isEqual(expected, given)) {
+    const expected = webhookHmac.hmac('sha256', webhookSecret, signed, 'base64');
+    if (!webhookHmac.isEqual(expected, given)) {
       this.unverified('signature');
     }
     return Promise.resolve([this._eventOf(JSON.parse(wire.text) as SquareEvent)]);

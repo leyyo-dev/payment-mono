@@ -126,7 +126,7 @@ provider may have done the work, so repeat the call with that key, never with a 
 
 `verify({ headers, body })` takes a notification exactly as it came (the raw body, before any
 JSON parsing) and answers its events, or fails with `PaymentSignatureError` (401). A driver checks
-the provider's signature (an HMAC compared in constant time with `paymentWebhookTool.isEqual`, the
+the provider's signature (an HMAC compared in constant time with `webhookHmac.isEqual` of `@leyyo/webhook-signature`, the
 timestamp within `webhookToleranceMs`, 5 minutes by default), or asks the provider where it signs
 nothing (Mollie's classic webhooks, PayPal's verification API). Nothing of a notification is
 trusted before that. A `PaymentEvent` has the `type` of the provider, the ids it carries

@@ -64,11 +64,15 @@ export { PaymentRefundStatusItems } from './payment-refund-status.ts';
 export type { PaymentStatus } from './payment-status.ts';
 export { PaymentStatusItems } from './payment-status.ts';
 export { paymentCurrencyTool, type PaymentCurrencyTool } from './payment-currency.tool.ts';
+/**
+ * The HMAC helpers of the drivers' notifications, under their old names.
+ * @deprecated Use `webhookHmac` of `@leyyo/webhook-signature`; these names go in the next major.
+ */
 export {
-  paymentWebhookTool,
-  type PaymentHmacAlgorithm,
-  type PaymentWebhookTool,
-} from './payment-webhook.tool.ts';
+  webhookHmac as paymentWebhookTool,
+  type WebhookHmac as PaymentWebhookTool,
+  type WebhookHmacAlgorithm as PaymentHmacAlgorithm,
+} from '@leyyo/webhook-signature';
 export { PaymentHost } from './host.ts';
 export type { PaymentHook } from './hooks.ts';
 export { InjectPayment } from './inject.ts';

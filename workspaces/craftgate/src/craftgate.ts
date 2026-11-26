@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { BaseError, DeveloperError, type HookSet } from '@leyyo/core';
+import { webhookHmac } from '@leyyo/webhook-signature';
 import {
   PAYMENT_CALL_TIMEOUT_MS,
   PaymentBase,
@@ -10,7 +11,6 @@ import {
   PaymentTimeoutError,
   PaymentUnavailableError,
   paymentCurrencyTool,
-  paymentWebhookTool,
   type Payment,
   type PaymentAmount,
   type PaymentCheckout,
@@ -468,13 +468,13 @@ export class PaymentCraftgate extends PaymentBase<PaymentCraftgateNative, Paymen
     ) {
       this.unverified('missing-field');
     }
-    const expected = paymentWebhookTool.hmac(
+    const expected = webhookHmac.hmac(
       'sha256',
       webhookKey,
       `${eventType}${String(eventTimestamp)}${status}${String(payloadId)}`,
       'base64',
     );
-    if (!paymentWebhookTool.isEqual(expected, signature)) {
+    if (!webhookHmac.isEqual(expected, signature)) {
       this.unverified('signature');
     }
     return Promise.resolve([this._eventOf(eventType, eventTimestamp, status, String(payloadId))]);

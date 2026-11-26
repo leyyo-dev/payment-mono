@@ -1,4 +1,5 @@
 import { BaseError, DeveloperError, type HookSet } from '@leyyo/core';
+import { webhookHmac } from '@leyyo/webhook-signature';
 import {
   PAYMENT_CALL_TIMEOUT_MS,
   PaymentBase,
@@ -8,7 +9,6 @@ import {
   PaymentSetup,
   PaymentTimeoutError,
   PaymentUnavailableError,
-  paymentWebhookTool,
   type Payment,
   type PaymentAmount,
   type PaymentCheckout,
@@ -364,8 +364,8 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
       );
     }
     const given = wire.headers['cko-signature'] ?? this.unverified('no-signature');
-    const expected = paymentWebhookTool.hmac('sha256', webhookSecret, wire.bytes, 'hex');
-    if (!paymentWebhookTool.isEqual(expected, given.toLowerCase())) {
+    const expected = webhookHmac.hmac('sha256', webhookSecret, wire.bytes, 'hex');
+    if (!webhookHmac.isEqual(expected, given.toLowerCase())) {
       this.unverified('signature');
     }
     return Promise.resolve([this._eventOf(JSON.parse(wire.text) as CkoEvent)]);

@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/payment-stripe",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "The Stripe driver of the Leyyo payment providers: PaymentIntents, Checkout Sessions, refunds and signed webhooks through HttpClient of @leyyo/http, without the SDK",
   "keywords": [
     "leyyo",
@@ -56,14 +56,16 @@
   },
   "peerDependencies": {
     "@leyyo/core": "^2.0.73",
+    "@leyyo/http": "^2.0.21",
     "@leyyo/payment": "^0.1.0",
-    "@leyyo/http": "^2.0.21"
+    "@leyyo/webhook-signature": "^0.1.3"
   },
   "devDependencies": {
     "@leyyo/core": "^2.0.73",
-    "@leyyo/payment": "*",
     "@leyyo/http": "^2.0.21",
     "@leyyo/http-fetch": "^2.0.12",
-    "@leyyo/test": "^2.0.18"
+    "@leyyo/payment": "*",
+    "@leyyo/test": "^2.0.18",
+    "@leyyo/webhook-signature": "^0.1.3"
   }
 }

@@ -1,12 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import type { HookSet } from '@leyyo/core';
+import { webhookHmac } from '@leyyo/webhook-signature';
 import {
   PaymentBase,
   PaymentConflictError,
   PaymentNotFoundError,
   PaymentRejectedError,
   PaymentSetup,
-  paymentWebhookTool,
   type Payment,
   type PaymentAmount,
   type PaymentCheckout,
@@ -149,7 +149,7 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
       reference: payment.reference,
       occurredAt: new Date().toISOString(),
     });
-    const signature = paymentWebhookTool.hmac('sha256', this._secret, body, 'hex');
+    const signature = webhookHmac.hmac('sha256', this._secret, body, 'hex');
     return { headers: { 'content-type': 'application/json', [SIGNATURE_HEADER]: signature }, body };
   }
 
@@ -305,8 +305,8 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
     wire: WireNotification,
   ): Promise<readonly PaymentEvent[]> {
     return this._failing(() => {
-      const expected = paymentWebhookTool.hmac('sha256', this._secret, wire.bytes, 'hex');
-      if (!paymentWebhookTool.isEqual(expected, wire.headers[SIGNATURE_HEADER])) {
+      const expected = webhookHmac.hmac('sha256', this._secret, wire.bytes, 'hex');
+      if (!webhookHmac.isEqual(expected, wire.headers[SIGNATURE_HEADER])) {
         this.unverified('signature');
       }
       const body = JSON.parse(wire.text) as {

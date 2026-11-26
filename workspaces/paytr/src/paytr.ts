@@ -1,4 +1,5 @@
 import { BaseError, DeveloperError, type HookSet } from '@leyyo/core';
+import { webhookHmac } from '@leyyo/webhook-signature';
 import {
   PAYMENT_CALL_TIMEOUT_MS,
   PaymentAuthenticationError,
@@ -11,7 +12,6 @@ import {
   PaymentTimeoutError,
   PaymentUnavailableError,
   paymentCurrencyTool,
-  paymentWebhookTool,
   type Payment,
   type PaymentAmount,
   type PaymentCheckout,
@@ -384,13 +384,13 @@ export class PaymentPaytr extends PaymentBase<HttpClient, PaymentPaytrOptions> {
     if (oid === null || status === null || total === null || hash === null) {
       this.unverified('missing-field');
     }
-    const expected = paymentWebhookTool.hmac(
+    const expected = webhookHmac.hmac(
       'sha256',
       merchantKey,
       `${oid}${merchantSalt}${status}${total}`,
       'base64',
     );
-    if (!paymentWebhookTool.isEqual(expected, hash)) {
+    if (!webhookHmac.isEqual(expected, hash)) {
       this.unverified('signature');
     }
     const currency = this._isoOf(form.get('currency') ?? undefined);
@@ -476,12 +476,7 @@ export class PaymentPaytr extends PaymentBase<HttpClient, PaymentPaytrOptions> {
   /** `paytr_token`: the base64 HMAC-SHA256 of the parts and the salt, keyed with the key. */
   private _token(...parts: readonly string[]): string {
     const { merchantKey, merchantSalt } = this.resolved();
-    return paymentWebhookTool.hmac(
-      'sha256',
-      merchantKey,
-      `${parts.join('')}${merchantSalt}`,
-      'base64',
-    );
+    return webhookHmac.hmac('sha256', merchantKey, `${parts.join('')}${merchantSalt}`, 'base64');
   }
 
   /**

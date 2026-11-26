@@ -1,4 +1,5 @@
 import { BaseError, DeveloperError, type HookSet } from '@leyyo/core';
+import { webhookHmac } from '@leyyo/webhook-signature';
 import {
   PAYMENT_CALL_TIMEOUT_MS,
   PaymentAuthenticationError,
@@ -11,7 +12,6 @@ import {
   PaymentTimeoutError,
   PaymentUnavailableError,
   paymentCurrencyTool,
-  paymentWebhookTool,
   type Payment,
   type PaymentAmount,
   type PaymentCheckout,
@@ -318,8 +318,8 @@ export class PaymentRazorpay extends PaymentBase<HttpClient, PaymentRazorpayOpti
       );
     }
     const given = wire.headers['x-razorpay-signature'] ?? this.unverified('no-signature');
-    const expected = paymentWebhookTool.hmac('sha256', webhookSecret, wire.bytes, 'hex');
-    if (!paymentWebhookTool.isEqual(expected, given)) {
+    const expected = webhookHmac.hmac('sha256', webhookSecret, wire.bytes, 'hex');
+    if (!webhookHmac.isEqual(expected, given)) {
       this.unverified('signature');
     }
     const event = JSON.parse(wire.text) as RazorpayEvent;

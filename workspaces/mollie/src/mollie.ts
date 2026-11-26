@@ -1,4 +1,5 @@
 import { BaseError, DeveloperError, type HookSet } from '@leyyo/core';
+import { webhookHmac } from '@leyyo/webhook-signature';
 import {
   PAYMENT_CALL_TIMEOUT_MS,
   PaymentBase,
@@ -8,7 +9,6 @@ import {
   PaymentTimeoutError,
   PaymentUnavailableError,
   paymentCurrencyTool,
-  paymentWebhookTool,
   type Payment,
   type PaymentAmount,
   type PaymentCheckout,
@@ -546,8 +546,8 @@ export class PaymentMollie extends PaymentBase<HttpClient, PaymentMollieOptions>
         },
       );
     }
-    const expected = paymentWebhookTool.hmac('sha256', webhookSecret, wire.bytes, 'hex');
-    if (!paymentWebhookTool.isEqual(`sha256=${expected}`, signature)) {
+    const expected = webhookHmac.hmac('sha256', webhookSecret, wire.bytes, 'hex');
+    if (!webhookHmac.isEqual(`sha256=${expected}`, signature)) {
       this.unverified('signature');
     }
     let event: MollieEvent;

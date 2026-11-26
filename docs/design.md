@@ -54,7 +54,7 @@ Alipay+ and the Turkish banks' virtual POS have no package; why is in the decisi
   feature and a forged notification are never reported to the connection's state.
 - Metrics: `payment_operations_total{connection, op, outcome}` and
   `payment_operation_duration_seconds{connection, op, outcome}`.
-- `paymentCurrencyTool` (ISO 4217 exponents, decimal text, rescaling) and `paymentWebhookTool`
+- `paymentCurrencyTool` (ISO 4217 exponents, decimal text, rescaling) and the HMAC helpers `webhookHmac` of `@leyyo/webhook-signature` (`paymentWebhookTool` is its deprecated name)
   (HMAC, constant-time comparison, timestamp tolerance) are what the drivers share.
 - `PaymentMemory` (`prv.6.8`, `prv.6.11`) has every feature and the life of a real payment;
   `paymentSuite` under `/testing/suite` is the behaviour every driver must pass.
@@ -110,7 +110,7 @@ Alipay+ and the Turkish banks' virtual POS have no package; why is in the decisi
    downloaded from a URL the notification names), Mollie (classic webhooks carry only the id; the
    payment is read from the API) and Mercado Pago (it signs only the id; the payment is read after
    the signature is checked). It has no dependency on a server: the application hands it the raw
-   body and the headers. Signatures are HMACs compared in constant time (`paymentWebhookTool`),
+   body and the headers. Signatures are HMACs compared in constant time (`webhookHmac` of `@leyyo/webhook-signature`),
    the timestamp within `webhookToleranceMs` where the provider signs one (Stripe, Paddle); a
    driver that cannot verify a notification refuses it with `PaymentSignatureError`. A
    notification's amount or status is never trusted before that.

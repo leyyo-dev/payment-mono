@@ -6,6 +6,7 @@ import {
   type KeyObject,
 } from 'node:crypto';
 import { BaseError, DeveloperError, type HookSet } from '@leyyo/core';
+import { webhookHmac } from '@leyyo/webhook-signature';
 import {
   PAYMENT_CALL_TIMEOUT_MS,
   PaymentAuthenticationError,
@@ -19,7 +20,6 @@ import {
   PaymentSetup,
   PaymentTimeoutError,
   PaymentUnavailableError,
-  paymentWebhookTool,
   type Payment,
   type PaymentAmount,
   type PaymentCheckout,
@@ -418,7 +418,7 @@ export class PaymentWechatpay extends PaymentBase<PaymentWechatpayNative, Paymen
     if (serial?.toUpperCase() !== native.platformKeyId.toUpperCase()) {
       this.unverified('serial');
     }
-    if (!paymentWebhookTool.isFresh(timestamp, this.webhookToleranceMs)) {
+    if (!webhookHmac.isFresh(timestamp, this.webhookToleranceMs)) {
       this.unverified('timestamp');
     }
     if (
@@ -525,7 +525,7 @@ export class PaymentWechatpay extends PaymentBase<PaymentWechatpayNative, Paymen
       nonce === undefined ||
       signature === undefined ||
       headers['wechatpay-serial']?.toUpperCase() !== native.platformKeyId.toUpperCase() ||
-      !paymentWebhookTool.isFresh(timestamp, ANSWER_TOLERANCE_MS) ||
+      !webhookHmac.isFresh(timestamp, ANSWER_TOLERANCE_MS) ||
       !paymentWechatpaySigner.isValid(native.platformKey, {
         timestamp,
         nonce,

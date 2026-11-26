@@ -1,4 +1,5 @@
 import { BaseError, DeveloperError, type HookSet } from '@leyyo/core';
+import { webhookHmac } from '@leyyo/webhook-signature';
 import {
   PAYMENT_CALL_TIMEOUT_MS,
   PaymentAuthenticationError,
@@ -9,7 +10,6 @@ import {
   PaymentTimeoutError,
   PaymentUnavailableError,
   paymentCurrencyTool,
-  paymentWebhookTool,
   type Payment,
   type PaymentAmount,
   type PaymentCheckout,
@@ -374,8 +374,8 @@ export class PaymentMercadopago extends PaymentBase<HttpClient, PaymentMercadopa
       requestId === undefined ? '' : `request-id:${requestId};`,
       `ts:${ts};`,
     ].join('');
-    const expected = paymentWebhookTool.hmac('sha256', webhookSecret, manifest, 'hex');
-    if (!paymentWebhookTool.isEqual(expected, v1)) {
+    const expected = webhookHmac.hmac('sha256', webhookSecret, manifest, 'hex');
+    if (!webhookHmac.isEqual(expected, v1)) {
       this.unverified('signature');
     }
     const type = notification.action ?? notification.type ?? 'unknown';

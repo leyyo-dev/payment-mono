@@ -1,4 +1,5 @@
 import { BaseError, DeveloperError, type HookSet } from '@leyyo/core';
+import { webhookHmac } from '@leyyo/webhook-signature';
 import {
   PAYMENT_CALL_TIMEOUT_MS,
   PaymentAuthenticationError,
@@ -10,7 +11,6 @@ import {
   PaymentTimeoutError,
   PaymentUnavailableError,
   paymentCurrencyTool,
-  paymentWebhookTool,
   type Payment,
   type PaymentAmount,
   type PaymentCheckout,
@@ -353,16 +353,16 @@ export class PaymentPaddle extends PaymentBase<HttpClient, PaymentPaddleOptions>
     if (ts === undefined || signatures.length === 0) {
       this.unverified('malformed-signature');
     }
-    const expected = paymentWebhookTool.hmac(
+    const expected = webhookHmac.hmac(
       'sha256',
       webhookSecret,
       Buffer.concat([Buffer.from(`${ts}:`, 'utf8'), wire.bytes]),
       'hex',
     );
-    if (!signatures.some((s) => paymentWebhookTool.isEqual(expected, s))) {
+    if (!signatures.some((s) => webhookHmac.isEqual(expected, s))) {
       this.unverified('signature');
     }
-    if (!paymentWebhookTool.isFresh(ts, this.webhookToleranceMs)) {
+    if (!webhookHmac.isFresh(ts, this.webhookToleranceMs)) {
       this.unverified('timestamp');
     }
     return Promise.resolve([this._eventOf(JSON.parse(wire.text) as PaddleNotification)]);

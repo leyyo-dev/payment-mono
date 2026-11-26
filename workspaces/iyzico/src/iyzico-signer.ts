@@ -1,4 +1,5 @@
-import { createHmac, randomInt } from 'node:crypto';
+import { randomInt } from 'node:crypto';
+import { webhookHmac } from '@leyyo/webhook-signature';
 import type { RequestSigner, SignableRequest } from '@leyyo/http';
 
 /** The credentials an `IYZWSv2` signature is made of. */
@@ -49,9 +50,12 @@ class PaymentIyzicoSignerImpl implements PaymentIyzicoSigner {
     uriPath: string,
     body: string,
   ): string {
-    const signature = createHmac('sha256', credentials.secretKey)
-      .update(`${randomKey}${uriPath}${body}`)
-      .digest('hex');
+    const signature = webhookHmac.hmac(
+      'sha256',
+      credentials.secretKey,
+      `${randomKey}${uriPath}${body}`,
+      'hex',
+    );
     const params = `apiKey:${credentials.apiKey}&randomKey:${randomKey}&signature:${signature}`;
     return `IYZWSv2 ${Buffer.from(params, 'utf8').toString('base64')}`;
   }
@@ -77,7 +81,7 @@ class PaymentIyzicoSignerImpl implements PaymentIyzicoSigner {
     params: readonly (string | number | null | undefined)[],
   ): string {
     const data = params.map((p) => this._textOf(p)).join(':');
-    return createHmac('sha256', secretKey).update(data).digest('hex');
+    return webhookHmac.hmac('sha256', secretKey, data, 'hex');
   }
 
   /** A parameter as signed: a decimal without trailing zeros, nothing for a missing one. */

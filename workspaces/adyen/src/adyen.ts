@@ -1,4 +1,5 @@
 import { BaseError, DeveloperError, type HookSet } from '@leyyo/core';
+import { webhookHmac } from '@leyyo/webhook-signature';
 import {
   PAYMENT_CALL_TIMEOUT_MS,
   PaymentAuthenticationError,
@@ -8,7 +9,6 @@ import {
   PaymentTimeoutError,
   PaymentUnavailableError,
   paymentCurrencyTool,
-  paymentWebhookTool,
   type Payment,
   type PaymentAmount,
   type PaymentCheckout,
@@ -350,7 +350,7 @@ export class PaymentAdyen extends PaymentBase<HttpClient, PaymentAdyenOptions> {
       const basic = Buffer.from(`${webhookUser}:${webhookPassword ?? ''}`, 'utf8').toString(
         'base64',
       );
-      if (!paymentWebhookTool.isEqual(`Basic ${basic}`, wire.headers['authorization'])) {
+      if (!webhookHmac.isEqual(`Basic ${basic}`, wire.headers['authorization'])) {
         this.unverified('basic-authentication');
       }
     }
@@ -364,8 +364,8 @@ export class PaymentAdyen extends PaymentBase<HttpClient, PaymentAdyenOptions> {
     }
     const key = Buffer.from(hmacKey, 'hex');
     for (const item of items) {
-      const expected = paymentWebhookTool.hmac('sha256', key, this._signedOf(item), 'base64');
-      if (!paymentWebhookTool.isEqual(expected, item.additionalData?.hmacSignature)) {
+      const expected = webhookHmac.hmac('sha256', key, this._signedOf(item), 'base64');
+      if (!webhookHmac.isEqual(expected, item.additionalData?.hmacSignature)) {
         this.unverified('signature');
       }
     }

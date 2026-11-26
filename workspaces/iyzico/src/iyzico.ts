@@ -1,4 +1,5 @@
 import { BaseError, DeveloperError, type HookSet } from '@leyyo/core';
+import { webhookHmac } from '@leyyo/webhook-signature';
 import {
   PAYMENT_CALL_TIMEOUT_MS,
   PaymentAuthenticationError,
@@ -11,7 +12,6 @@ import {
   PaymentTimeoutError,
   PaymentUnavailableError,
   paymentCurrencyTool,
-  paymentWebhookTool,
   type Payment,
   type PaymentAmount,
   type PaymentCheckout,
@@ -405,8 +405,8 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
       typeof token === 'string'
         ? `${secretKey}${type}${String(paymentId)}${token}${paymentConversationId}${status}`
         : `${secretKey}${type}${String(hook.paymentId ?? '')}${paymentConversationId}${status}`;
-    const expected = paymentWebhookTool.hmac('sha256', secretKey, signed, 'hex');
-    if (!paymentWebhookTool.isEqual(expected, signature.toLowerCase())) {
+    const expected = webhookHmac.hmac('sha256', secretKey, signed, 'hex');
+    if (!webhookHmac.isEqual(expected, signature.toLowerCase())) {
       this.unverified('signature');
     }
     const at = Number(hook.iyziEventTime);
@@ -530,7 +530,7 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
     const { secretKey } = this.resolved();
     const actual = answer.signature.toLowerCase();
     const isValid = [params, ...(alternative === undefined ? [] : [alternative])].some((p) =>
-      paymentWebhookTool.isEqual(paymentIyzicoSigner.responseSignature(secretKey, p), actual),
+      webhookHmac.isEqual(paymentIyzicoSigner.responseSignature(secretKey, p), actual),
     );
     if (!isValid) {
       throw new PaymentProviderError({ connection: this.name, op, reason: 'signature' });
