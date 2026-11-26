@@ -15,8 +15,9 @@ type WebhookConnection = string | undefined;
 const def = defineInterceptor<WebhookConnection>({
   fqn: FQN.of('PaymentWebhook'),
   contexts: ['http'],
-  // The provider's signature is the call's credential: the route needs no other security.
-  tags: ['security'],
+  // The provider's signature is the call's credential: the route needs no other security, and no
+  // security layer either (`secures-itself`: no `leyyo.core.security.none` for it, common-1378).
+  tags: ['security', 'secures-itself'],
   // Around the checks and the input pipeline: nothing reads a call before it is verified.
   wraps: 'call',
   callback: async (
@@ -55,7 +56,7 @@ const def = defineInterceptor<WebhookConnection>({
  * (`PaymentSignatureError`, 401); the handler reads the events with `ctx.get(PAYMENT_EVENTS)`.
  * When the provider requires an answer of its own (PayTR's plain `OK`), it is sent after the
  * handler ran, whatever the handler gave; the route declares `@Output('string')` for it. It is the
- * route's security (tag `security`); on an application that secures every route, put `@Public()`
- * next to it.
+ * route's security (tags `security` and `secures-itself`); on an application that secures every
+ * route, put `@Public()` next to it.
  */
 export const PaymentWebhook = def.factory((connection?: string) => def.decorate(connection));

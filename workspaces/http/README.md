@@ -73,6 +73,8 @@ class PaymentNotificationApi {
 - A provider that takes one answer only (`notificationAnswer` of its driver: PayTR's plain text
   `OK`) gets it after the handler ran, whatever the handler gave; such a route declares
   `@Output('string')`. Without it the route answers as it says (`@Status(204)` above).
-- It is the route's security (tag `security`): the route needs no other. On an application that
+- It is the route's security (tags `security` and `secures-itself`): the route needs no other, and
+  an application without a security provider gets no `leyyo.core.security.none` for it
+  (`@leyyo/core` 2.0.102 or later). On an application that
   secures every route, put `@Public()` of `@leyyo/security` next to it.
 - The decorator's FQN is `leyyo.payment.http.PaymentWebhook`.
