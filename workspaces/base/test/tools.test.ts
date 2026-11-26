@@ -1,7 +1,7 @@
 import { describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testTool } from '@leyyo/core/testing';
-import { paymentCurrencyTool, paymentWebhookTool } from '@leyyo/payment';
+import { paymentCurrencyTool } from '@leyyo/payment';
 
 describe('currencies', () => {
   test('[payment-t107] the exponents of ISO 4217', () => {
@@ -56,24 +56,5 @@ describe('currencies', () => {
       testTool.codeOf(() => paymentCurrencyTool.toDecimal(1, 'XQQ')),
       'leyyo.payment.currency.unknown',
     );
-  });
-});
-
-describe('webhook checks', () => {
-  test('[payment-t109] HMAC of RFC 4231 test case 2 and a constant-time comparison', () => {
-    const digest = paymentWebhookTool.hmac('sha256', 'Jefe', 'what do ya want for nothing?', 'hex');
-    assert.equal(digest, '5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843');
-    assert.equal(paymentWebhookTool.isEqual(digest, digest), true);
-    assert.equal(paymentWebhookTool.isEqual(digest, digest.slice(1)), false);
-    assert.equal(paymentWebhookTool.isEqual(digest, undefined), false);
-  });
-
-  test('[payment-t110] a timestamp within the tolerance', () => {
-    const now = 1_700_000_000_000;
-    assert.equal(paymentWebhookTool.isFresh(1_700_000_000, 300_000, now), true);
-    assert.equal(paymentWebhookTool.isFresh('1699999800', 300_000, now), true);
-    assert.equal(paymentWebhookTool.isFresh(1_699_999_000, 300_000, now), false);
-    assert.equal(paymentWebhookTool.isFresh('17e8', 300_000, now), false);
-    assert.equal(paymentWebhookTool.isFresh(undefined, 300_000, now), false);
   });
 });

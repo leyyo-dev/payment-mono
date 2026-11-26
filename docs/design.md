@@ -54,7 +54,7 @@ Alipay+ and the Turkish banks' virtual POS have no package; why is in the decisi
   feature and a forged notification are never reported to the connection's state.
 - Metrics: `payment_operations_total{connection, op, outcome}` and
   `payment_operation_duration_seconds{connection, op, outcome}`.
-- `paymentCurrencyTool` (ISO 4217 exponents, decimal text, rescaling) and the HMAC helpers `webhookHmac` of `@leyyo/webhook-signature` (`paymentWebhookTool` is its deprecated name)
+- `paymentCurrencyTool` (ISO 4217 exponents, decimal text, rescaling) and the HMAC helpers `webhookHmac` of `@leyyo/webhook-signature`
   (HMAC, constant-time comparison, timestamp tolerance) are what the drivers share.
 - `PaymentMemory` (`prv.6.8`, `prv.6.11`) has every feature and the life of a real payment;
   `paymentSuite` under `/testing/suite` is the behaviour every driver must pass.
