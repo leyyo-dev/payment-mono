@@ -9,7 +9,6 @@ import {
   PaymentRejectedError,
   PaymentSetup,
   PaymentTimeoutError,
-  PaymentUnavailableError,
   paymentCurrencyTool,
   type Payment,
   type PaymentAmount,
@@ -494,7 +493,7 @@ export class PaymentCraftgate extends PaymentBase<PaymentCraftgateNative, Paymen
       return PaymentTimeoutError;
     }
     if (e instanceof HttpClientNetworkError) {
-      return PaymentUnavailableError;
+      return this.classOfNetwork(e);
     }
     if (!(e instanceof BaseError)) {
       return undefined;

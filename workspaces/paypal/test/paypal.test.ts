@@ -155,6 +155,8 @@ describe('requests', () => {
     const payment = await connected();
     // The token first, so the answers below meet the calls.
     await payment.get(ORDER_ID);
+    // A partial capture reads the order's currency first, then the driver reads it again.
+    api.next.push(orderOf(ORDER_ID, 'APPROVED'));
     api.next.push(orderOf(ORDER_ID, 'APPROVED'));
     api.next.push(orderOf(ORDER_ID, 'COMPLETED', {}, { authorizations: PAYMENTS.authorizations }));
     const before = api.requests().length;
@@ -163,7 +165,8 @@ describe('requests', () => {
       amount: { value: 900, currency: 'EUR' },
       idempotencyKey: 'cap-1',
     });
-    const [read, authorize, capture] = since(before);
+    const [currencyRead, read, authorize, capture] = since(before);
+    assert.equal(currencyRead?.method, 'GET');
     assert.equal(read?.method, 'GET');
     assert.equal(authorize?.path, `/v2/checkout/orders/${ORDER_ID}/authorize`);
     assert.equal(authorize.headers['paypal-request-id'], 'cap-1-authorize');
@@ -184,6 +187,8 @@ describe('requests', () => {
     await payment.capture({ paymentId: ORDER_ID });
     const [, capture] = since(before);
     assert.equal(capture?.path, `/v2/checkout/orders/${ORDER_ID}/capture`);
+    // The order's currency is read first, then the driver reads it again.
+    api.next.push(orderOf(ORDER_ID, 'APPROVED', { intent: 'CAPTURE' }));
     api.next.push(orderOf(ORDER_ID, 'APPROVED', { intent: 'CAPTURE' }));
     const e = await testTool.rejectionOf(
       payment.capture({ paymentId: ORDER_ID, amount: { value: 100, currency: 'EUR' } }),
@@ -208,6 +213,8 @@ describe('requests', () => {
     testMatch.same(paths, [
       `GET /v2/checkout/orders/${ORDER_ID}`,
       'POST /v2/payments/authorizations/0AW2184448108334S/void',
+      `GET /v2/checkout/orders/${ORDER_ID}`,
+      // A partial refund reads the order's currency first.
       `GET /v2/checkout/orders/${ORDER_ID}`,
       `GET /v2/checkout/orders/${ORDER_ID}`,
       'POST /v2/payments/captures/2GG279541U471931P/refund',

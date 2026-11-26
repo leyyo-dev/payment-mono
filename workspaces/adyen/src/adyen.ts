@@ -7,7 +7,6 @@ import {
   PaymentProviderError,
   PaymentSetup,
   PaymentTimeoutError,
-  PaymentUnavailableError,
   paymentCurrencyTool,
   type Payment,
   type PaymentAmount,
@@ -386,7 +385,7 @@ export class PaymentAdyen extends PaymentBase<HttpClient, PaymentAdyenOptions> {
       return PaymentTimeoutError;
     }
     if (e instanceof HttpClientNetworkError) {
-      return PaymentUnavailableError;
+      return this.classOfNetwork(e);
     }
     if (!(e instanceof BaseError)) {
       return undefined;

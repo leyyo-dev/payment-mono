@@ -156,6 +156,7 @@ base):
 | codes `api_key_expired`, `secret_key_required`; 401, 403                        | `PaymentAuthenticationError` |
 | another 4xx (`payment_intent_unexpected_state`, `charge_already_refunded`, ...) | `PaymentRejectedError`       |
 | 502, 503; Stripe not reached                                                    | `PaymentUnavailableError`    |
+| the connection broke after a change was sent (reset, closed before the answer)  | `PaymentOutcomeUnknownError` |
 | 408, 504; the client's or the call's time limit                                 | `PaymentTimeoutError`        |
 | another 5xx; an answer without an id, a status or an amount                     | `PaymentProviderError`       |
 

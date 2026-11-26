@@ -150,6 +150,7 @@ gives the `refundId`, the `paymentId` and the amount; the event's `event_id`, `t
 | code `RATE_LIMITED`; category `RATE_LIMIT_ERROR`                                                                                          | `PaymentQuotaError`          |
 | another 4xx                                                                                                                               | `PaymentRejectedError`       |
 | 502, 503; Square not reached                                                                                                              | `PaymentUnavailableError`    |
+| the connection broke after a change was sent (reset, closed before the answer)                                                            | `PaymentOutcomeUnknownError` |
 | 408, 504; the client's or the call's time limit                                                                                           | `PaymentTimeoutError`        |
 | another 5xx; an answer without an id, a status or an amount                                                                               | `PaymentProviderError`       |
 

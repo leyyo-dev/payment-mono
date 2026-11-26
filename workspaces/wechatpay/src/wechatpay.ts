@@ -35,6 +35,7 @@ import {
   type WireCheckout,
   type WireNotification,
   type WireRefund,
+  type PaymentOperation,
 } from '@leyyo/payment';
 import {
   HttpClient,
@@ -178,6 +179,8 @@ export class PaymentWechatpay extends PaymentBase<PaymentWechatpayNative, Paymen
     'partial-refund',
     'verify',
   ];
+  /** WeChat Pay has no key header; a refund's `out_refund_no` is the key when no reference is given, so a refund repeated with it is made once. */
+  override readonly idempotentOperations: readonly PaymentOperation[] = ['refund'];
 
   /** The setup of a WeChat Pay connection; `main` without a name. */
   static create(name?: string): PaymentWechatpaySetup {
@@ -466,13 +469,18 @@ export class PaymentWechatpay extends PaymentBase<PaymentWechatpayNative, Paymen
     return code;
   }
 
+  /** Every payment of WeChat Pay API v3 here is in CNY: the base checks a refund's without a read. */
+  protected override paymentCurrencyOf(): Promise<string | undefined> {
+    return Promise.resolve(CURRENCY);
+  }
+
   protected errorClassOf(e: unknown): PaymentErrorClass | undefined {
     // The signal of the call ran out, or the client's own limit.
     if (e instanceof HttpClientTimeoutError || e instanceof HttpClientCanceledError) {
       return PaymentTimeoutError;
     }
     if (e instanceof HttpClientNetworkError) {
-      return PaymentUnavailableError;
+      return this.classOfNetwork(e);
     }
     if (!(e instanceof BaseError)) {
       return undefined;

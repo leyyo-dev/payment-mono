@@ -168,7 +168,11 @@ describe('requests', () => {
     });
     testMatch.like(part, { amount: { value: 300 } });
     const sent = since(before);
-    const [, read, capture, capture2, cancel, , , refunding, refunding2] = sent;
+    // A partial capture and a partial refund read the charge's currency first.
+    const [, read, capture, captureRead, capture2, cancel, , , refunding, refundRead, refunding2] =
+      sent;
+    assert.equal(captureRead?.path, `/v2/charges/${CHARGE}`);
+    assert.equal(refundRead?.path, `/v2/charges/${CHARGE}`);
     assert.equal(read?.path, `/v2/charges/${CHARGE}`);
     assert.equal(capture?.path, `/v2/charges/${CHARGE}/capture`);
     testMatch.same(capture.body, { captureAmount: { amount: '10.50', currencyCode: 'USD' } });

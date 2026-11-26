@@ -7,7 +7,6 @@ import {
   PaymentProviderError,
   PaymentSetup,
   PaymentTimeoutError,
-  PaymentUnavailableError,
   paymentCurrencyTool,
   type Payment,
   type PaymentAmount,
@@ -393,7 +392,7 @@ export class PaymentMollie extends PaymentBase<HttpClient, PaymentMollieOptions>
       return PaymentTimeoutError;
     }
     if (e instanceof HttpClientNetworkError) {
-      return PaymentUnavailableError;
+      return this.classOfNetwork(e);
     }
     if (!(e instanceof BaseError)) {
       return undefined;

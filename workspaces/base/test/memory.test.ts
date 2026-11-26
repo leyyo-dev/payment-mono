@@ -3,6 +3,7 @@ import { strict as assert } from 'node:assert';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   PaymentConflictError,
+  PaymentCurrencyMismatchError,
   PaymentInvalidError,
   PaymentNotFoundError,
   PaymentRejectedError,
@@ -72,6 +73,43 @@ describe('memory', () => {
     assert.equal(payment.last?.refunds.length, 2);
   });
 
+  test('[payment-t293] a refund in another currency than the payment is refused before it is sent', async () => {
+    const payment = await opened();
+    const made = await payment.create({ ...ORDER, paymentMethod: 'memory-card' });
+    const e = await testTool.rejectionOf(
+      payment.refund({ paymentId: made.id, amount: { value: 50, currency: 'USD' } }),
+    );
+    assert.ok(e instanceof PaymentCurrencyMismatchError, String(e));
+    testMatch.like(e.params, { op: 'refund', currency: 'USD', paymentCurrency: 'EUR' });
+    assert.equal(payment.last?.refunds.length, 0);
+    // The payment's own currency goes through.
+    const refund = await payment.refund({
+      paymentId: made.id,
+      amount: { value: 50, currency: 'EUR' },
+    });
+    testMatch.like(refund, { amount: { value: 50, currency: 'EUR' } });
+  });
+
+  test('[payment-t294] a capture in another currency than the payment is refused before it is sent', async () => {
+    const payment = await opened();
+    const made = await payment.create({
+      ...ORDER,
+      paymentMethod: 'memory-card',
+      capture: 'manual',
+    });
+    const e = await testTool.rejectionOf(
+      payment.capture({ paymentId: made.id, amount: { value: 50, currency: 'JPY' } }),
+    );
+    assert.ok(e instanceof PaymentCurrencyMismatchError, String(e));
+    testMatch.like(e.params, { op: 'capture', currency: 'JPY', paymentCurrency: 'EUR' });
+    testMatch.like(await payment.get(made.id), { status: 'authorized' });
+    const taken = await payment.capture({
+      paymentId: made.id,
+      amount: { value: 50, currency: 'EUR' },
+    });
+    testMatch.like(taken, { status: 'succeeded' });
+  });
+
   test('[payment-t98] the same key answers the first result; another request with it conflicts', async () => {
     const payment = await opened();
     const keyed = { ...ORDER, paymentMethod: 'memory-card', idempotencyKey: 'order-1001' };
@@ -106,7 +144,7 @@ describe('memory', () => {
     );
     await assert.rejects(
       payment.capture({ paymentId: made.id, amount: { value: 2000, currency: 'TRY' } }),
-      PaymentRejectedError,
+      PaymentCurrencyMismatchError,
     );
     const valid = payment.notificationOf(made.id);
     const [event] = await payment.verify(valid);

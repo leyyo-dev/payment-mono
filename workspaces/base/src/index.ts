@@ -43,9 +43,11 @@ export type {
 } from './request.ts';
 export { PaymentAuthenticationError } from './payment-authentication.error.ts';
 export { PaymentConflictError } from './payment-conflict.error.ts';
+export { PaymentCurrencyMismatchError } from './payment-currency-mismatch.error.ts';
 export { PaymentDeclinedError } from './payment-declined.error.ts';
 export { PaymentInvalidError } from './payment-invalid.error.ts';
 export { PaymentNotFoundError } from './payment-not-found.error.ts';
+export { PaymentOutcomeUnknownError } from './payment-outcome-unknown.error.ts';
 export { PaymentProviderError } from './payment-provider.error.ts';
 export { PaymentQuotaError } from './payment-quota.error.ts';
 export { PaymentRejectedError } from './payment-rejected.error.ts';

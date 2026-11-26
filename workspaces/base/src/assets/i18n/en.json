@@ -47,6 +47,8 @@
     "PaymentNotFoundError": "Payment connection {{connection}} has no such payment ({{op}})",
     "PaymentSignatureError": "Notification for {{connection}} could not be verified ({{op}})",
     "PaymentUnsupportedError": "Payment connection {{connection}} cannot do {{op}}",
-    "PaymentProviderError": "Payment connection {{connection}} failed ({{op}})"
+    "PaymentProviderError": "Payment connection {{connection}} failed ({{op}})",
+    "PaymentCurrencyMismatchError": "Payment of {{connection}} is in {{paymentCurrency}}, not in {{currency}} ({{op}})",
+    "PaymentOutcomeUnknownError": "Payment connection {{connection}} broke before the answer; the outcome is not known ({{op}})"
   }
 }

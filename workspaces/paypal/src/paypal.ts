@@ -11,7 +11,6 @@ import {
   PaymentRejectedError,
   PaymentSetup,
   PaymentTimeoutError,
-  PaymentUnavailableError,
   paymentCurrencyTool,
   type Payment,
   type PaymentAmount,
@@ -542,7 +541,7 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
       return PaymentTimeoutError;
     }
     if (e instanceof HttpClientNetworkError) {
-      return PaymentUnavailableError;
+      return this.classOfNetwork(e);
     }
     if (e instanceof OidcTokenRefusedError) {
       return PaymentAuthenticationError;

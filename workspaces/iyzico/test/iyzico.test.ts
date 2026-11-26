@@ -177,7 +177,9 @@ describe('requests', () => {
     });
     const part = await payment.refund({ paymentId: '42', amount: { value: 300, currency: 'TRY' } });
     testMatch.like(part, { amount: { value: 300, currency: 'TRY' } });
-    const [get, form, cancel, read, refund, read2, refund2] = since(before);
+    // A partial refund reads the payment's currency first, then the driver reads it again.
+    const [get, form, cancel, read, refund, currencyRead, read2, refund2] = since(before);
+    assert.equal(currencyRead?.path, '/payment/detail');
     testMatch.same(get?.body, { paymentId: '42' });
     testMatch.same(form?.body, { token: 'tok-9' });
     assert.equal(cancel?.path, '/payment/cancel');

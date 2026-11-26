@@ -439,7 +439,7 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
       return PaymentTimeoutError;
     }
     if (e instanceof HttpClientNetworkError) {
-      return PaymentUnavailableError;
+      return this.classOfNetwork(e);
     }
     if (!(e instanceof BaseError)) {
       return undefined;

@@ -131,12 +131,14 @@ describe('requests', () => {
       [
         'POST /v2/payments/P7/complete',
         'POST /v2/payments/P8/cancel',
+        // A partial refund reads the payment's currency first.
+        'GET /v2/payments/P7',
         'POST /v2/refunds',
         'GET /v2/payments/P7',
         'POST /v2/refunds',
       ],
     );
-    testMatch.like(requests[2]?.body, {
+    testMatch.like(requests[3]?.body, {
       payment_id: 'P7',
       amount_money: { amount: 300, currency: 'EUR' },
       reason: 'damaged',

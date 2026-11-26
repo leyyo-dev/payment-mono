@@ -166,6 +166,7 @@ tolerance; drop repeated events by their `id`.
 | 409                                                                                                          | `PaymentConflictError`       |
 | another 4xx (`ORDER_NOT_APPROVED`, `ORDER_ALREADY_CAPTURED`, ...)                                            | `PaymentRejectedError`       |
 | 502, 503; PayPal not reached                                                                                 | `PaymentUnavailableError`    |
+| the connection broke after a change was sent (reset, closed before the answer)                               | `PaymentOutcomeUnknownError` |
 | 408, 504; the client's or the call's time limit                                                              | `PaymentTimeoutError`        |
 | another 5xx; an answer without an id, a status or an amount                                                  | `PaymentProviderError`       |
 

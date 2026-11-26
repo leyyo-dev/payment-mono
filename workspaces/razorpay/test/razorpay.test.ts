@@ -118,7 +118,9 @@ describe('requests', () => {
       reference: 'RF-1',
       idempotencyKey: 'refund-0001',
     });
-    const [get, capture, refunded] = api.requests().slice(before);
+    // A partial refund reads the payment's currency first.
+    const [get, capture, refundRead, refunded] = api.requests().slice(before);
+    assert.equal(refundRead?.path, '/v1/payments/pay_7');
     assert.equal(get?.method, 'GET');
     assert.equal(get.path, '/v1/payments/pay_7');
     assert.equal(capture?.path, '/v1/payments/pay_7/capture');

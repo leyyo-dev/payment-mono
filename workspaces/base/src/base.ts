@@ -13,9 +13,11 @@ import {
 import type { Payment, PaymentCheckout, PaymentEvent, PaymentRefund } from './answer.ts';
 import { PaymentAuthenticationError } from './payment-authentication.error.ts';
 import { PaymentConflictError } from './payment-conflict.error.ts';
+import { PaymentCurrencyMismatchError } from './payment-currency-mismatch.error.ts';
 import { PaymentDeclinedError } from './payment-declined.error.ts';
 import { PaymentInvalidError } from './payment-invalid.error.ts';
 import { PaymentNotFoundError } from './payment-not-found.error.ts';
+import { PaymentOutcomeUnknownError } from './payment-outcome-unknown.error.ts';
 import { PaymentProviderError } from './payment-provider.error.ts';
 import { PaymentQuotaError } from './payment-quota.error.ts';
 import { PaymentRejectedError } from './payment-rejected.error.ts';
@@ -48,7 +50,9 @@ export type PaymentErrorClass =
   | typeof PaymentAuthenticationError
   | typeof PaymentQuotaError
   | typeof PaymentTimeoutError
+  | typeof PaymentOutcomeUnknownError
   | typeof PaymentInvalidError
+  | typeof PaymentCurrencyMismatchError
   | typeof PaymentDeclinedError
   | typeof PaymentRejectedError
   | typeof PaymentConflictError
@@ -63,6 +67,7 @@ const log = logger.named('leyyo.payment.PaymentBase');
 const OUTCOMES: readonly (readonly [PaymentErrorClass, PaymentOutcome])[] = [
   [PaymentInvalidError, 'invalid'],
   [PaymentUnsupportedError, 'unsupported'],
+  [PaymentCurrencyMismatchError, 'currency-mismatch'],
   [PaymentDeclinedError, 'declined'],
   [PaymentRejectedError, 'rejected'],
   [PaymentConflictError, 'conflict'],
@@ -70,20 +75,39 @@ const OUTCOMES: readonly (readonly [PaymentErrorClass, PaymentOutcome])[] = [
   [PaymentSignatureError, 'signature'],
   [PaymentQuotaError, 'quota'],
   [PaymentTimeoutError, 'timeout'],
+  [PaymentOutcomeUnknownError, 'outcome-unknown'],
   [PaymentUnavailableError, 'unavailable'],
   [PaymentAuthenticationError, 'authentication'],
   [PaymentProviderError, 'error'],
 ];
 
 /**
- * The classes that say nothing about the provider's health: a wrong request, a missing feature or
- * a forged notification never reach the connection's state.
+ * The classes that say nothing about the provider's health: a wrong request, a missing feature, a
+ * currency that is not the payment's or a forged notification never reach the connection's state.
  */
 const UNREPORTED: readonly PaymentErrorClass[] = [
   PaymentInvalidError,
   PaymentUnsupportedError,
+  PaymentCurrencyMismatchError,
   PaymentSignatureError,
 ];
+
+/** The operations that change something: they carry an idempotency key. */
+const CHANGING: readonly PaymentOperation[] = ['create', 'checkout', 'capture', 'cancel', 'refund'];
+
+/**
+ * The network codes of a connection that broke once it was made: reset, aborted or closed by the
+ * other side, a broken pipe, a socket that timed out. The request may have reached the provider.
+ * Any other failure (no address, no route, refused, no connection in time, a TLS failure, a port
+ * `fetch` refuses) happened before it was sent.
+ */
+const MAYBE_SENT: ReadonlySet<string> = new Set([
+  'ECONNRESET',
+  'ECONNABORTED',
+  'EPIPE',
+  'ETIMEDOUT',
+  'UND_ERR_SOCKET',
+]);
 
 /** The error classes of HTTP statuses a payment API answers, for `classOfStatus`. */
 const STATUSES: Readonly<Record<number, PaymentErrorClass>> = {
@@ -201,6 +225,13 @@ export abstract class PaymentBase<
   readonly tech: string;
   /** What the driver can do; an operation outside it fails with `PaymentUnsupportedError`. */
   abstract readonly features: readonly PaymentFeature[];
+  /**
+   * The operations whose idempotency key the provider takes, so that a call again with the same
+   * key does the work once: every operation that changes something by default. A driver whose
+   * provider has no keys (Paddle, PayTR, iyzico) lists none, one with keys for some operations
+   * only (Razorpay's refunds) lists those. Only the errors of these carry `idempotencyKey`.
+   */
+  readonly idempotentOperations: readonly PaymentOperation[] = CHANGING;
   private readonly _paymentSettings: PaymentSettings<O, C>;
   private readonly _paymentLibrary: unknown;
   /** The connection's own hooks, from `.hook(...)` of its setup. */
@@ -339,17 +370,21 @@ export abstract class PaymentBase<
 
   /**
    * Takes the money of an authorized payment, all of it or `amount` of it (`partial-capture`).
-   * @throws {PaymentInvalidError}, {PaymentUnsupportedError}, {PaymentRejectedError} for a payment
-   * that is not authorized, and the other mapped error classes.
+   * An amount in another currency than the payment's is refused before the capture is sent: the
+   * base reads the payment first (`paymentCurrencyOf`).
+   * @throws {PaymentInvalidError}, {PaymentUnsupportedError}, {PaymentCurrencyMismatchError} for an
+   * amount in another currency than the payment's, {PaymentRejectedError} for a payment that is not
+   * authorized, and the other mapped error classes.
    */
   capture(request: PaymentCaptureRequest): Promise<Payment> {
     const keyed = this._paymentKeyed(request);
     return this._paymentRun(
       'capture',
-      (signal, native) => {
+      async (signal, native) => {
         const wire = wireBuilder.capture(keyed, this.name);
         if (wire.amount !== undefined) {
           this._paymentAssertFeature('partial-capture', 'capture');
+          await this._paymentCheckCurrency(native, wire, 'capture', signal);
         }
         return this.capturePayment?.(native, wire, signal) ?? this._paymentMissing('capture');
       },
@@ -377,17 +412,21 @@ export abstract class PaymentBase<
   /**
    * Gives back the money of a payment, all that is left or `amount` of it (`partial-refund`); a
    * payment may be refunded several times until nothing is left.
-   * @throws {PaymentInvalidError}, {PaymentUnsupportedError}, {PaymentRejectedError} for an amount
-   * above what is left, and the other mapped error classes.
+   * An amount in another currency than the payment's is refused before the refund is sent: the
+   * base reads the payment first (`paymentCurrencyOf`).
+   * @throws {PaymentInvalidError}, {PaymentUnsupportedError}, {PaymentCurrencyMismatchError} for an
+   * amount in another currency than the payment's, {PaymentRejectedError} for an amount above what
+   * is left, and the other mapped error classes.
    */
   refund(request: PaymentRefundRequest): Promise<PaymentRefund> {
     const keyed = this._paymentKeyed(request);
     return this._paymentRun(
       'refund',
-      (signal, native) => {
+      async (signal, native) => {
         const wire = wireBuilder.refund(keyed, this.name);
         if (wire.amount !== undefined) {
           this._paymentAssertFeature('partial-refund', 'refund');
+          await this._paymentCheckCurrency(native, wire, 'refund', signal);
         }
         return this.refundPayment?.(native, wire, signal) ?? this._paymentMissing('refund');
       },
@@ -487,13 +526,19 @@ export abstract class PaymentBase<
    * for errors of the native client. An error of the package's classes and a `DeveloperError` come
    * back as they are; another error of the platform (an error of `HttpClient` of `@leyyo/http`)
    * goes through the driver's `errorClassOf` first, and comes back as it is when the driver does
-   * not map it.
+   * not map it. `PaymentOutcomeUnknownError` is only for an operation that changes something; for
+   * any other `op` it is `PaymentUnavailableError`.
    */
   mapError(e: unknown, op = 'native'): BaseError {
     if (e instanceof DeveloperError || OUTCOMES.some(([cls]) => e instanceof cls)) {
       return e as BaseError;
     }
-    const cls = this.errorClassOf(e);
+    const given = this.errorClassOf(e);
+    // A read that broke off changed nothing: the provider could not be reached, nothing more.
+    const cls =
+      given === PaymentOutcomeUnknownError && !(CHANGING as readonly string[]).includes(op)
+        ? PaymentUnavailableError
+        : given;
     if (cls !== undefined) {
       // The class takes none of the library error's params (its URL, its status): only these.
       const reason = this.errorReasonOf(e);
@@ -530,6 +575,22 @@ export abstract class PaymentBase<
   /** Whether `code` is one of Node's codes for a server that cannot be reached (`networkErrors`). */
   protected isNetworkCode(code: unknown): boolean {
     return typeof code === 'string' && networkErrors.codes.has(code);
+  }
+
+  /**
+   * The error class of a connection that failed (`HttpClientNetworkError` of `@leyyo/http`, a
+   * socket error), for the `errorClassOf` of a driver: `PaymentOutcomeUnknownError` when its
+   * network code (the cause chain included) says the connection broke once it was made (reset,
+   * closed by the provider, a broken pipe, a socket timeout), since the request may have reached
+   * the provider; else `PaymentUnavailableError` (no address, no route, refused, no connection in
+   * time). `mapError` makes the former `PaymentUnavailableError` for an operation that changes
+   * nothing.
+   */
+  protected classOfNetwork(e: unknown): PaymentErrorClass {
+    const code = this._paymentNetworkCode(e);
+    return code !== undefined && MAYBE_SENT.has(code)
+      ? PaymentOutcomeUnknownError
+      : PaymentUnavailableError;
   }
 
   /**
@@ -627,6 +688,23 @@ export abstract class PaymentBase<
   // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the default reads nothing; drivers override it
   protected errorReasonOf(_e: unknown): string | undefined {
     return undefined;
+  }
+
+  /**
+   * The currency of a payment, for the check of a capture's or a refund's amount before it is sent:
+   * read with the driver's `readPayment` by default; `undefined` (not checked) for a driver without
+   * `get`, whose provider checks the currency itself or needs the amount anyway (Adyen). A driver
+   * may answer it from a cheaper call.
+   */
+  protected async paymentCurrencyOf(
+    native: N,
+    paymentId: string,
+    signal: AbortSignal,
+  ): Promise<string | undefined> {
+    if (!this.supports('get') || this.readPayment === undefined) {
+      return undefined;
+    }
+    return (await this.readPayment(native, paymentId, signal)).amount.currency;
   }
 
   /** `create` of a driver with the `create` feature. `signal` aborts at `callTimeoutMs`. */
@@ -728,10 +806,59 @@ export abstract class PaymentBase<
   }
 
   /**
+   * The network code of an error: of a wrapped one (`HttpClientNetworkError.from(e)` keeps the
+   * original's `code` in `sensitive` and the original in `$causes`), else `networkErrors.codeOf`.
+   */
+  private _paymentNetworkCode(e: unknown): string | undefined {
+    if (e instanceof BaseError) {
+      const own = e.sensitive['code'];
+      if (typeof own === 'string' && networkErrors.codes.has(own)) {
+        return own;
+      }
+      for (const cause of e.$causes) {
+        const code = networkErrors.codeOf(cause);
+        if (code !== undefined) {
+          return code;
+        }
+      }
+    }
+    return networkErrors.codeOf(e);
+  }
+
+  /**
+   * Refuses an amount in another currency than the payment's, before the capture or the refund is
+   * sent.
+   * @throws {PaymentCurrencyMismatchError} with `currency` and `paymentCurrency`.
+   */
+  private async _paymentCheckCurrency(
+    native: N,
+    wire: WireCapture | WireRefund,
+    op: PaymentOperation,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const currency = wire.amount?.currency;
+    if (currency === undefined) {
+      return;
+    }
+    const paymentCurrency = await this.paymentCurrencyOf(native, wire.paymentId, signal);
+    if (paymentCurrency !== undefined && paymentCurrency !== currency) {
+      throw new PaymentCurrencyMismatchError({
+        connection: this.name,
+        op,
+        field: 'currency',
+        currency,
+        paymentCurrency,
+      });
+    }
+  }
+
+  /**
    * Runs an operation: fails at once while an optional connection is known to be down
    * (uncounted), checks the feature, maps the library's errors, tells the connection the result
-   * and counts it in `paymentMetrics`. An error of a call that changes something carries its
-   * idempotency key (`idempotencyKey`, the given or the generated one), to repeat it safely.
+   * and counts it in `paymentMetrics`. An error of a call whose key the provider takes
+   * (`idempotentOperations`) carries it (`idempotencyKey`, the given or the generated one), to
+   * repeat it safely; a call without a key at the provider carries none, since a call again may do
+   * the work twice.
    */
   private async _paymentRun<T>(
     op: PaymentOperation,
@@ -751,7 +878,11 @@ export abstract class PaymentBase<
       return result;
     } catch (e) {
       const mapped = this._paymentReported(e, op, connection);
-      if (idempotencyKey !== undefined && !(mapped instanceof DeveloperError)) {
+      if (
+        idempotencyKey !== undefined &&
+        this.idempotentOperations.includes(op) &&
+        !(mapped instanceof DeveloperError)
+      ) {
         mapped.params = { ...mapped.params, idempotencyKey };
       }
       paymentMetrics.measured(

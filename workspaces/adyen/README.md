@@ -157,16 +157,17 @@ the payment's id (`originalReference` of a modification, else `pspReference`), t
 
 `errorType` of Adyen's answer first, then the status (`classOfStatus` of the base):
 
-| Adyen                                                 | Error                        |
-| ----------------------------------------------------- | ---------------------------- |
-| `errorType: security`; 401, 403                       | `PaymentAuthenticationError` |
-| 404                                                   | `PaymentNotFoundError`       |
-| 409 (the request is already processed or in progress) | `PaymentConflictError`       |
-| 429                                                   | `PaymentQuotaError`          |
-| another 4xx (422 validation)                          | `PaymentRejectedError`       |
-| 502, 503; Adyen not reached                           | `PaymentUnavailableError`    |
-| 408, 504; the client's or the call's time limit       | `PaymentTimeoutError`        |
-| another 5xx; an answer without `pspReference`         | `PaymentProviderError`       |
+| Adyen                                                                          | Error                        |
+| ------------------------------------------------------------------------------ | ---------------------------- |
+| `errorType: security`; 401, 403                                                | `PaymentAuthenticationError` |
+| 404                                                                            | `PaymentNotFoundError`       |
+| 409 (the request is already processed or in progress)                          | `PaymentConflictError`       |
+| 429                                                                            | `PaymentQuotaError`          |
+| another 4xx (422 validation)                                                   | `PaymentRejectedError`       |
+| 502, 503; Adyen not reached                                                    | `PaymentUnavailableError`    |
+| the connection broke after a change was sent (reset, closed before the answer) | `PaymentOutcomeUnknownError` |
+| 408, 504; the client's or the call's time limit                                | `PaymentTimeoutError`        |
+| another 5xx; an answer without `pspReference`                                  | `PaymentProviderError`       |
 
 A refused payment is no error: `/payments` answers `200` with `resultCode: Refused`, so `create`
 answers a `failed` payment.

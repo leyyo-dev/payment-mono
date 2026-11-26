@@ -8,7 +8,6 @@ import {
   PaymentProviderError,
   PaymentSetup,
   PaymentTimeoutError,
-  PaymentUnavailableError,
   paymentCurrencyTool,
   type Payment,
   type PaymentAmount,
@@ -414,7 +413,7 @@ export class PaymentMercadopago extends PaymentBase<HttpClient, PaymentMercadopa
       return PaymentTimeoutError;
     }
     if (e instanceof HttpClientNetworkError) {
-      return PaymentUnavailableError;
+      return this.classOfNetwork(e);
     }
     if (!(e instanceof BaseError)) {
       return undefined;

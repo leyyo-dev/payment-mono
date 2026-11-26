@@ -7,6 +7,7 @@ import {
   PaymentDeclinedError,
   PaymentInvalidError,
   PaymentNotFoundError,
+  PaymentOutcomeUnknownError,
   PaymentProviderError,
   PaymentQuotaError,
   PaymentRejectedError,
@@ -16,7 +17,7 @@ import {
   payments,
   type PaymentErrorClass,
 } from '@leyyo/payment';
-import { fakeLibraryError, FakePayment } from './fake.ts';
+import { fakeLibraryError, FakePayment, KeylessPayment } from './fake.ts';
 
 afterEach(() => {
   payments.$testReset();
@@ -155,6 +156,7 @@ describe('errors and limits', () => {
       [{ status: 503 }, PaymentUnavailableError],
       [{ status: 504 }, PaymentTimeoutError],
       [{ code: 'ECONNREFUSED' }, PaymentUnavailableError],
+      [{ code: 'ECONNRESET' }, PaymentOutcomeUnknownError],
       [{}, PaymentProviderError],
     ];
     for (const [given, cls] of cases) {
@@ -195,5 +197,60 @@ describe('errors and limits', () => {
     await payment.close();
     assert.equal(native.isClosed, true);
     await assert.rejects(payment.create(ORDER), PaymentUnavailableError);
+  });
+
+  test('[payment-t295] a connection broken after the request was sent is an unknown outcome', async () => {
+    const payment = await opened();
+    // The network code of the library error, or of its cause (`fetch failed` of undici).
+    const broken = (code: string): Error =>
+      Object.assign(new Error('fetch failed'), { cause: fakeLibraryError({ code }) });
+    const cases: [string, PaymentErrorClass][] = [
+      ['ECONNREFUSED', PaymentUnavailableError],
+      ['ENOTFOUND', PaymentUnavailableError],
+      ['EAI_AGAIN', PaymentUnavailableError],
+      ['UND_ERR_CONNECT_TIMEOUT', PaymentUnavailableError],
+      ['ECONNRESET', PaymentOutcomeUnknownError],
+      ['EPIPE', PaymentOutcomeUnknownError],
+      ['UND_ERR_SOCKET', PaymentOutcomeUnknownError],
+    ];
+    for (const [code, cls] of cases) {
+      payment.native.next = broken(code);
+      const e = await testTool.rejectionOf(payment.create({ ...ORDER, idempotencyKey: 'k-2' }));
+      assert.ok(e instanceof cls, `${code}: ${String(e)}`);
+      assert.equal(e.params['idempotencyKey'], 'k-2');
+    }
+    // An unknown outcome says nothing of the provider's health: the connection stays up.
+    assert.equal(payment.native.wires.length, 0);
+    await payment.create(ORDER);
+    assert.equal(payment.native.wires.length, 1);
+  });
+
+  test('[payment-t296] a broken read is unavailable, never an unknown outcome', async () => {
+    const payment = await opened();
+    const reset = fakeLibraryError({ code: 'ECONNRESET' });
+    assert.ok(payment.mapError(reset, 'get') instanceof PaymentUnavailableError);
+    assert.ok(payment.mapError(reset, 'verify') instanceof PaymentUnavailableError);
+    assert.ok(payment.mapError(reset, 'refund') instanceof PaymentOutcomeUnknownError);
+  });
+
+  test('[payment-t297] a provider without idempotency keys gives no key with its errors', async () => {
+    const payment = KeylessPayment.create('keyless').configure({ callTimeoutMs: 50 }).attach();
+    await payment.connect();
+    const cases: [Error, PaymentErrorClass][] = [
+      [fakeLibraryError({ code: 'ECONNRESET' }), PaymentOutcomeUnknownError],
+      [fakeLibraryError({ status: 429 }), PaymentQuotaError],
+    ];
+    for (const [error, cls] of cases) {
+      payment.native.next = error;
+      const e = await testTool.rejectionOf(payment.create({ ...ORDER, idempotencyKey: 'k-3' }));
+      assert.ok(e instanceof cls, String(e));
+      assert.equal(e.params['idempotencyKey'], undefined);
+    }
+    payment.native.gate = new Promise(() => undefined);
+    const late = await testTool.rejectionOf(
+      payment.checkout({ ...ORDER, returnUrl: 'https://velo.example/r' }),
+    );
+    assert.ok(late instanceof PaymentTimeoutError, String(late));
+    assert.equal(late.params['idempotencyKey'], undefined);
   });
 });

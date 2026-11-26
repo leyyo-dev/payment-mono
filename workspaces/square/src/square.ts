@@ -11,7 +11,6 @@ import {
   PaymentQuotaError,
   PaymentSetup,
   PaymentTimeoutError,
-  PaymentUnavailableError,
   type Payment,
   type PaymentAmount,
   type PaymentCheckout,
@@ -406,7 +405,7 @@ export class PaymentSquare extends PaymentBase<HttpClient, PaymentSquareOptions>
       return PaymentTimeoutError;
     }
     if (e instanceof HttpClientNetworkError) {
-      return PaymentUnavailableError;
+      return this.classOfNetwork(e);
     }
     if (!(e instanceof BaseError)) {
       return undefined;

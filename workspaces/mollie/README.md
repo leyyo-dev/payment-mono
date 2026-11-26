@@ -142,7 +142,8 @@ Mollie's errors (`{ status, title, detail, field }`) carry no code, so the statu
 (`classOfStatus` of the base): 401, 403 `PaymentAuthenticationError`; 404
 `PaymentNotFoundError`; 409 (the key of a call still running) `PaymentConflictError`; 429
 `PaymentQuotaError`; another 4xx `PaymentRejectedError`; 502, 503 and Mollie not reached
-`PaymentUnavailableError`; 408, 504 and the time limits `PaymentTimeoutError`; another 5xx and an
+`PaymentUnavailableError`; a connection that broke after a change was sent
+`PaymentOutcomeUnknownError`; 408, 504 and the time limits `PaymentTimeoutError`; another 5xx and an
 answer without an id, a status or an amount `PaymentProviderError`. A declined card is a payment
 in `failed`, not an error.
 

@@ -8,7 +8,6 @@ import {
   PaymentProviderError,
   PaymentSetup,
   PaymentTimeoutError,
-  PaymentUnavailableError,
   type Payment,
   type PaymentAmount,
   type PaymentCheckout,
@@ -385,7 +384,7 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
       return PaymentTimeoutError;
     }
     if (e instanceof HttpClientNetworkError) {
-      return PaymentUnavailableError;
+      return this.classOfNetwork(e);
     }
     if (!(e instanceof BaseError)) {
       return undefined;

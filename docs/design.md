@@ -47,11 +47,13 @@ Alipay+ and the Turkish banks' virtual POS have no package; why is in the decisi
   (`PAYMENT_{DRIVER}_*`).
 - Errors, one class each: `PaymentUnavailableError` (503, the only one that marks an optional
   connection down), `PaymentAuthenticationError` (500), `PaymentQuotaError` (429),
-  `PaymentTimeoutError` (504), `PaymentInvalidError` (400), `PaymentDeclinedError` (402),
-  `PaymentRejectedError` (422), `PaymentConflictError` (409), `PaymentNotFoundError` (404),
-  `PaymentSignatureError` (401), `PaymentUnsupportedError` (501) and `PaymentProviderError` (502).
-  `classOfStatus(status)` maps HTTP statuses after the provider's codes. A wrong request, a missing
-  feature and a forged notification are never reported to the connection's state.
+  `PaymentTimeoutError` (504), `PaymentOutcomeUnknownError` (502), `PaymentInvalidError` (400),
+  `PaymentDeclinedError` (402), `PaymentRejectedError` (422), `PaymentCurrencyMismatchError`
+  (422), `PaymentConflictError` (409), `PaymentNotFoundError` (404), `PaymentSignatureError` (401),
+  `PaymentUnsupportedError` (501) and `PaymentProviderError` (502). `classOfStatus(status)` maps
+  HTTP statuses after the provider's codes, `classOfNetwork(e)` a failed connection (decision 18).
+  A wrong request, a missing feature, a currency that is not the payment's and a forged
+  notification are never reported to the connection's state.
 - Metrics: `payment_operations_total{connection, op, outcome}` and
   `payment_operation_duration_seconds{connection, op, outcome}`.
 - `paymentCurrencyTool` (ISO 4217 exponents, decimal text, rescaling) and the HMAC helpers `webhookHmac` of `@leyyo/webhook-signature`
@@ -102,7 +104,10 @@ Alipay+ and the Turkish banks' virtual POS have no package; why is in the decisi
    (`params.idempotencyKey`), so a call that timed out is repeated with the same key. Paddle and
    PayTR have no key, and Razorpay none but for refunds: their READMEs say so, and a unique order
    reference (`merchant_oid`, `reference_id`) stands in where the provider has one. Nothing is
-   faked.
+   faked. Changed 2026-11-26 (common-1365): only the operations a driver lists in
+   `idempotentOperations` (all five by default; none for Paddle, PayTR and iyzico; refunds for
+   Razorpay and WeChat Pay, whose `out_refund_no` is the key without a reference) carry the key
+   with their error, so no error tells to repeat a call with a key the provider ignores.
 7. **Notifications are verified by the connection** (2026-11-21, changed from "a pure function
    over the headers and the raw body"): `verify({ headers, body })` is an operation of the
    connection, since its secrets live in the connection's config and three providers cannot be
@@ -249,3 +254,17 @@ webhook setup, its errors, the documents it relied on and its live test. In shor
   answer and notification checked with WeChat Pay's public key (or a platform certificate) by
   `Wechatpay-Serial`, the time within 5 minutes; the notification's resource decrypted with the
   APIv3 key (AES-256-GCM). No sandbox exists for API v3.
+
+18. **A currency of its own, an outcome not known** (2026-11-26, common-1365, an outside review):
+    a capture or a refund whose amount is in another currency than the payment's fails with
+    `PaymentCurrencyMismatchError` (422) in the base, before it is sent: Stripe, Razorpay,
+    Mercado Pago, Craftgate, iyzico, PayTR and Checkout.com take the amount without its currency.
+    The payment's currency comes from `paymentCurrencyOf`, a read (`get`) by default, so a partial
+    capture or refund costs one more call; Braintree and WeChat Pay answer it from their one
+    currency, Adyen (no `get`) is not checked. A connection that breaks after the request left
+    (`ECONNRESET`, `ECONNABORTED`, `EPIPE`, `ETIMEDOUT`, `UND_ERR_SOCKET`, also in the cause chain)
+    is `PaymentOutcomeUnknownError` (502) for an operation that changes something, not
+    `PaymentUnavailableError`: the provider may have done the work, so it is read before anything
+    else; a refused connection, a DNS failure or a connection not made in time stays unavailable,
+    and so does a read. Every HTTP driver maps `HttpClientNetworkError` through `classOfNetwork`.
+    A timeout keeps its own class (`PaymentTimeoutError`), which says the same of the work.

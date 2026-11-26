@@ -10,7 +10,6 @@ import {
   PaymentRejectedError,
   PaymentSetup,
   PaymentTimeoutError,
-  PaymentUnavailableError,
   paymentCurrencyTool,
   type Payment,
   type PaymentAmount,
@@ -27,6 +26,7 @@ import {
   type WireCheckout,
   type WireNotification,
   type WireRefund,
+  type PaymentOperation,
 } from '@leyyo/payment';
 import {
   HttpClient,
@@ -135,6 +135,8 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
     'partial-refund',
     'verify',
   ];
+  /** iyzico takes no idempotency key: a call again is a new one. */
+  override readonly idempotentOperations: readonly PaymentOperation[] = [];
 
   /** The setup of an iyzico connection; `main` without a name. */
   static create(name?: string): PaymentIyzicoSetup {
@@ -440,7 +442,7 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
       return PaymentTimeoutError;
     }
     if (e instanceof HttpClientNetworkError) {
-      return PaymentUnavailableError;
+      return this.classOfNetwork(e);
     }
     if (!(e instanceof BaseError)) {
       return undefined;

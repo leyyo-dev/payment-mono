@@ -1,13 +1,13 @@
-import type { HookSet } from '@leyyo/core';
+import { networkErrors, type HookSet } from '@leyyo/core';
 import {
   PaymentBase,
   PaymentSetup,
-  PaymentUnavailableError,
   type Payment,
   type PaymentCheckout,
   type PaymentErrorClass,
   type PaymentFeature,
   type PaymentHook,
+  type PaymentOperation,
   type PaymentOptions,
   type PaymentSettings,
   type WireCheckout,
@@ -100,9 +100,9 @@ export class FakePayment extends PaymentBase<FakeClient> {
   }
 
   protected errorClassOf(e: unknown): PaymentErrorClass | undefined {
-    const { status, code } = e as FakeLibraryError;
-    if (this.isNetworkCode(code)) {
-      return PaymentUnavailableError;
+    const { status } = e as FakeLibraryError;
+    if (networkErrors.isNetwork(e)) {
+      return this.classOfNetwork(e);
     }
     return typeof status === 'number' ? this.classOfStatus(status) : undefined;
   }
@@ -116,5 +116,18 @@ export class FakePayment extends PaymentBase<FakeClient> {
     if (next !== undefined) {
       throw next;
     }
+  }
+}
+
+/** `FakePayment` of a provider without idempotency keys. */
+export class KeylessPayment extends FakePayment {
+  override readonly idempotentOperations: readonly PaymentOperation[] = [];
+
+  static override create(name?: string): FakeSetup {
+    return new FakeSetup(
+      name,
+      (settings, n, _library, hooks) => new KeylessPayment(n, settings, hooks),
+      undefined,
+    );
   }
 }

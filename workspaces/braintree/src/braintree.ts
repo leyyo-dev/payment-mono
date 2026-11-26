@@ -408,13 +408,21 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
     };
   }
 
+  /**
+   * Every payment of the connection is in the merchant account's currency (`currency`), so the
+   * base checks a capture's or a refund's amount against it without reading the transaction.
+   */
+  protected override paymentCurrencyOf(): Promise<string | undefined> {
+    return Promise.resolve(this.resolved().currency);
+  }
+
   protected errorClassOf(e: unknown): PaymentErrorClass | undefined {
     // The signal of the call ran out, or the client's own limit.
     if (e instanceof HttpClientTimeoutError || e instanceof HttpClientCanceledError) {
       return PaymentTimeoutError;
     }
     if (e instanceof HttpClientNetworkError) {
-      return PaymentUnavailableError;
+      return this.classOfNetwork(e);
     }
     if (!(e instanceof BaseError)) {
       return undefined;

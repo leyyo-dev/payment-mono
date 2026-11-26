@@ -11,7 +11,6 @@ import {
   PaymentQuotaError,
   PaymentSetup,
   PaymentTimeoutError,
-  PaymentUnavailableError,
   paymentCurrencyTool,
   type Payment,
   type PaymentAmount,
@@ -448,7 +447,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
       return PaymentTimeoutError;
     }
     if (e instanceof HttpClientNetworkError) {
-      return PaymentUnavailableError;
+      return this.classOfNetwork(e);
     }
     if (!(e instanceof BaseError)) {
       return undefined;

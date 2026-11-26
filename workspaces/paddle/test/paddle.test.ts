@@ -126,7 +126,9 @@ describe('requests', () => {
       paymentId: 'txn_7',
       amount: { value: 700, currency: 'EUR' },
     });
-    const [cancel, fullRequest, read, partRequest] = api.requests().slice(before);
+    // A partial refund reads the transaction's currency first.
+    const [cancel, fullRequest, currencyRead, read, partRequest] = api.requests().slice(before);
+    assert.equal(currencyRead?.method, 'GET');
     assert.equal(cancel?.method, 'PATCH');
     testMatch.same(cancel.body, { status: 'canceled' });
     testMatch.same(fullRequest?.body, {

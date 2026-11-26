@@ -6,13 +6,14 @@ export type PaymentOperation =
 
 /**
  * How an operation ended: `ok`, or the error class it failed with (`invalid`, `unsupported`,
- * `declined`, `rejected`, `conflict`, `not-found`, `signature`, `quota`, `timeout`, `unavailable`,
- * `authentication`, `error` for any other).
+ * `currency-mismatch`, `declined`, `rejected`, `conflict`, `not-found`, `signature`, `quota`,
+ * `timeout`, `outcome-unknown`, `unavailable`, `authentication`, `error` for any other).
  */
 export type PaymentOutcome =
   | 'ok'
   | 'invalid'
   | 'unsupported'
+  | 'currency-mismatch'
   | 'declined'
   | 'rejected'
   | 'conflict'
@@ -20,6 +21,7 @@ export type PaymentOutcome =
   | 'signature'
   | 'quota'
   | 'timeout'
+  | 'outcome-unknown'
   | 'unavailable'
   | 'authentication'
   | 'error';

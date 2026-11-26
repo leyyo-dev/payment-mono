@@ -9,7 +9,6 @@ import {
   PaymentQuotaError,
   PaymentSetup,
   PaymentTimeoutError,
-  PaymentUnavailableError,
   paymentCurrencyTool,
   type Payment,
   type PaymentAmount,
@@ -26,6 +25,7 @@ import {
   type WireCheckout,
   type WireNotification,
   type WireRefund,
+  type PaymentOperation,
 } from '@leyyo/payment';
 import {
   HttpClient,
@@ -145,6 +145,8 @@ export class PaymentPaddle extends PaymentBase<HttpClient, PaymentPaddleOptions>
     'partial-refund',
     'verify',
   ];
+  /** Paddle takes no idempotency key: a call again is a new one. */
+  override readonly idempotentOperations: readonly PaymentOperation[] = [];
 
   /** The setup of a Paddle connection; `main` without a name. */
   static create(name?: string): PaymentPaddleSetup {
@@ -381,7 +383,7 @@ export class PaymentPaddle extends PaymentBase<HttpClient, PaymentPaddleOptions>
       return PaymentTimeoutError;
     }
     if (e instanceof HttpClientNetworkError) {
-      return PaymentUnavailableError;
+      return this.classOfNetwork(e);
     }
     if (!(e instanceof BaseError)) {
       return undefined;

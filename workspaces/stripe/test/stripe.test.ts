@@ -163,8 +163,11 @@ describe('requests', () => {
       reason: 'damaged bike',
       reference: 'RF-1',
     });
-    const [get, capture, cancel, refunded] = since(before);
+    // A partial capture and a partial refund read the payment's currency first.
+    const [get, captureRead, capture, cancel, refundRead, refunded] = since(before);
     assert.equal(get?.method, 'GET');
+    assert.equal(captureRead?.method, 'GET');
+    assert.equal(refundRead?.method, 'GET');
     assert.equal(get.url, '/v1/payment_intents/pi_7?expand%5B%5D=latest_charge');
     assert.equal(capture?.path, '/v1/payment_intents/pi_7/capture');
     assert.equal(formOf(capture)['amount_to_capture'], '900');

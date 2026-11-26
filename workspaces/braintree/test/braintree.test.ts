@@ -5,6 +5,7 @@ import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   PaymentAuthenticationError,
   PaymentDeclinedError,
+  PaymentCurrencyMismatchError,
   PaymentInvalidError,
   PaymentNotFoundError,
   PaymentProviderError,
@@ -117,16 +118,18 @@ describe('requests', () => {
         payment.create({ ...ORDER, amount: { value: 1050, currency: 'USD' }, paymentMethod: 'n' }),
       ],
       ['metadata', payment.create({ ...ORDER, paymentMethod: 'n', metadata: { channel: 'web' } })],
-      [
-        'currency',
-        payment.refund({ paymentId: TRANSACTION_ID, amount: { value: 1, currency: 'USD' } }),
-      ],
     ];
     for (const [field, running] of cases) {
       const e = await testTool.rejectionOf(running);
       assert.ok(e instanceof PaymentInvalidError, `${field}: ${String(e)}`);
       assert.equal(e.params['field'], field);
     }
+    // A refund in another currency than the account's (every payment's) is refused by the base.
+    const other = await testTool.rejectionOf(
+      payment.refund({ paymentId: TRANSACTION_ID, amount: { value: 1, currency: 'USD' } }),
+    );
+    assert.ok(other instanceof PaymentCurrencyMismatchError, String(other));
+    testMatch.like(other.params, { currency: 'USD', paymentCurrency: 'EUR' });
     assert.equal(api.requests().length, before);
   });
 

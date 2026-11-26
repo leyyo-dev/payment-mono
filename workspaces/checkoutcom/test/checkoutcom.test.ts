@@ -140,10 +140,13 @@ describe('requests', () => {
       .slice(before)
       .map((r) => `${r.method} ${r.path}`);
     testMatch.same(calls, [
+      // A partial capture and a partial refund read the payment's currency first.
+      'GET /payments/pay_7',
       'POST /payments/pay_7/captures',
       'GET /payments/pay_7',
       'POST /payments/pay_8/voids',
       'GET /payments/pay_8',
+      'GET /payments/pay_7',
       'POST /payments/pay_7/refunds',
       'GET /payments/pay_7',
       'POST /payments/pay_7/refunds',
@@ -152,11 +155,11 @@ describe('requests', () => {
       .requests()
       .slice(before)
       .map((r) => r.body);
-    assert.equal(bodies.length, 7);
-    testMatch.same(bodies[0], { amount: 900 });
-    testMatch.same(bodies[4], { amount: 300, reference: 'RF-1' });
+    assert.equal(bodies.length, 9);
+    testMatch.same(bodies[1], { amount: 900 });
+    testMatch.same(bodies[6], { amount: 300, reference: 'RF-1' });
     // The full refund names what is left to refund.
-    testMatch.same(bodies[6], { amount: 1050 });
+    testMatch.same(bodies[8], { amount: 1050 });
     testMatch.like(part, { status: 'pending', amount: { value: 300, currency: 'EUR' } });
     testMatch.like(full, { status: 'pending', amount: { value: 1050, currency: 'EUR' } });
   });

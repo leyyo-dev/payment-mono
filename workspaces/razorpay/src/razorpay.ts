@@ -10,7 +10,6 @@ import {
   PaymentQuotaError,
   PaymentSetup,
   PaymentTimeoutError,
-  PaymentUnavailableError,
   paymentCurrencyTool,
   type Payment,
   type PaymentAmount,
@@ -27,6 +26,7 @@ import {
   type WireCheckout,
   type WireNotification,
   type WireRefund,
+  type PaymentOperation,
 } from '@leyyo/payment';
 import {
   HttpClient,
@@ -148,6 +148,8 @@ export class PaymentRazorpay extends PaymentBase<HttpClient, PaymentRazorpayOpti
     'partial-refund',
     'verify',
   ];
+  /** Razorpay takes a key for refunds only (`X-Refund-Idempotency`). */
+  override readonly idempotentOperations: readonly PaymentOperation[] = ['refund'];
 
   /** The setup of a Razorpay connection; `main` without a name. */
   static create(name?: string): PaymentRazorpaySetup {
@@ -339,7 +341,7 @@ export class PaymentRazorpay extends PaymentBase<HttpClient, PaymentRazorpayOpti
       return PaymentTimeoutError;
     }
     if (e instanceof HttpClientNetworkError) {
-      return PaymentUnavailableError;
+      return this.classOfNetwork(e);
     }
     if (!(e instanceof BaseError)) {
       return undefined;

@@ -85,7 +85,7 @@ does, `docs/design.md`), no capture and no cancel: they are `PaymentUnsupportedE
 - **The payment's id is the reference**: PayTR knows an order only by its `merchant_oid`, so the
   reference of the checkout is the `paymentId` of `get`, `refund` and the callbacks. PayTR takes
   only letters and digits (at most 64): `R1001`, not `R-1001`.
-- **Idempotency**: PayTR has no idempotency key; the `merchant_oid` is unique per order. The key of
+- **Idempotency** (`idempotentOperations` none, so no error carries `idempotencyKey`): PayTR has no idempotency key; the `merchant_oid` is unique per order. The key of
   a refund becomes its `reference_no` (its letters and digits) when the request gives no
   `reference`, and the refund's id.
 - **checkout**: `merchant_id`, `user_ip`, `merchant_oid`, `email`, `payment_amount` (minor units,
@@ -168,6 +168,7 @@ The `err_no` of PayTR's answer first, then the status (`classOfStatus` of the ba
 | refund 009 (above what is left), 010 (the store's balance), another `err_no`   | `PaymentRejectedError`       |
 | refund 000 (the refund service is locked for a while); 429                     | `PaymentQuotaError`          |
 | 502, 503; PayTR not reached                                                    | `PaymentUnavailableError`    |
+| the connection broke after a change was sent (reset, closed before the answer) | `PaymentOutcomeUnknownError` |
 | 408, 504; the client's or the call's time limit                                | `PaymentTimeoutError`        |
 | another status query error, 5xx, an answer that is no JSON                     | `PaymentProviderError`       |
 

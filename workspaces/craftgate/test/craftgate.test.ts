@@ -147,7 +147,9 @@ describe('requests', () => {
     });
     testMatch.like(captured, { status: 'succeeded', providerStatus: 'SUCCESS/POST_AUTH' });
     testMatch.like(await payment.cancel({ paymentId: '42' }), { status: 'canceled' });
-    const [get, token, capture, cancel] = since(before);
+    // A partial capture reads the payment's currency first.
+    const [get, token, captureRead, capture, cancel] = since(before);
+    assert.equal(captureRead?.path, '/payment/v1/card-payments/42');
     assert.equal(get?.method, 'GET');
     assert.equal(get.path, '/payment/v1/card-payments/42');
     assert.equal(get.headers['x-signature'], signatureOf(get, api.url()));
@@ -169,14 +171,18 @@ describe('requests', () => {
     });
     const part = await payment.refund({ paymentId: '42', amount: { value: 300, currency: 'TRY' } });
     testMatch.like(part, { amount: { value: 300 } });
-    const [full, read, transaction] = since(before);
+    // A partial refund reads the payment's currency first.
+    const [full, currencyRead, read, transaction] = since(before);
+    assert.equal(currencyRead?.method, 'GET');
     testMatch.same(full?.body, { paymentId: 42, conversationId: 'RF-1' });
     assert.equal(read?.method, 'GET');
     assert.equal(transaction?.path, '/payment/v1/refund-transactions');
     testMatch.same(transaction.body, { paymentTransactionId: 420, refundPrice: 3 });
-    api.next.push(
-      paymentOf(42, 'SUCCESS', 'AUTH', { paymentTransactions: [{ id: 1 }, { id: 2 }] }),
-    );
+    // The base reads the currency first, then the driver reads the transactions.
+    const several = paymentOf(42, 'SUCCESS', 'AUTH', {
+      paymentTransactions: [{ id: 1 }, { id: 2 }],
+    });
+    api.next.push(several, several);
     await assert.rejects(
       payment.refund({ paymentId: '42', amount: { value: 300, currency: 'TRY' } }),
       PaymentRejectedError,

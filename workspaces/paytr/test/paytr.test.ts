@@ -4,6 +4,7 @@ import { provider } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   PaymentAuthenticationError,
+  PaymentCurrencyMismatchError,
   PaymentInvalidError,
   PaymentNotFoundError,
   PaymentProviderError,
@@ -197,7 +198,9 @@ describe('status and refunds', () => {
       reference: 'RF1',
       reason: 'damaged bike',
     });
-    const [request] = since(before);
+    // A partial refund reads the payment's currency first (the status query).
+    const [read, request] = since(before);
+    assert.equal(read?.path, '/odeme/durum-sorgu');
     assert.equal(request?.path, '/odeme/iade');
     testMatch.same(formOf(request), {
       merchant_id: '100001',
@@ -244,7 +247,8 @@ describe('status and refunds', () => {
     ];
     const amount = { value: 100, currency: 'TRY' };
     for (const [errNo, cls] of cases) {
-      api.next.push({ body: { status: 'error', err_no: errNo, err_msg: 'fake' } });
+      // The status query of the currency first, then the refund's error.
+      api.next.push(statusOf(), { body: { status: 'error', err_no: errNo, err_msg: 'fake' } });
       const e = await testTool.rejectionOf(payment.refund({ paymentId: 'R1001', amount }));
       assert.ok(e instanceof cls, `${errNo}: ${String(e)}`);
     }
@@ -252,13 +256,21 @@ describe('status and refunds', () => {
     for (const [field, running] of [
       ['payment-id', payment.refund({ paymentId: 'R-1001', amount })],
       ['reference', payment.refund({ paymentId: 'R1001', amount, reference: 'RF-1' })],
-      ['currency', payment.refund({ paymentId: 'R1001', amount: { value: 100, currency: 'JPY' } })],
     ] as const) {
       const e = await testTool.rejectionOf(running);
       assert.ok(e instanceof PaymentInvalidError, `${field}: ${String(e)}`);
       assert.equal(e.params['field'], field);
     }
-    assert.equal(api.requests().length, before);
+    // Another currency than the payment's is refused by the base.
+    await assert.rejects(
+      payment.refund({ paymentId: 'R1001', amount: { value: 100, currency: 'JPY' } }),
+      PaymentCurrencyMismatchError,
+    );
+    // Only the status queries of the currency were sent, never a refund.
+    testMatch.same(
+      since(before).map((r) => r.path),
+      ['/odeme/durum-sorgu', '/odeme/durum-sorgu', '/odeme/durum-sorgu'],
+    );
   });
 });
 

@@ -139,8 +139,10 @@ describe('requests', () => {
     api.next.push(paymentOf('tr_3', 'open'));
     testMatch.like(await payment.cancel({ paymentId: 'tr_3' }), { status: 'canceled' });
     const calls = since(before).map((r) => `${r.method} ${r.path}`);
-    assert.equal(calls.length, 9);
+    assert.equal(calls.length, 10);
     testMatch.same(calls, [
+      // A partial capture reads the payment's currency first.
+      'GET /v2/payments/tr_1',
       'POST /v2/payments/tr_1/captures',
       'GET /v2/payments/tr_1',
       'GET /v2/payments/tr_1',
@@ -151,8 +153,8 @@ describe('requests', () => {
       'GET /v2/payments/tr_3',
       'DELETE /v2/payments/tr_3',
     ]);
-    testMatch.same(since(before)[0]?.body, { amount: { currency: 'EUR', value: '9.00' } });
-    testMatch.same(since(before)[3]?.body, {
+    testMatch.same(since(before)[1]?.body, { amount: { currency: 'EUR', value: '9.00' } });
+    testMatch.same(since(before)[4]?.body, {
       amount: { currency: 'EUR', value: '10.50' },
       description: 'damaged bike',
       metadata: { reference: 'RF-1' },

@@ -147,6 +147,7 @@ reason code first, then the status:
 | `HardDeclined`, `SoftDeclined`, `ProcessingFailure`                                              | `PaymentDeclinedError`       |
 | `TransactionAmountExceeded`, `InvalidChargeStatus`, `CurrencyMismatch`, another 4xx              | `PaymentRejectedError`       |
 | `ServiceUnavailable`, 502, 503; Amazon Pay not reached                                           | `PaymentUnavailableError`    |
+| the connection broke after a change was sent (reset, closed before the answer)                   | `PaymentOutcomeUnknownError` |
 | 408, 504; the client's or the call's time limit                                                  | `PaymentTimeoutError`        |
 | `InternalServerError`, another 5xx; an answer without a state or an amount                       | `PaymentProviderError`       |
 

@@ -145,6 +145,7 @@ status:
 | `RESOURCE_LIMIT`; 429                                                                    | `PaymentQuotaError`          |
 | another `VALIDATION`                                                                     | `PaymentRejectedError`       |
 | `SERVICE_AVAILABILITY`; 502, 503; Braintree not reached                                  | `PaymentUnavailableError`    |
+| the connection broke after a change was sent (reset, closed before the answer)           | `PaymentOutcomeUnknownError` |
 | 408, 504; the client's or the call's time limit                                          | `PaymentTimeoutError`        |
 | `INTERNAL`, `NOT_IMPLEMENTED`, `UNSUPPORTED_CLIENT`; another 5xx; an answer without data | `PaymentProviderError`       |
 

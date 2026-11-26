@@ -160,7 +160,9 @@ describe('requests', () => {
     await payment.capture({ paymentId: '77', amount: { value: 900, currency: 'BRL' } });
     testMatch.like(await payment.cancel({ paymentId: '78' }), { status: 'canceled' });
     const refund = await payment.refund({ paymentId: '77' });
-    const [capture, cancel, refunded, read] = api.requests().slice(before);
+    // A partial capture reads the payment's currency first.
+    const [captureRead, capture, cancel, refunded, read] = api.requests().slice(before);
+    assert.equal(captureRead?.method, 'GET');
     assert.equal(capture?.method, 'PUT');
     assert.equal(capture.path, '/v1/payments/77');
     testMatch.same(capture.body, { capture: true, transaction_amount: 9 });

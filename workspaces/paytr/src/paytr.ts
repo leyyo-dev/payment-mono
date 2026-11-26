@@ -10,7 +10,6 @@ import {
   PaymentRejectedError,
   PaymentSetup,
   PaymentTimeoutError,
-  PaymentUnavailableError,
   paymentCurrencyTool,
   type Payment,
   type PaymentAmount,
@@ -24,6 +23,7 @@ import {
   type WireCheckout,
   type WireNotification,
   type WireRefund,
+  type PaymentOperation,
 } from '@leyyo/payment';
 import {
   HttpClient,
@@ -123,6 +123,8 @@ export class PaymentPaytr extends PaymentBase<HttpClient, PaymentPaytrOptions> {
     'partial-refund',
     'verify',
   ];
+  /** PayTR takes no idempotency key; a refund's key is only its `reference_no` when none is given. */
+  override readonly idempotentOperations: readonly PaymentOperation[] = [];
 
   /** The setup of a PayTR connection; `main` without a name. */
   static create(name?: string): PaymentPaytrSetup {
@@ -418,7 +420,7 @@ export class PaymentPaytr extends PaymentBase<HttpClient, PaymentPaytrOptions> {
       return PaymentTimeoutError;
     }
     if (e instanceof HttpClientNetworkError) {
-      return PaymentUnavailableError;
+      return this.classOfNetwork(e);
     }
     if (!(e instanceof BaseError)) {
       return undefined;
