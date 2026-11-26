@@ -116,6 +116,11 @@ const MAX_IP = 39;
  * unique per order. Opening makes no call.
  */
 export class PaymentPaytr extends PaymentBase<HttpClient, PaymentPaytrOptions> {
+  /** PayTR takes the plain text `OK` and nothing else; without it the order stays in progress. */
+  override readonly notificationAnswer = {
+    contentType: 'text/plain; charset=utf-8',
+    body: 'OK',
+  };
   readonly features: readonly PaymentFeature[] = [
     'checkout',
     'get',

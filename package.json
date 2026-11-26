@@ -37,7 +37,8 @@
     "workspaces/paddle",
     "workspaces/iyzico",
     "workspaces/amazonpay",
-    "workspaces/wechatpay"
+    "workspaces/wechatpay",
+    "workspaces/http"
   ],
   "engines": {
     "node": ">=24"

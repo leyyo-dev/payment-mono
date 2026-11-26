@@ -162,6 +162,17 @@ export interface PaymentRefundRequest extends PaymentIdempotent {
 }
 
 /**
+ * The answer a provider requires to a notification it sent, when it takes no other: PayTR's plain
+ * text `OK`. A route of `@PaymentWebhook` (`@leyyo/payment-http`) sends it after the handler ran.
+ */
+export interface PaymentNotificationAnswer {
+  /** The media type of the answer: `text/plain; charset=utf-8`. */
+  readonly contentType: string;
+  /** The answer itself. */
+  readonly body: string;
+}
+
+/**
  * A notification (webhook) as it came: its headers and its body exactly as received, before any
  * JSON parsing; a parsed and printed body no longer matches the signature.
  */

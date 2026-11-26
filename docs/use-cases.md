@@ -132,7 +132,7 @@ nothing; the result is a list of `PaymentEvent`s with the same statuses for ever
 **What it brings.** Nothing of a notification is trusted before it is verified, and the handler
 reads the same event shape whichever provider sent it.
 
-**payment-u35** payment-t109, payment-t110, payment-t250, payment-t51, payment-t201, payment-t178, payment-t179, payment-t215
+**payment-u35** payment-t250, payment-t51, payment-t201, payment-t178, payment-t179, payment-t215
 
 **payment-e278** payment-t251, payment-t189, payment-t166, payment-t263, payment-t264, payment-t138, payment-t216
 

@@ -25,6 +25,7 @@ with a health check, metrics and mapped errors. Decided 2026-11-21.
 | `workspaces/iyzico`      | `@leyyo/payment-iyzico`      | `PaymentIyzico`      | `HttpClient` and its signer (no SDK)           | built |
 | `workspaces/amazonpay`   | `@leyyo/payment-amazonpay`   | `PaymentAmazonpay`   | `HttpClient` and its signer (no SDK)           | built |
 | `workspaces/wechatpay`   | `@leyyo/payment-wechatpay`   | `PaymentWechatpay`   | `HttpClient` and its signer (no SDK)           | built |
+| `workspaces/http`        | `@leyyo/payment-http`        | `@PaymentWebhook`    | `@leyyo/server` (`HttpRequest.rawBody`)        | built |
 
 Alipay+ and the Turkish banks' virtual POS have no package; why is in the decisions below and in
 `docs/todo.md` of leyyo/common-mono.

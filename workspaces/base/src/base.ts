@@ -34,6 +34,7 @@ import type {
   PaymentCheckoutRequest,
   PaymentCreateRequest,
   PaymentNotification,
+  PaymentNotificationAnswer,
   PaymentRefundRequest,
   WireCancel,
   WireCapture,
@@ -232,6 +233,11 @@ export abstract class PaymentBase<
    * only (Razorpay's refunds) lists those. Only the errors of these carry `idempotencyKey`.
    */
   readonly idempotentOperations: readonly PaymentOperation[] = CHANGING;
+  /**
+   * The answer the provider requires to its notifications (PayTR's plain `OK`); `undefined` when
+   * any 2xx will do, so the route answers as it likes.
+   */
+  readonly notificationAnswer: PaymentNotificationAnswer | undefined = undefined;
   private readonly _paymentSettings: PaymentSettings<O, C>;
   private readonly _paymentLibrary: unknown;
   /** The connection's own hooks, from `.hook(...)` of its setup. */

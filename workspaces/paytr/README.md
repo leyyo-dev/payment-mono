@@ -144,9 +144,16 @@ answer PayTR with the plain text `OK` and nothing else, whatever was done; witho
 the order in progress and posts again:
 
 ```ts
-const events = await paytr.verify({ headers: request.headers, body: rawBody });
-reply.type('text/plain').send('OK');
+@Post('/paytr/notifications') @PaymentWebhook('paytr') @Output('string')
+paytrNotified(_input: unknown, ctx?: HandlerContext): Promise<string> {
+  const events = ctx?.get(PAYMENT_EVENTS) ?? []; // verified; the route answers OK (text/plain)
+  ...
+}
 ```
+
+`@PaymentWebhook` of `@leyyo/payment-http` answers `OK` after the handler ran
+(`notificationAnswer` of the driver); elsewhere call `verify` with the raw body and answer `OK`
+yourself.
 
 `hash` is the base64 HMAC-SHA256, keyed with the key, of `merchant_oid`, the salt, `status` and
 `total_amount`; the driver compares it in constant time and refuses a body that is not a form

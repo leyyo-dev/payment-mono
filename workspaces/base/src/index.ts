@@ -29,6 +29,7 @@ export type {
   PaymentIdempotent,
   PaymentItem,
   PaymentNotification,
+  PaymentNotificationAnswer,
   PaymentOrder,
   PaymentRefundRequest,
   WireAmount,

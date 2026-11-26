@@ -140,6 +140,11 @@ trusted before that. A `PaymentEvent` has the `type` of the provider, the ids it
 notification tells them; read the payment with `get` for the rest. Events may come twice: drop
 one whose `id` was seen.
 
+On a route of `@leyyo/server`, `@PaymentWebhook('stripe')` of `@leyyo/payment-http` does it: it
+hands the raw body and the headers to `verify` before anything reads the call and gives the events
+to the handler (`ctx.get(PAYMENT_EVENTS)`). A provider that takes one answer only says so in
+`notificationAnswer` (`PaymentNotificationAnswer`: PayTR's plain `OK`), and the route sends it.
+
 ## Statuses
 
 `PaymentStatus`: `requires-action`, `pending`, `authorized`, `succeeded`, `canceled`, `expired`,
