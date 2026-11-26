@@ -27,7 +27,7 @@
 The base of the Leyyo payment providers: `PaymentBase` and its setup, the pool `payments`, the
 lifecycle, health checks and metrics, the checks of every request, ISO 4217 amounts, idempotency
 keys, the helpers of webhook verification and the error classes. A driver package (`@leyyo/payment-stripe`,
-`@leyyo/payment-adyen`, ...) extends it; `PaymentMemory` and `paymentSuite` are under `/testing`.
+`@leyyo/payment-adyen`, ...) extends it; `PaymentMemory` is under `/testing`, `paymentSuite` under `/testing/suite`.
 
 ```ts
 import { InjectPayment, type PaymentBase } from '@leyyo/payment';
@@ -192,7 +192,8 @@ amount, a currency, an id or a customer. Hooks: `payments.hook(...)` and `.hook(
 ## Testing
 
 ```ts
-import { PaymentMemory, paymentSuite } from '@leyyo/payment/testing';
+import { PaymentMemory } from '@leyyo/payment/testing';
+import { paymentSuite } from '@leyyo/payment/testing/suite'; // loads Vitest
 
 const payment = PaymentMemory.create().configure({}).attach();
 await payment.connect();

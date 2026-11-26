@@ -10,6 +10,8 @@ describe('package', () => {
   test('[payment-t103] loads its testing entry', async () => {
     const testing = await import('@leyyo/payment/testing');
     assert.equal(typeof testing.PaymentMemory.create, 'function');
-    assert.equal(typeof testing.paymentSuite, 'function');
+    assert.equal('paymentSuite' in testing, false, 'the testing entry loads without Vitest');
+    const suite = await import('@leyyo/payment/testing/suite');
+    assert.equal(typeof suite.paymentSuite, 'function');
   });
 });

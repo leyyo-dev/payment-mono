@@ -57,7 +57,7 @@ Alipay+ and the Turkish banks' virtual POS have no package; why is in the decisi
 - `paymentCurrencyTool` (ISO 4217 exponents, decimal text, rescaling) and `paymentWebhookTool`
   (HMAC, constant-time comparison, timestamp tolerance) are what the drivers share.
 - `PaymentMemory` (`prv.6.8`, `prv.6.11`) has every feature and the life of a real payment;
-  `paymentSuite` under `/testing` is the behaviour every driver must pass.
+  `paymentSuite` under `/testing/suite` is the behaviour every driver must pass.
 
 ## Decisions
 

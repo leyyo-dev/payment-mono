@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/payment",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "The base of the Leyyo payment providers: lifecycle, pool, setup, request checks, ISO 4217 amounts, idempotency keys, webhook verification helpers, errors, metrics and a memory provider",
   "keywords": [
     "leyyo",
@@ -33,6 +33,11 @@
       "@leyyo/payment-mono": "./src/testing/index.ts",
       "types": "./dist/testing/index.d.ts",
       "default": "./dist/testing/index.js"
+    },
+    "./testing/suite": {
+      "@leyyo/payment-mono": "./src/testing/suite/index.ts",
+      "types": "./dist/testing/suite/index.d.ts",
+      "default": "./dist/testing/suite/index.js"
     }
   },
   "files": [

@@ -9,7 +9,8 @@ import {
   PaymentSignatureError,
   payments,
 } from '@leyyo/payment';
-import { PaymentMemory, paymentSuite } from '@leyyo/payment/testing';
+import { PaymentMemory } from '@leyyo/payment/testing';
+import { paymentSuite } from '@leyyo/payment/testing/suite';
 
 const ORDER = {
   amount: { value: 1050, currency: 'EUR' },

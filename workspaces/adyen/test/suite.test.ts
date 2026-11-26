@@ -1,5 +1,5 @@
 import { PaymentAdyen } from '@leyyo/payment-adyen';
-import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment/testing';
+import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment/testing/suite';
 import { attachFetch, useFakeApi, type FakeAnswer } from './fake-api.ts';
 import { answerOf, CARD, errorOf, KEYS, notificationOf } from './adyen-api.ts';
 

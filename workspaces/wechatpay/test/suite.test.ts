@@ -1,5 +1,5 @@
 import { PaymentWechatpay } from '@leyyo/payment-wechatpay';
-import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment/testing';
+import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment/testing/suite';
 import { attachFetch, useFakeApi, type FakeAnswer } from './fake-api.ts';
 import { answerOf, errorOf, KEYS, notificationOf } from './wechatpay-api.ts';
 

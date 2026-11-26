@@ -1,5 +1,5 @@
 import { PaymentBraintree } from '@leyyo/payment-braintree';
-import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment/testing';
+import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment/testing/suite';
 import { attachFetch, useFakeApi, type FakeAnswer } from './fake-api.ts';
 import { answerOf, errorOf, KEYS, TRANSACTION_ID } from './braintree-api.ts';
 
