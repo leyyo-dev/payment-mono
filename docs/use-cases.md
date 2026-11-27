@@ -348,5 +348,8 @@ PaymentCraftgate.configure(PAYMENT_CRAFTGATE_CONFIG); // PAYMENT_CRAFTGATE_EAGER
 - A provider that a process never calls makes no client and delays no start.
 - A wrong config still stops the start; only the open waits.
 - One key opens every provider at start for a deploy that wants them all checked there.
+- The memory connection of the tests (`PaymentMemory`) opens at start, as it loads nothing: a test
+  reads its `native` right after the start. `eager: false` or `PAYMENT_EAGER=false` leaves it for
+  its first operation, to test the lazy path.
 
-**payment-u311** payment-t307, payment-t308, payment-t309, payment-t310
+**payment-u311** payment-t307, payment-t308, payment-t309, payment-t310, payment-t312

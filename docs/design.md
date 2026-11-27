@@ -61,7 +61,8 @@ Alipay+ and the Turkish banks' virtual POS have no package; why is in the decisi
   `payment_operation_duration_seconds{connection, op, outcome}`.
 - `paymentCurrencyTool` (ISO 4217 exponents, decimal text, rescaling) and the HMAC helpers `webhookHmac` of `@leyyo/webhook-signature`
   (HMAC, constant-time comparison, timestamp tolerance) are what the drivers share.
-- `PaymentMemory` (`prv.6.8`, `prv.6.11`) has every feature and the life of a real payment;
+- `PaymentMemory` (`prv.6.8`, `prv.6.11`) has every feature and the life of a real payment, and
+  opens at start unless `eager: false`;
   `paymentSuite` under `/testing/suite` is the behaviour every driver must pass.
 
 ## Decisions
@@ -280,6 +281,7 @@ webhook setup, its errors, the documents it relied on and its live test. In shor
     open (a Stripe key that is not `sk_` or `rk_`) show on that first operation. Its health check
     is `UP` with `{ connection: 'idle' }` until then. `eager` (`.configure({ eager: true })`,
     `PAYMENT_<DRIVER>_EAGER`) opens it at bootstrap, and `PAYMENT_EAGER` sets it for every payment
-    connection, over both. A payment connection is outbound (`static direction = 'outbound'`):
+    connection, over both; `PaymentMemory` is eager unless told otherwise (`static defaultEager`),
+    as it loads nothing. A payment connection is outbound (`static direction = 'outbound'`):
     notifications come through the HTTP server, so there is no listener key, and an inbound user
     on it is `leyyo.core.connections.inbound-on-outbound`.

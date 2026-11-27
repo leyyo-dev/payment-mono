@@ -70,7 +70,9 @@ the packages so far write their FQNs as text (`leyyo.payment.PaymentInvalidError
 - Test runs are quiet: test workers write nothing to stdout (`vitest.setup.ts`).
 - The base ships `PaymentMemory` (`prv.6.8`, `prv.6.11`) under its `/testing` export and `paymentSuite`
   under `/testing/suite`; the contract of the area runs through `PaymentMemory` (`dataSourceContractSuite` of
-  `@leyyo/test`). Every driver runs `paymentSuite` against a fake of its provider on a local HTTP
+  `@leyyo/test`). `PaymentMemory` sets `static defaultEager = true` (`false` on `PaymentBase`), so
+  it opens at start when neither `eager` nor `PAYMENT_EAGER` says otherwise; a driver that opens
+  something real keeps `false`. Every driver runs `paymentSuite` against a fake of its provider on a local HTTP
   server (`vitestKit.useHttpServer` of `@leyyo/test`, `test/fake-api.ts`), giving the fields it
   refuses in `refuses`, a signed `notification` (with the provider's documented example signature
   in its own tests where one is published) and, where they apply, `tampered`, `reference` and

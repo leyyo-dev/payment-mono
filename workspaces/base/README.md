@@ -232,8 +232,15 @@ connection opens at bootstrap instead, and a required one that fails stops the s
 | `PAYMENT_<DRIVER>_EAGER=true`   | the connection (`PAYMENT_STRIPE_EU_EAGER`)  |
 | `PAYMENT_EAGER=true` or `false` | every payment connection; wins over the two |
 
+`PaymentMemory` of `@leyyo/payment/testing` is eager by default: it loads nothing and opens
+nothing real, so a test reads its `native` right after the start. `.configure({ eager: false })`
+leaves it for its first operation, and `PAYMENT_EAGER=false` still wins over both. A driver sets
+this in `static defaultEager` (`false` on `PaymentBase`, `true` on `PaymentMemory`); a
+connection's own `eager` wins over it.
+
 `PaymentConfig` (`PAYMENT_CONFIG`) is the config of `PAYMENT_EAGER`. `await connection.connect()`
-opens one by hand. `.native` before the open throws `leyyo.payment.not-open`. A payment connection
+opens one by hand. `.native` before the open throws `leyyo.payment.not-open`, also on
+`PaymentMemory` left lazy. A payment connection
 is outbound (`PaymentBase.direction`, `'outbound'`): it only makes calls, notifications come in
 through the HTTP server, and an inbound user mounted on it is
 `leyyo.core.connections.inbound-on-outbound`. After shutdown an operation fails with
@@ -254,7 +261,7 @@ import { PaymentMemory } from '@leyyo/payment/testing';
 import { paymentSuite } from '@leyyo/payment/testing/suite'; // loads Vitest
 
 const payment = PaymentMemory.create().configure({}).attach();
-await payment.connect();
+// open at start (PaymentHost); without the lifecycle the first operation opens it
 const checkout = await payment.checkout({
   amount: { value: 1050, currency: 'EUR' },
   reference: 'R-1',
