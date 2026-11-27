@@ -134,7 +134,8 @@ const HOUR_MS = 60 * 60 * 1000;
  * The behaviour every payment driver must have: `paymentSuite(3, async () => ({ payment, ... }))`.
  * It runs every operation the driver lists in `features` with every field it takes; refuses an
  * invalid request before the driver; refuses the operations the driver lacks; maps the library's
- * errors (with `failNext`); verifies a notification and refuses a tampered one; and fails an
+ * errors (with `failNext`); verifies a notification (also with its body as a plain `Uint8Array`)
+ * and refuses a tampered one; and fails an
  * operation after `close`.
  */
 export function paymentSuite(_file: number, create: PaymentSuiteFactory): void {
@@ -462,6 +463,24 @@ export function paymentSuite(_file: number, create: PaymentSuiteFactory): void {
       await assert.rejects(payment.verify(changed), PaymentSignatureError);
       const { body } = notification();
       await assert.rejects(payment.verify({ body, headers: {} }), PaymentSignatureError);
+    });
+
+    test(`[payment-t306] verifies a body given as a plain Uint8Array, not a Buffer`, async (context) => {
+      const { payment, notification } = opened();
+      if (!has('verify') || notification === undefined) {
+        context.skip();
+        return;
+      }
+      const valid = notification();
+      const bytes =
+        typeof valid.body === 'string'
+          ? new TextEncoder().encode(valid.body)
+          : Uint8Array.from(valid.body);
+      assert.equal(Buffer.isBuffer(bytes), false);
+      const events = await payment.verify({ ...valid, body: bytes });
+      for (const event of events) {
+        assert.equal(typeof event.type, 'string');
+      }
     });
   });
 

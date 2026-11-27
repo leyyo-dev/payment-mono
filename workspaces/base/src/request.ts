@@ -271,5 +271,5 @@ export interface WireNotification {
   /** The body as UTF-8 text. */
   readonly text: string;
   /** The body as bytes, as it came. */
-  readonly bytes: Buffer;
+  readonly bytes: Uint8Array;
 }
