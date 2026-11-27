@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import {
   BaseError,
+  config,
+  type ConnectionDirection,
   connections,
   DeveloperError,
   logger,
@@ -26,6 +28,7 @@ import { PaymentTimeoutError } from './payment-timeout.error.ts';
 import { PaymentUnavailableError } from './payment-unavailable.error.ts';
 import { PaymentUnsupportedError } from './payment-unsupported.error.ts';
 import type { PaymentFeature } from './payment-feature.ts';
+import { PaymentConfig } from './config/payment.config.ts';
 import { paymentHooks, type PaymentHook } from './hooks.ts';
 import { paymentMetrics, type PaymentOperation, type PaymentOutcome } from './metrics.ts';
 import type {
@@ -152,6 +155,12 @@ export interface PaymentOptions {
    * `PAYMENT_WEBHOOK_TOLERANCE_MS` when missing. Only for providers that sign a timestamp.
    */
   readonly webhookToleranceMs?: number | undefined;
+  /**
+   * Whether the connection opens at start. Off by default: it opens on its first operation (or
+   * `verify` of a notification), so its client is made only then, and a wrong secret shows there.
+   * Its config is still read and checked at start. `PAYMENT_EAGER` wins over it.
+   */
+  readonly eager?: boolean | undefined;
 }
 
 /**
@@ -169,6 +178,11 @@ export interface PaymentBaseLeyyo<O> {
   options(): O;
   /** What `.native(...)` gave the driver; `undefined` without it. */
   readonly library: unknown;
+  /**
+   * Whether the connection opens at start: `PAYMENT_EAGER`, else its own `eager`. Reads its
+   * options (after the config load).
+   */
+  isEager(): boolean;
 }
 
 const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
@@ -189,7 +203,8 @@ const NEEDS: Readonly<Record<PaymentOperation, PaymentFeature>> = {
  * checks its request and turns it into a wire form before the driver gets it, so every driver gets
  * the same input and no invalid request reaches a provider; the base gives every driver the same
  * setup, lifecycle, health check, call limit, idempotency key, metrics and error mapping. The
- * lifecycle opens it at bootstrap and closes it at shutdown.
+ * lifecycle reads its config at bootstrap and opens it on its first operation (at bootstrap when
+ * it is eager), and closes it at shutdown.
  *
  * The platform never takes a card number: a payment is made on the provider's hosted page
  * (`checkout`) or with a token its browser component made (`create` with `paymentMethod`).
@@ -219,6 +234,14 @@ export abstract class PaymentBase<
     const setup = this.create(name);
     return { configure: (value) => setup.configure(value) };
   }
+
+  /**
+   * What the driver does with its provider: `outbound`, it only makes calls (a notification comes
+   * in through the HTTP server, never through the connection). An inbound user mounted on it is a
+   * developer error at start. Read by `PaymentHost` to decide when the connection opens
+   * (`connections.start` of `@leyyo/core`).
+   */
+  static direction: ConnectionDirection = 'outbound';
 
   /** The name of the connection, unique among the payment connections of the process. */
   readonly name: string;
@@ -286,7 +309,11 @@ export abstract class PaymentBase<
    * @internal
    */
   get $leyyo(): PaymentBaseLeyyo<O> {
-    this._paymentLeyyo ??= { options: () => this.resolved(), library: this._paymentLibrary };
+    this._paymentLeyyo ??= {
+      options: () => this.resolved(),
+      library: this._paymentLibrary,
+      isEager: () => this._paymentAreaSettings()?.eager ?? this.resolved().eager === true,
+    };
     return this._paymentLeyyo;
   }
 
@@ -302,12 +329,17 @@ export abstract class PaymentBase<
         'The native client exists once the connection is open',
         {
           connection: this.name,
-          hint: 'The client of the library is made when the connection opens: at bootstrap, or by connect().',
-          fix: 'Read native after the application started (in a handler or an @OnReady hook), or await connection.connect() first.',
+          hint: 'The client of the library is made when the connection opens: on its first operation, at bootstrap when it is eager, or by connect().',
+          fix: 'Await connection.connect() before reading native, read it after an operation, or open the connection at start with .configure({ eager: true }) (PAYMENT_EAGER=true).',
         },
       );
     }
     return this._paymentNative;
+  }
+
+  /** What the driver does with its provider: the `static direction` of its class. */
+  get direction(): ConnectionDirection {
+    return (this.constructor as { direction?: ConnectionDirection }).direction ?? 'outbound';
   }
 
   /** Whether the connection is open. */
@@ -461,8 +493,9 @@ export abstract class PaymentBase<
   }
 
   /**
-   * Opens the connection; the lifecycle calls it at bootstrap, after the config is loaded. Does
-   * nothing when it is open; a call while one opens waits for that one.
+   * Opens the connection: its first operation does (through `connections` of `@leyyo/core`), or
+   * `PaymentHost` at bootstrap for an eager one, after the config is loaded. Does nothing when it
+   * is open; a call while one opens waits for that one.
    * @throws {PaymentUnavailableError} and the other error classes, mapped from the library's error.
    */
   async connect(): Promise<void> {
@@ -685,7 +718,11 @@ export abstract class PaymentBase<
     return Promise.resolve(native).then(() => undefined);
   }
 
-  /** Creates the client of the library; reads the options. */
+  /**
+   * Creates the client of the library; reads the options. A driver with a library loads it here
+   * (`await import(...)`, types with `import type`), so an application whose connection never
+   * opens never loads it.
+   */
   protected abstract open(): Promise<N>;
   /** Closes the client of the library. */
   protected abstract disconnect(native: N): Promise<void>;
@@ -776,6 +813,11 @@ export abstract class PaymentBase<
   ): R & { readonly idempotencyKey: string } {
     const given = (request as Partial<R>).idempotencyKey;
     return { ...request, idempotencyKey: given ?? randomUUID() };
+  }
+
+  /** `PAYMENT_EAGER`, once the config is loaded. */
+  private _paymentAreaSettings(): PaymentConfig | undefined {
+    return config.isLoaded ? config.get(PaymentConfig) : undefined;
   }
 
   /** Opens the client and reports it; the work of one `connect`, however many wait for it. */
@@ -883,6 +925,10 @@ export abstract class PaymentBase<
     const startedAt = performance.now();
     try {
       this._paymentAssertFeature(NEEDS[op], op);
+      // A connection left for its first use opens here; concurrent first calls share one open.
+      if (connection !== undefined && !this.isConnected) {
+        await connection.ensureOpen();
+      }
       const native = this.getOpenNative(op);
       const result = await this._paymentWithin(op, (signal) => work(signal, native));
       paymentMetrics.measured(this.name, op, 'ok', (performance.now() - startedAt) / 1000);

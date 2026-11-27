@@ -11,6 +11,7 @@ export {
   type PaymentOptions,
   type PaymentSettings,
 } from './base.ts';
+export { PAYMENT_CONFIG, PaymentConfig } from './config/payment.config.ts';
 export type {
   Payment,
   PaymentAction,

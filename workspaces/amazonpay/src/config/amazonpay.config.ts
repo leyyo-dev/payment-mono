@@ -55,4 +55,9 @@ export class PaymentAmazonpayConfig implements PaymentAmazonpayOptions {
   @Field('leyyo.core.PlainText | undefined') @Sealed() baseUrl: string | undefined;
   /** `PAYMENT_AMAZONPAY_CALL_TIMEOUT_MS`: how long one call may take; 1 minute when missing, `0` for no limit. */
   @Field('leyyo.core.Integer | undefined') callTimeoutMs: number | undefined;
+  /**
+   * `PAYMENT_AMAZONPAY_EAGER`: the connection opens at start; off when missing (it opens on its first
+   * operation). `PAYMENT_EAGER` wins over it.
+   */
+  @Field('boolean | undefined') eager: boolean | undefined;
 }

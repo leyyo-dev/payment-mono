@@ -37,4 +37,9 @@ export class PaymentStripeConfig implements PaymentStripeOptions {
   @Field('leyyo.core.Integer | undefined') callTimeoutMs: number | undefined;
   /** `PAYMENT_STRIPE_WEBHOOK_TOLERANCE_MS`: how old a signed notification may be; 5 minutes when missing. */
   @Field('leyyo.core.Integer | undefined') webhookToleranceMs: number | undefined;
+  /**
+   * `PAYMENT_STRIPE_EAGER`: the connection opens at start; off when missing (it opens on its first
+   * operation). `PAYMENT_EAGER` wins over it.
+   */
+  @Field('boolean | undefined') eager: boolean | undefined;
 }
