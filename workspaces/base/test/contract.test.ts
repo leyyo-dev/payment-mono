@@ -22,10 +22,7 @@ dataSourceContractSuite<PaymentBase>(9, {
   area: 'payment',
   tech: 'memory',
   pool: payments,
-  // The contract opens every connection at bootstrap: eager, as before payment connections opened
-  // on their first operation (dsr.3.8); the lazy open is covered by payment-t307 and the tests
-  // after it.
-  setup: (name) => PaymentMemory.create(name).configure({ eager: true }),
+  setup: (name) => PaymentMemory.create(name).configure({}),
   bare: (name) => PaymentMemory.create(name),
   host: () => new PaymentHost(),
   operate: (connection) => connection.checkout(CHECKOUT),

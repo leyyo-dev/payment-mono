@@ -60,6 +60,9 @@ export class PaymentMemorySetup extends PaymentSetup<PaymentMemory, PaymentMemor
  * config: `.configure(...)` takes only options (`leyyo.payment.no-config` otherwise).
  */
 export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>> {
+  /** Opens at start unless `eager: false` (or the area's `_EAGER` key) says otherwise. */
+  static override defaultEager = true;
+
   readonly features: readonly PaymentFeature[] = [
     'create',
     'checkout',

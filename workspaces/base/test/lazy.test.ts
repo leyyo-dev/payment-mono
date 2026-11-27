@@ -58,7 +58,7 @@ describe('payment connections opened on their first operation', () => {
   test('[payment-t307] a connection stays closed at start, healthy, and opens on its first operation, once for concurrent ones', async () => {
     config.load({ sources: [testTool.source()] });
     const infra = testTool.infra();
-    const main = PaymentMemory.create().configure({}).attach();
+    const main = PaymentMemory.create().configure({ eager: false }).attach();
     const host = new PaymentHost();
     await host.connect();
     try {
@@ -95,7 +95,7 @@ describe('payment connections opened on their first operation', () => {
     config.load({ sources: [testTool.source({ PAYMENT_LAZY_MEMORY_EAGER: 'true' })] });
     const byOption = PaymentMemory.create('by-option').configure({ eager: true }).attach();
     const byKey = LazyMemory.createLazy().configure(LazyMemoryConfig).attach();
-    const lazy = PaymentMemory.create('lazy').configure({}).attach();
+    const lazy = PaymentMemory.create('lazy').configure({ eager: false }).attach();
     let host = new PaymentHost();
     await host.connect();
     testMatch.same(
@@ -115,7 +115,7 @@ describe('payment connections opened on their first operation', () => {
     await reset();
 
     config.load({ sources: [testTool.source({ PAYMENT_EAGER: 'true' })] });
-    const forced = PaymentMemory.create().configure({}).attach();
+    const forced = PaymentMemory.create().configure({ eager: false }).attach();
     host = new PaymentHost();
     await host.connect();
     assert.equal(forced.isConnected, true);
@@ -124,7 +124,7 @@ describe('payment connections opened on their first operation', () => {
 
   test('[payment-t310] a payment connection is outbound: no inbound user, no native before its first use, no open after shutdown', async () => {
     config.load({ sources: [testTool.source()] });
-    const main = PaymentMemory.create().configure({}).attach();
+    const main = PaymentMemory.create().configure({ eager: false }).attach();
     assert.equal(main.direction, 'outbound');
     const host = new PaymentHost();
     await host.connect();
@@ -145,5 +145,33 @@ describe('payment connections opened on their first operation', () => {
     // Its area is stopped at shutdown: a late operation never opens it again.
     await assert.rejects(main.checkout(CHECKOUT), PaymentUnavailableError);
     assert.equal(main.isConnected, false);
+  });
+
+  test('[payment-t312] a memory connection opens at start, so its native reads at once; eager: false or PAYMENT_EAGER=false leave it for its first use', async () => {
+    config.load({ sources: [testTool.source()] });
+    const memory = PaymentMemory.create('memory').configure({}).attach();
+    const lazy = PaymentMemory.create('lazy').configure({ eager: false }).attach();
+    assert.equal(memory.$leyyo.isEager(), true);
+    assert.equal(lazy.$leyyo.isEager(), false);
+    const host = new PaymentHost();
+    await host.connect();
+    try {
+      assert.equal(memory.isConnected, true);
+      assert.equal(connections.find('payment', 'memory')?.isIdle, false);
+      assert.equal(memory.native.size, 0);
+      assert.equal(lazy.isConnected, false);
+      assert.equal(
+        testTool.codeOf(() => lazy.native),
+        'leyyo.payment.not-open',
+      );
+    } finally {
+      await host.close();
+    }
+    await reset();
+
+    // The area's key still wins over the default of the memory driver.
+    config.load({ sources: [testTool.source({ PAYMENT_EAGER: 'false' })] });
+    const held = PaymentMemory.create('held').configure({}).attach();
+    assert.equal(held.$leyyo.isEager(), false);
   });
 });

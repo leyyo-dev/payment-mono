@@ -156,9 +156,10 @@ export interface PaymentOptions {
    */
   readonly webhookToleranceMs?: number | undefined;
   /**
-   * Whether the connection opens at start. Off by default: it opens on its first operation (or
-   * `verify` of a notification), so its client is made only then, and a wrong secret shows there.
-   * Its config is still read and checked at start. `PAYMENT_EAGER` wins over it.
+   * Whether the connection opens at start. Off by default (on for the memory driver): it opens on
+   * its first operation (or `verify` of a notification), so its client is made only then, and a
+   * wrong secret shows there. Its config is still read and checked at start. `PAYMENT_EAGER` wins
+   * over it.
    */
   readonly eager?: boolean | undefined;
 }
@@ -243,6 +244,14 @@ export abstract class PaymentBase<
    */
   static direction: ConnectionDirection = 'outbound';
 
+  /**
+   * Whether a connection of the driver opens at start when neither its own `eager` (option or
+   * key) nor the area's `_EAGER` key says: off, so it opens on its first use. A memory driver
+   * says `true`: it loads no library and opens nothing real, so its `native` reads right after
+   * the start; `eager: false` still makes it open on its first use.
+   */
+  static defaultEager = false;
+
   /** The name of the connection, unique among the payment connections of the process. */
   readonly name: string;
   /** The driver, e.g. `stripe`. */
@@ -312,7 +321,10 @@ export abstract class PaymentBase<
     this._paymentLeyyo ??= {
       options: () => this.resolved(),
       library: this._paymentLibrary,
-      isEager: () => this._paymentAreaSettings()?.eager ?? this.resolved().eager === true,
+      isEager: () =>
+        this._paymentAreaSettings()?.eager ??
+        (this.resolved().eager ?? (this.constructor as { defaultEager?: boolean }).defaultEager) ===
+          true,
     };
     return this._paymentLeyyo;
   }
