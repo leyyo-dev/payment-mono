@@ -51,14 +51,15 @@ FetchProvider.create().client({ timeoutMs: 30_000 }).attach();
 PaymentPaypal.configure(PAYMENT_PAYPAL_CONFIG); // `main`, PAYMENT_PAYPAL_*
 ```
 
-| Option                | `PAYMENT_PAYPAL_*`      | Default                    | What it is                                                  |
-| --------------------- | ----------------------- | -------------------------- | ----------------------------------------------------------- |
-| `clientId`            | `CLIENT_ID`             | required                   | the client id of the REST app                               |
-| `clientSecret`        | `CLIENT_SECRET`         | required                   | the secret of the REST app                                  |
-| `webhookId`           | `WEBHOOK_ID`            | none                       | the id of the app's webhook; `verify` needs it              |
-| `shouldVerifyOffline` | `SHOULD_VERIFY_OFFLINE` | off                        | `verify` checks with PayPal's certificate, without the API  |
-| `baseUrl`             | `BASE_URL`              | `https://api-m.paypal.com` | the API; `https://api-m.sandbox.paypal.com` for the sandbox |
-| `callTimeoutMs`       | `CALL_TIMEOUT_MS`       | 1 minute                   | one call; also the client's limit; `0` for none             |
+| Option                | `PAYMENT_PAYPAL_*`      | Default                    | What it is                                                                             |
+| --------------------- | ----------------------- | -------------------------- | -------------------------------------------------------------------------------------- |
+| `clientId`            | `CLIENT_ID`             | required                   | the client id of the REST app                                                          |
+| `clientSecret`        | `CLIENT_SECRET`         | required                   | the secret of the REST app                                                             |
+| `webhookId`           | `WEBHOOK_ID`            | none                       | the id of the app's webhook; `verify` needs it                                         |
+| `shouldVerifyOffline` | `SHOULD_VERIFY_OFFLINE` | off                        | `verify` checks with PayPal's certificate, without the API                             |
+| `baseUrl`             | `BASE_URL`              | `https://api-m.paypal.com` | the API; `https://api-m.sandbox.paypal.com` for the sandbox                            |
+| `callTimeoutMs`       | `CALL_TIMEOUT_MS`       | 1 minute                   | one call; also the client's limit; `0` for none                                        |
+| `eager`               | `EAGER`                 | off                        | open the connection at start, not on its first operation; `PAYMENT_EAGER` wins over it |
 
 All but `callTimeoutMs` are sealed; `clientSecret` is `@Secret()`. An empty client id or secret
 stops the connect (`leyyo.payment.paypal.missing-credentials`); `verify` without `webhookId` is

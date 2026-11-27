@@ -49,15 +49,16 @@ FetchProvider.create().client({ timeoutMs: 30_000 }).attach();
 PaymentBraintree.configure(PAYMENT_BRAINTREE_CONFIG); // `main`, PAYMENT_BRAINTREE_*
 ```
 
-| Option              | `PAYMENT_BRAINTREE_*` | Default                              | What it is                                                            |
-| ------------------- | --------------------- | ------------------------------------ | --------------------------------------------------------------------- |
-| `publicKey`         | `PUBLIC_KEY`          | required                             | the public key of the API key pair, the user of Basic                 |
-| `privateKey`        | `PRIVATE_KEY`         | required                             | the private key of the pair                                           |
-| `currency`          | `CURRENCY`            | required                             | the ISO 4217 currency of the merchant account                         |
-| `merchantAccountId` | `MERCHANT_ACCOUNT_ID` | the gateway's default                | the merchant account of the transactions                              |
-| `apiVersion`        | `API_VERSION`         | `2019-01-01`                         | `Braintree-Version` of every request                                  |
-| `baseUrl`           | `BASE_URL`            | `https://payments.braintree-api.com` | the API; `https://payments.sandbox.braintree-api.com` for the sandbox |
-| `callTimeoutMs`     | `CALL_TIMEOUT_MS`     | 1 minute                             | one call; also the client's limit; `0` for none                       |
+| Option              | `PAYMENT_BRAINTREE_*` | Default                              | What it is                                                                             |
+| ------------------- | --------------------- | ------------------------------------ | -------------------------------------------------------------------------------------- |
+| `publicKey`         | `PUBLIC_KEY`          | required                             | the public key of the API key pair, the user of Basic                                  |
+| `privateKey`        | `PRIVATE_KEY`         | required                             | the private key of the pair                                                            |
+| `currency`          | `CURRENCY`            | required                             | the ISO 4217 currency of the merchant account                                          |
+| `merchantAccountId` | `MERCHANT_ACCOUNT_ID` | the gateway's default                | the merchant account of the transactions                                               |
+| `apiVersion`        | `API_VERSION`         | `2019-01-01`                         | `Braintree-Version` of every request                                                   |
+| `baseUrl`           | `BASE_URL`            | `https://payments.braintree-api.com` | the API; `https://payments.sandbox.braintree-api.com` for the sandbox                  |
+| `callTimeoutMs`     | `CALL_TIMEOUT_MS`     | 1 minute                             | one call; also the client's limit; `0` for none                                        |
+| `eager`             | `EAGER`               | off                                  | open the connection at start, not on its first operation; `PAYMENT_EAGER` wins over it |
 
 All but `callTimeoutMs` are sealed; `privateKey` is `@Secret()`. A missing key stops the connect
 (`leyyo.payment.braintree.missing-keys`), as does a currency that is no ISO 4217 code

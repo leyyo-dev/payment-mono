@@ -24,7 +24,8 @@ the packages so far write their FQNs as text (`leyyo.payment.PaymentInvalidError
   extends `PaymentBase`, its setup `PaymentSetup` (`.configure(...)`, `.native(...)`,
   `.optional()`, `.hook(...)`, `.attach()`); its config `Payment{Driver}Config`
   (`PAYMENT_{DRIVER}_*`) is on demand, its credentials and addresses sealed, its secrets
-  `@Secret()`, its booleans `'boolean | undefined'`. A driver reads its options when it opens,
+  `@Secret()`, its booleans `'boolean | undefined'`, and it has `eager` (`PAYMENT_{DRIVER}_EAGER`).
+  A driver reads its options when it opens (on its first operation, or at start when it is eager),
   never in its constructor.
 - The base checks and normalizes every request (`WireCreate`, `WireCheckout`, `WireCapture`,
   `WireCancel`, `WireRefund`, `WireNotification`) before a driver sees it; a driver never checks a

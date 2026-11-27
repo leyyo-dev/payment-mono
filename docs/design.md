@@ -2,7 +2,8 @@
 
 Payment providers of the Leyyo platform: the APIs of payment gateways, in the same shape as the
 other leyyo data-source repos (`dsr`) and as leyyo/email-mono and leyyo/sms-mono: a named
-connection set up with `.configure(...)`, opened and closed by the lifecycle, in a pool and in DI,
+connection set up with `.configure(...)`, opened on its first operation (at start when it is
+eager) and closed by the lifecycle, in a pool and in DI,
 with a health check, metrics and mapped errors. Decided 2026-11-21.
 
 ## Packages
@@ -43,9 +44,10 @@ Alipay+ and the Turkish banks' virtual POS have no package; why is in the decisi
   `verifyNotification`), plus `open`, `disconnect`, `errorClassOf` and optionally `pingServer`. An
   operation outside `features` fails with `PaymentUnsupportedError` (501) before any call; a
   feature listed without its method is `leyyo.payment.missing-operation`.
-- The options every driver shares: `connectTimeoutMs`, `callTimeoutMs` (1 minute, `0` off) and
-  `webhookToleranceMs` (5 minutes). There is no config class in the base; each driver has its own
-  (`PAYMENT_{DRIVER}_*`).
+- The options every driver shares: `connectTimeoutMs`, `callTimeoutMs` (1 minute, `0` off),
+  `webhookToleranceMs` (5 minutes) and `eager` (off). Each driver has its own config class
+  (`PAYMENT_{DRIVER}_*`); the base has `PaymentConfig` (`PAYMENT_CONFIG`) for the area's one key,
+  `PAYMENT_EAGER`, which wins over a connection's `eager`.
 - Errors, one class each: `PaymentUnavailableError` (503, the only one that marks an optional
   connection down), `PaymentAuthenticationError` (500), `PaymentQuotaError` (429),
   `PaymentTimeoutError` (504), `PaymentOutcomeUnknownError` (502), `PaymentInvalidError` (400),
@@ -269,3 +271,15 @@ webhook setup, its errors, the documents it relied on and its live test. In shor
     else; a refused connection, a DNS failure or a connection not made in time stays unavailable,
     and so does a read. Every HTTP driver maps `HttpClientNetworkError` through `classOfNetwork`.
     A timeout keeps its own class (`PaymentTimeoutError`), which says the same of the work.
+
+19. **A connection opens on its first operation** (2026-11-27, `dsr.3.8`): `PaymentHost` reads and
+    checks the config of every connection at bootstrap, so a wrong value still stops the start,
+    but makes its client only on its first operation (`verify` from the webhook route included),
+    through `connections` of `@leyyo/core`; concurrent first operations share one open. A
+    connection that never takes a payment costs nothing at start, and a driver's own checks at
+    open (a Stripe key that is not `sk_` or `rk_`) show on that first operation. Its health check
+    is `UP` with `{ connection: 'idle' }` until then. `eager` (`.configure({ eager: true })`,
+    `PAYMENT_<DRIVER>_EAGER`) opens it at bootstrap, and `PAYMENT_EAGER` sets it for every payment
+    connection, over both. A payment connection is outbound (`static direction = 'outbound'`):
+    notifications come through the HTTP server, so there is no listener key, and an inbound user
+    on it is `leyyo.core.connections.inbound-on-outbound`.

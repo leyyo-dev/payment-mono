@@ -167,6 +167,7 @@ Every driver's options extend `PaymentOptions`:
 | `callTimeoutMs`      | 1 minute     | how long one operation may take; `0` for no limit            |
 | `connectTimeoutMs`   | the driver's | how long opening may take (only drivers that call at open)   |
 | `webhookToleranceMs` | 5 minutes    | how far a signed timestamp of a notification may be from now |
+| `eager`              | off          | open the connection at start, not on its first operation     |
 
 ## Errors
 
@@ -215,12 +216,36 @@ answers it without a call (Braintree's merchant account, WeChat Pay's CNY); a dr
 ## Lifecycle, health, metrics, hooks
 
 Connections are named (`main` by default; `PaymentStripe.named('eu')` reads `PAYMENT_STRIPE_EU_*`),
-kept in `payments` (`payments.get('eu')`, `@InjectPayment('eu')`), opened at bootstrap and closed at
-shutdown by `PaymentHost`; `.optional()` lets the application start without one. Each gets a
-non-critical health check `payment-<name>`. Metrics: `payment_operations_total{connection, op,
-outcome}` and `payment_operation_duration_seconds{connection, op, outcome}`, never labelled by an
-amount, a currency, an id or a customer. Hooks: `payments.hook(...)` and `.hook(...)` of a setup get
-`payment.opened` and `payment.closed`.
+kept in `payments` (`payments.get('eu')`, `@InjectPayment('eu')`) and closed at shutdown by
+`PaymentHost`; `.optional()` lets the application start without one.
+
+At bootstrap `PaymentHost` reads and checks the config of every connection, so a missing or wrong
+value stops the start whether the connection opens then or later. A connection opens (makes its
+client) on its first operation, `verify` of a notification from `@PaymentWebhook` included;
+concurrent first operations share one open, and the first one waits for it. What a driver checks
+when it opens (Stripe's `sk_` or `rk_` key, PayPal's client id and secret) shows on that operation. An eager
+connection opens at bootstrap instead, and a required one that fails stops the start:
+
+| How                             | Scope                                       |
+| ------------------------------- | ------------------------------------------- |
+| `.configure({ eager: true })`   | the connection                              |
+| `PAYMENT_<DRIVER>_EAGER=true`   | the connection (`PAYMENT_STRIPE_EU_EAGER`)  |
+| `PAYMENT_EAGER=true` or `false` | every payment connection; wins over the two |
+
+`PaymentConfig` (`PAYMENT_CONFIG`) is the config of `PAYMENT_EAGER`. `await connection.connect()`
+opens one by hand. `.native` before the open throws `leyyo.payment.not-open`. A payment connection
+is outbound (`PaymentBase.direction`, `'outbound'`): it only makes calls, notifications come in
+through the HTTP server, and an inbound user mounted on it is
+`leyyo.core.connections.inbound-on-outbound`. After shutdown an operation fails with
+`PaymentUnavailableError` and never opens it again.
+
+Each connection gets a non-critical health check `payment-<name>`: `UP` with
+`{ connection: 'idle' }` until it opens, then the driver's `ping`. Metrics:
+`payment_operations_total{connection, op, outcome}` and
+`payment_operation_duration_seconds{connection, op, outcome}`, never labelled by an amount, a
+currency, an id or a customer. Hooks: `payments.hook(...)` and `.hook(...)` of a setup get
+`payment.opened` (on the open, so on the first operation of a connection that is not eager) and
+`payment.closed`.
 
 ## Testing
 

@@ -49,15 +49,16 @@ FetchProvider.create().client({ timeoutMs: 30_000 }).attach();
 PaymentCheckoutcom.configure(PAYMENT_CHECKOUTCOM_CONFIG); // `main`, PAYMENT_CHECKOUTCOM_*
 ```
 
-| Option                | `PAYMENT_CHECKOUTCOM_*` | Default                     | What it is                                                  |
-| --------------------- | ----------------------- | --------------------------- | ----------------------------------------------------------- |
-| `secretKey`           | `SECRET_KEY`            | required                    | the secret key (`sk_sbox_...` in the sandbox, `sk_...`)     |
-| `platform`            | `PLATFORM`              | from the key's shape        | `nas` (sent with `Bearer`) or `previous` (sent as it is)    |
-| `processingChannelId` | `PROCESSING_CHANNEL_ID` | none                        | the processing channel (`pc_...`) of the payments and pages |
-| `prefix`              | `PREFIX`                | none: the shared host       | the account's prefix of the API's host, from the Dashboard  |
-| `webhookSecret`       | `WEBHOOK_SECRET`        | none                        | the signature key of the webhook (`Cko-Signature`)          |
-| `baseUrl`             | `BASE_URL`              | from the key and the prefix | the address of the API (a proxy, a test)                    |
-| `callTimeoutMs`       | `CALL_TIMEOUT_MS`       | 1 minute                    | one call; also the client's limit; `0` for none             |
+| Option                | `PAYMENT_CHECKOUTCOM_*` | Default                     | What it is                                                                             |
+| --------------------- | ----------------------- | --------------------------- | -------------------------------------------------------------------------------------- |
+| `secretKey`           | `SECRET_KEY`            | required                    | the secret key (`sk_sbox_...` in the sandbox, `sk_...`)                                |
+| `platform`            | `PLATFORM`              | from the key's shape        | `nas` (sent with `Bearer`) or `previous` (sent as it is)                               |
+| `processingChannelId` | `PROCESSING_CHANNEL_ID` | none                        | the processing channel (`pc_...`) of the payments and pages                            |
+| `prefix`              | `PREFIX`                | none: the shared host       | the account's prefix of the API's host, from the Dashboard                             |
+| `webhookSecret`       | `WEBHOOK_SECRET`        | none                        | the signature key of the webhook (`Cko-Signature`)                                     |
+| `baseUrl`             | `BASE_URL`              | from the key and the prefix | the address of the API (a proxy, a test)                                               |
+| `callTimeoutMs`       | `CALL_TIMEOUT_MS`       | 1 minute                    | one call; also the client's limit; `0` for none                                        |
+| `eager`               | `EAGER`                 | off                         | open the connection at start, not on its first operation; `PAYMENT_EAGER` wins over it |
 
 Every option but `callTimeoutMs` is sealed; `secretKey` and `webhookSecret` are `@Secret()`. The
 host is `{prefix}.api.sandbox.checkout.com` for a `sk_sbox_` or `sk_test_` key and

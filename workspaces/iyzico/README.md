@@ -60,6 +60,7 @@ PaymentIyzico.configure(PAYMENT_IYZICO_CONFIG); // `main`, PAYMENT_IYZICO_*
 | `itemCategory`  | `ITEM_CATEGORY`    | `General`                 | `category1` of every basket item, which iyzico requires                                                       |
 | `itemType`      | `ITEM_TYPE`        | `VIRTUAL`                 | `itemType` of every basket item; `PHYSICAL` sends the customer's address as the shipping address too          |
 | `callTimeoutMs` | `CALL_TIMEOUT_MS`  | 1 minute                  | one call; also the client's limit; `0` for none                                                               |
+| `eager`         | `EAGER`            | off                       | open the connection at start, not on its first operation; `PAYMENT_EAGER` wins over it                        |
 
 The keys and `baseUrl` are sealed; the keys are `@Secret()`. A missing key stops the connect
 (`leyyo.payment.iyzico.missing-credentials`). The client sends no correlation id and no baggage.

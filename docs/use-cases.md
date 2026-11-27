@@ -283,13 +283,16 @@ customer pays.
 
 **In NestJS.** The SDK client is built without a check; the first payment finds the problem.
 
-**What Leyyo offers.** Every driver checks its keys and options at connect: a missing key, a key of
-the wrong kind or a setting that cannot work stops the start; where a key says its environment,
-the driver sends it to the right address.
+**What Leyyo offers.** The config of every connection is read and checked at start: a missing
+key or a value of the wrong type stops it. Every driver checks its keys and options when the
+connection opens: a key of the wrong kind or a setting that cannot work stops the open; where a
+key says its environment, the driver sends it to the right address. A connection opens on its
+first operation; with `PAYMENT_EAGER=true` every payment connection opens at start, so these
+checks stop the start too.
 
 **What it brings.**
 
-- A broken setup fails the deploy's readiness, not a customer's payment.
+- With `PAYMENT_EAGER=true` a broken setup fails the deploy, not a customer's payment.
 
 **payment-u42** payment-t127, payment-t65
 
@@ -319,3 +322,31 @@ stay integers of minor units; the drivers write the decimals.
 **payment-e290** payment-t145, payment-t210
 
 **payment-d291** payment-t209
+
+## Payment connections that open when first used (2026-11-27)
+
+**Situation.** A rental application sets up Stripe, Craftgate and PayPal, but a test pod, a worker
+and a region use only one of them. Every provider's client is still made at start, and the pod's
+readiness waits for providers it never calls.
+
+**In NestJS.** A provider written by hand builds its client in `onModuleInit` or in a factory;
+deferring it is the application's own code, with its own guard against two first calls at once.
+
+**What Leyyo offers.** A payment connection reads and checks its config at start and opens on its
+first operation, `verify` of a webhook included; concurrent first operations share one open. Its
+health check is `UP` with `{ connection: 'idle' }` until then. `.configure({ eager: true })` or
+`PAYMENT_<DRIVER>_EAGER=true` opens one at start; `PAYMENT_EAGER` decides for all of them.
+
+```ts
+PaymentStripe.configure(PAYMENT_STRIPE_CONFIG); // opens on its first checkout
+PaymentCraftgate.configure(PAYMENT_CRAFTGATE_CONFIG); // PAYMENT_CRAFTGATE_EAGER=true: opens at start
+// PAYMENT_EAGER=true: every payment connection opens at start, whatever the code says
+```
+
+**What it brings.**
+
+- A provider that a process never calls makes no client and delays no start.
+- A wrong config still stops the start; only the open waits.
+- One key opens every provider at start for a deploy that wants them all checked there.
+
+**payment-u311** payment-t307, payment-t308, payment-t309, payment-t310

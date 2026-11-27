@@ -50,14 +50,15 @@ FetchProvider.create().client({ timeoutMs: 30_000 }).attach();
 PaymentStripe.configure(PAYMENT_STRIPE_CONFIG); // `main`, PAYMENT_STRIPE_*
 ```
 
-| Option               | `PAYMENT_STRIPE_*`     | Default                  | What it is                                               |
-| -------------------- | ---------------------- | ------------------------ | -------------------------------------------------------- |
-| `secretKey`          | `SECRET_KEY`           | required                 | the secret key (`sk_...`) or a restricted key (`rk_...`) |
-| `webhookSecret`      | `WEBHOOK_SECRET`       | none                     | the signing secret of the webhook endpoint (`whsec_...`) |
-| `apiVersion`         | `API_VERSION`          | the account's version    | `Stripe-Version` of every request                        |
-| `baseUrl`            | `BASE_URL`             | `https://api.stripe.com` | the address of the API (a proxy, a test)                 |
-| `callTimeoutMs`      | `CALL_TIMEOUT_MS`      | 1 minute                 | one call; also the client's limit; `0` for none          |
-| `webhookToleranceMs` | `WEBHOOK_TOLERANCE_MS` | 5 minutes                | how far the `t` of `Stripe-Signature` may be from now    |
+| Option               | `PAYMENT_STRIPE_*`     | Default                  | What it is                                                                             |
+| -------------------- | ---------------------- | ------------------------ | -------------------------------------------------------------------------------------- |
+| `secretKey`          | `SECRET_KEY`           | required                 | the secret key (`sk_...`) or a restricted key (`rk_...`)                               |
+| `webhookSecret`      | `WEBHOOK_SECRET`       | none                     | the signing secret of the webhook endpoint (`whsec_...`)                               |
+| `apiVersion`         | `API_VERSION`          | the account's version    | `Stripe-Version` of every request                                                      |
+| `baseUrl`            | `BASE_URL`             | `https://api.stripe.com` | the address of the API (a proxy, a test)                                               |
+| `callTimeoutMs`      | `CALL_TIMEOUT_MS`      | 1 minute                 | one call; also the client's limit; `0` for none                                        |
+| `webhookToleranceMs` | `WEBHOOK_TOLERANCE_MS` | 5 minutes                | how far the `t` of `Stripe-Signature` may be from now                                  |
+| `eager`              | `EAGER`                | off                      | open the connection at start, not on its first operation; `PAYMENT_EAGER` wins over it |
 
 `secretKey`, `webhookSecret`, `apiVersion` and `baseUrl` are sealed; the two secrets are
 `@Secret()`. A key that is neither `sk_` nor `rk_` (a publishable `pk_` key) stops the connect

@@ -51,16 +51,17 @@ FetchProvider.create().client({ timeoutMs: 30_000 }).attach();
 PaymentPaytr.configure(PAYMENT_PAYTR_CONFIG); // `main`, PAYMENT_PAYTR_*
 ```
 
-| Option           | `PAYMENT_PAYTR_*` | Default                 | What it is                                                |
-| ---------------- | ----------------- | ----------------------- | --------------------------------------------------------- |
-| `merchantId`     | `MERCHANT_ID`     | required                | `merchant_id`, the store's number (Mağaza Paneli > Bilgi) |
-| `merchantKey`    | `MERCHANT_KEY`    | required                | `merchant_key`, the key of every hash                     |
-| `merchantSalt`   | `MERCHANT_SALT`   | required                | `merchant_salt`, added to every hashed text               |
-| `testMode`       | `TEST_MODE`       | `false`                 | `test_mode=1`: test payments while the store is live      |
-| `noInstallment`  | `NO_INSTALLMENT`  | `false`                 | `no_installment=1`: the iFrame offers no installments     |
-| `maxInstallment` | `MAX_INSTALLMENT` | `0` (PayTR's most)      | `max_installment`: 0, or 2 to 12                          |
-| `baseUrl`        | `BASE_URL`        | `https://www.paytr.com` | the address of the API and the iFrame (a proxy, a test)   |
-| `callTimeoutMs`  | `CALL_TIMEOUT_MS` | 1 minute                | one call; also the client's limit; `0` for none           |
+| Option           | `PAYMENT_PAYTR_*` | Default                 | What it is                                                                             |
+| ---------------- | ----------------- | ----------------------- | -------------------------------------------------------------------------------------- |
+| `merchantId`     | `MERCHANT_ID`     | required                | `merchant_id`, the store's number (Mağaza Paneli > Bilgi)                              |
+| `merchantKey`    | `MERCHANT_KEY`    | required                | `merchant_key`, the key of every hash                                                  |
+| `merchantSalt`   | `MERCHANT_SALT`   | required                | `merchant_salt`, added to every hashed text                                            |
+| `testMode`       | `TEST_MODE`       | `false`                 | `test_mode=1`: test payments while the store is live                                   |
+| `noInstallment`  | `NO_INSTALLMENT`  | `false`                 | `no_installment=1`: the iFrame offers no installments                                  |
+| `maxInstallment` | `MAX_INSTALLMENT` | `0` (PayTR's most)      | `max_installment`: 0, or 2 to 12                                                       |
+| `baseUrl`        | `BASE_URL`        | `https://www.paytr.com` | the address of the API and the iFrame (a proxy, a test)                                |
+| `callTimeoutMs`  | `CALL_TIMEOUT_MS` | 1 minute                | one call; also the client's limit; `0` for none                                        |
+| `eager`          | `EAGER`           | off                     | open the connection at start, not on its first operation; `PAYMENT_EAGER` wins over it |
 
 `merchantId`, `merchantKey`, `merchantSalt`, `testMode` and `baseUrl` are sealed; the key and the
 salt are `@Secret()`. A missing one stops the connect (`leyyo.payment.paytr.missing-credentials`),

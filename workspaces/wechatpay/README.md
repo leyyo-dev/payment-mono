@@ -54,19 +54,20 @@ FetchProvider.create().client({ timeoutMs: 30_000 }).attach();
 PaymentWechatpay.configure(PAYMENT_WECHATPAY_CONFIG); // `main`, PAYMENT_WECHATPAY_*
 ```
 
-| Option                | `PAYMENT_WECHATPAY_*`    | Default                         | What it is                                                                      |
-| --------------------- | ------------------------ | ------------------------------- | ------------------------------------------------------------------------------- |
-| `mchid`               | `MCHID`                  | required                        | the merchant id                                                                 |
-| `appid`               | `APPID`                  | required                        | the AppID bound to the merchant                                                 |
-| `privateKey`          | `PRIVATE_KEY`            | required                        | the private key of the API certificate (`apiclient_key.pem`); it signs requests |
-| `serialNo`            | `SERIAL_NO`              | required                        | the serial number of the API certificate                                        |
-| `apiV3Key`            | `API_V3_KEY`             | required                        | the APIv3 key, 32 characters; it decrypts the notifications                     |
-| `platformPublicKey`   | `PLATFORM_PUBLIC_KEY`    | required                        | WeChat Pay's public key (`pub_key.pem`) or a platform certificate, PEM          |
-| `platformPublicKeyId` | `PLATFORM_PUBLIC_KEY_ID` | the certificate's serial        | the id of WeChat Pay's public key (`PUB_KEY_ID_...`)                            |
-| `notifyUrl`           | `NOTIFY_URL`             | required                        | where WeChat Pay sends the notifications of payments and refunds (`https`)      |
-| `mode`                | `MODE`                   | `native`                        | the page of `checkout`: `native` (a QR code) or `h5` (a mobile browser)         |
-| `baseUrl`             | `BASE_URL`               | `https://api.mch.weixin.qq.com` | the address of the API                                                          |
-| `callTimeoutMs`       | `CALL_TIMEOUT_MS`        | 1 minute                        | one call; also the client's limit; `0` for none                                 |
+| Option                | `PAYMENT_WECHATPAY_*`    | Default                         | What it is                                                                             |
+| --------------------- | ------------------------ | ------------------------------- | -------------------------------------------------------------------------------------- |
+| `mchid`               | `MCHID`                  | required                        | the merchant id                                                                        |
+| `appid`               | `APPID`                  | required                        | the AppID bound to the merchant                                                        |
+| `privateKey`          | `PRIVATE_KEY`            | required                        | the private key of the API certificate (`apiclient_key.pem`); it signs requests        |
+| `serialNo`            | `SERIAL_NO`              | required                        | the serial number of the API certificate                                               |
+| `apiV3Key`            | `API_V3_KEY`             | required                        | the APIv3 key, 32 characters; it decrypts the notifications                            |
+| `platformPublicKey`   | `PLATFORM_PUBLIC_KEY`    | required                        | WeChat Pay's public key (`pub_key.pem`) or a platform certificate, PEM                 |
+| `platformPublicKeyId` | `PLATFORM_PUBLIC_KEY_ID` | the certificate's serial        | the id of WeChat Pay's public key (`PUB_KEY_ID_...`)                                   |
+| `notifyUrl`           | `NOTIFY_URL`             | required                        | where WeChat Pay sends the notifications of payments and refunds (`https`)             |
+| `mode`                | `MODE`                   | `native`                        | the page of `checkout`: `native` (a QR code) or `h5` (a mobile browser)                |
+| `baseUrl`             | `BASE_URL`               | `https://api.mch.weixin.qq.com` | the address of the API                                                                 |
+| `callTimeoutMs`       | `CALL_TIMEOUT_MS`        | 1 minute                        | one call; also the client's limit; `0` for none                                        |
+| `eager`               | `EAGER`                  | off                             | open the connection at start, not on its first operation; `PAYMENT_EAGER` wins over it |
 
 Every option but `mode` and `callTimeoutMs` is sealed; the private key and the APIv3 key are
 `@Secret()`. The connect stops for a missing value (`leyyo.payment.wechatpay.missing-credentials`),

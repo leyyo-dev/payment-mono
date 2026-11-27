@@ -58,6 +58,7 @@ PaymentCraftgate.configure(PAYMENT_CRAFTGATE_CONFIG); // `main`, PAYMENT_CRAFTGA
 | `webhookKey`    | `WEBHOOK_KEY`         | none                       | the merchant's webhook key; `verify` needs it                                                                     |
 | `baseUrl`       | `BASE_URL`            | `https://api.craftgate.io` | the address of the API; `https://sandbox-api.craftgate.io` for the sandbox (`PAYMENT_CRAFTGATE_SANDBOX_BASE_URL`) |
 | `callTimeoutMs` | `CALL_TIMEOUT_MS`     | 1 minute                   | one call; also the client's limit; `0` for none                                                                   |
+| `eager`         | `EAGER`               | off                        | open the connection at start, not on its first operation; `PAYMENT_EAGER` wins over it                            |
 
 The three keys and `baseUrl` are sealed; the keys are `@Secret()`. A missing API or secret key stops
 the connect (`leyyo.payment.craftgate.missing-credentials`); `verify` without `webhookKey` is
