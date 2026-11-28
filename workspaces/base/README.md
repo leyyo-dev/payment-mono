@@ -30,7 +30,8 @@ Stability: stable — follows semantic versioning from 1.0.
 The base of the Leyyo payment providers: `PaymentBase` and its setup, the pool `payments`, the
 lifecycle, health checks and metrics, the checks of every request, ISO 4217 amounts, idempotency
 keys, the helpers of webhook verification and the error classes. A driver package (`@leyyo/payment-stripe`,
-`@leyyo/payment-adyen`, ...) extends it; `PaymentMemory` is under `/testing`, `paymentSuite` under `/testing/suite`.
+`@leyyo/payment-adyen`, ...) extends it; `PaymentMemory` is under `/testing`, `paymentSuite` in
+`@leyyo/payment-testing` (a dev dependency of tests, next to Vitest).
 
 ```ts
 import { InjectPayment, type PaymentBase } from '@leyyo/payment';

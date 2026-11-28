@@ -47,6 +47,8 @@ npm install --save-dev vitest @leyyo/payment-testing
 
 ```ts
 import { paymentSuite } from '@leyyo/payment-testing';
+
+paymentSuite(3, async () => ({ payment /* , ... */ }));
 ```
 
 It is a test package: a dev dependency of tests only, never a dependency of production code, so
@@ -55,4 +57,11 @@ need no Vitest (memory drivers and helpers) stay in `@leyyo/payment/testing`.
 
 ## Exports
 
-- `paymentSuite`
+- `paymentSuite`: the behaviour every payment driver must have: every operation of its `features`, refusals before the driver, error mapping (`failNext`), notifications verified and tampered ones refused, an operation after `close`.
+
+Types:
+
+- `PaymentSuiteFactory`: opens a connection for the suite.
+- `PaymentSuiteTarget`: a connected payment connection, with what the suite may do with it.
+- `PaymentSuiteFailure`: a failure the suite asks a driver to fake, by the error class it must come out as.
+- `PaymentSuiteRefusal`: a field of the suite's full request that a driver refuses because its provider cannot take it.

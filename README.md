@@ -29,25 +29,26 @@ with a token its browser component made.
 
 Workspaces (each versions on its own):
 
-| Folder                   | Package                      | What it has                                                                                                                                                         |
-| ------------------------ | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `workspaces/base`        | `@leyyo/payment`             | `PaymentBase`, the setup, pool, host, request checks, ISO 4217 amounts, webhook helpers, errors, metrics; `PaymentMemory` and `paymentSuite` under `/testing/suite` |
-| `workspaces/stripe`      | `@leyyo/payment-stripe`      | `PaymentStripe`: PaymentIntents, Checkout Sessions, Refunds, `Stripe-Signature`                                                                                     |
-| `workspaces/http`        | `@leyyo/payment-http`        | `@PaymentWebhook`: a route of `@leyyo/server` that takes the verified notifications of a connection, with the answer its provider requires                          |
-| `workspaces/adyen`       | `@leyyo/payment-adyen`       | `PaymentAdyen`: Checkout API v72 sessions, payments, captures, refunds, HMAC notifications                                                                          |
-| `workspaces/paypal`      | `@leyyo/payment-paypal`      | `PaymentPaypal`: Orders v2 with an OAuth token, captures, voids, refunds, verified webhooks                                                                         |
-| `workspaces/checkoutcom` | `@leyyo/payment-checkoutcom` | `PaymentCheckoutcom`: Payments, the Hosted Payments Page, `Cko-Signature`                                                                                           |
-| `workspaces/mollie`      | `@leyyo/payment-mollie`      | `PaymentMollie`: the Payments API v2, its hosted checkout, captures, refunds, webhooks                                                                              |
-| `workspaces/square`      | `@leyyo/payment-square`      | `PaymentSquare`: Payments, payment links, refunds, HMAC webhooks                                                                                                    |
-| `workspaces/braintree`   | `@leyyo/payment-braintree`   | `PaymentBraintree`: the GraphQL API for charges, captures, voids, refunds                                                                                           |
-| `workspaces/razorpay`    | `@leyyo/payment-razorpay`    | `PaymentRazorpay`: Payment Links, payments, captures, refunds, signed webhooks                                                                                      |
-| `workspaces/mercadopago` | `@leyyo/payment-mercadopago` | `PaymentMercadopago`: Checkout Pro preferences, payments, refunds, `x-signature`                                                                                    |
-| `workspaces/paytr`       | `@leyyo/payment-paytr`       | `PaymentPaytr`: the iFrame API, status queries, refunds, hashed callbacks                                                                                           |
-| `workspaces/craftgate`   | `@leyyo/payment-craftgate`   | `PaymentCraftgate`: the checkout form, stored-card payments, post-auth, refunds, signed webhooks                                                                    |
-| `workspaces/paddle`      | `@leyyo/payment-paddle`      | `PaymentPaddle`: one-off Billing transactions with Paddle Checkout, adjustments, `Paddle-Signature`                                                                 |
-| `workspaces/iyzico`      | `@leyyo/payment-iyzico`      | `PaymentIyzico`: the Checkout Form, payment details, cancels, refunds v2, `X-IYZ-SIGNATURE-V3`                                                                      |
-| `workspaces/amazonpay`   | `@leyyo/payment-amazonpay`   | `PaymentAmazonpay`: API v2 Checkout Sessions, charges, captures, refunds, signed requests                                                                           |
-| `workspaces/wechatpay`   | `@leyyo/payment-wechatpay`   | `PaymentWechatpay`: API v3 Native and H5 orders, closes, refunds, verified notifications                                                                            |
+| Folder                   | Package                      | What it has                                                                                                                                |
+| ------------------------ | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `workspaces/base`        | `@leyyo/payment`             | `PaymentBase`, the setup, pool, host, request checks, ISO 4217 amounts, webhook helpers, errors, metrics; `PaymentMemory` under `/testing` |
+| `workspaces/testing`     | `@leyyo/payment-testing`     | `paymentSuite`, the behaviour every driver must have, on Vitest; a dev dependency of tests only                                            |
+| `workspaces/stripe`      | `@leyyo/payment-stripe`      | `PaymentStripe`: PaymentIntents, Checkout Sessions, Refunds, `Stripe-Signature`                                                            |
+| `workspaces/http`        | `@leyyo/payment-http`        | `@PaymentWebhook`: a route of `@leyyo/server` that takes the verified notifications of a connection, with the answer its provider requires |
+| `workspaces/adyen`       | `@leyyo/payment-adyen`       | `PaymentAdyen`: Checkout API v72 sessions, payments, captures, refunds, HMAC notifications                                                 |
+| `workspaces/paypal`      | `@leyyo/payment-paypal`      | `PaymentPaypal`: Orders v2 with an OAuth token, captures, voids, refunds, verified webhooks                                                |
+| `workspaces/checkoutcom` | `@leyyo/payment-checkoutcom` | `PaymentCheckoutcom`: Payments, the Hosted Payments Page, `Cko-Signature`                                                                  |
+| `workspaces/mollie`      | `@leyyo/payment-mollie`      | `PaymentMollie`: the Payments API v2, its hosted checkout, captures, refunds, webhooks                                                     |
+| `workspaces/square`      | `@leyyo/payment-square`      | `PaymentSquare`: Payments, payment links, refunds, HMAC webhooks                                                                           |
+| `workspaces/braintree`   | `@leyyo/payment-braintree`   | `PaymentBraintree`: the GraphQL API for charges, captures, voids, refunds                                                                  |
+| `workspaces/razorpay`    | `@leyyo/payment-razorpay`    | `PaymentRazorpay`: Payment Links, payments, captures, refunds, signed webhooks                                                             |
+| `workspaces/mercadopago` | `@leyyo/payment-mercadopago` | `PaymentMercadopago`: Checkout Pro preferences, payments, refunds, `x-signature`                                                           |
+| `workspaces/paytr`       | `@leyyo/payment-paytr`       | `PaymentPaytr`: the iFrame API, status queries, refunds, hashed callbacks                                                                  |
+| `workspaces/craftgate`   | `@leyyo/payment-craftgate`   | `PaymentCraftgate`: the checkout form, stored-card payments, post-auth, refunds, signed webhooks                                           |
+| `workspaces/paddle`      | `@leyyo/payment-paddle`      | `PaymentPaddle`: one-off Billing transactions with Paddle Checkout, adjustments, `Paddle-Signature`                                        |
+| `workspaces/iyzico`      | `@leyyo/payment-iyzico`      | `PaymentIyzico`: the Checkout Form, payment details, cancels, refunds v2, `X-IYZ-SIGNATURE-V3`                                             |
+| `workspaces/amazonpay`   | `@leyyo/payment-amazonpay`   | `PaymentAmazonpay`: API v2 Checkout Sessions, charges, captures, refunds, signed requests                                                  |
+| `workspaces/wechatpay`   | `@leyyo/payment-wechatpay`   | `PaymentWechatpay`: API v3 Native and H5 orders, closes, refunds, verified notifications                                                   |
 
 Every driver goes through `HttpClient` of `@leyyo/http`; none uses a vendor SDK.
 

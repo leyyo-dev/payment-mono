@@ -63,7 +63,7 @@ Alipay+ and the Turkish banks' virtual POS have no package; why is in the decisi
   (HMAC, constant-time comparison, timestamp tolerance) are what the drivers share.
 - `PaymentMemory` (`prv.6.8`, `prv.6.11`) has every feature and the life of a real payment, and
   opens at start unless `eager: false`;
-  `paymentSuite` under `/testing/suite` is the behaviour every driver must pass.
+  `paymentSuite` of `@leyyo/payment-testing` (a test-only package: a dev dependency, with Vitest) is the behaviour every driver must pass.
 
 ## Decisions
 

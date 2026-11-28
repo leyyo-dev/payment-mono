@@ -68,8 +68,8 @@ the packages so far write their FQNs as text (`leyyo.payment.PaymentInvalidError
   (`import { strict as assert } from 'node:assert'`), and `testMatch` of `@leyyo/core/testing`
   where it has no form. Never Vitest's `expect`.
 - Test runs are quiet: test workers write nothing to stdout (`vitest.setup.ts`).
-- The base ships `PaymentMemory` (`prv.6.8`, `prv.6.11`) under its `/testing` export and `paymentSuite`
-  under `/testing/suite`; the contract of the area runs through `PaymentMemory` (`dataSourceContractSuite` of
+- The base ships `PaymentMemory` (`prv.6.8`, `prv.6.11`) under its `/testing` export; `paymentSuite` is in
+  `@leyyo/payment-testing`, a dev dependency next to Vitest; the contract of the area runs through `PaymentMemory` (`dataSourceContractSuite` of
   `@leyyo/test`). `PaymentMemory` sets `static defaultEager = true` (`false` on `PaymentBase`), so
   it opens at start when neither `eager` nor `PAYMENT_EAGER` says otherwise; a driver that opens
   something real keeps `false`. Every driver runs `paymentSuite` against a fake of its provider on a local HTTP
