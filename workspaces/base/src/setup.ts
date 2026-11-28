@@ -35,7 +35,7 @@ export interface PaymentSetupLeyyo<D extends PaymentBase> {
   /**
    * Creates the connection without adding it to the pool, for a package that owns it: no
    * `attachGuard`, no name in `payments`; the package opens and closes it.
-   * @throws {DeveloperError} `leyyo.payment.missing-options`, `leyyo.payment.no-config`,
+   * @throws {DeveloperError} `leyyo.payment.missing-options`, `leyyo.core.config.no-config`,
    * `leyyo.core.setup.attached`.
    */
   build(): D;
@@ -145,7 +145,7 @@ export class PaymentSetup<
    * Creates the connection and adds it to the pool; it opens at bootstrap.
    * @throws {DeveloperError} `leyyo.core.pool.attach-in-construction`,
    * `leyyo.core.pool.attach-from-package` (`attachGuard`), `leyyo.payment.missing-options` without
-   * `.configure(...)`, `leyyo.payment.no-config`, `leyyo.core.setup.attached`,
+   * `.configure(...)`, `leyyo.core.config.no-config`, `leyyo.core.setup.attached`,
    * `leyyo.payment.duplicate-name` and the checks of the connection.
    */
   attach(): D {

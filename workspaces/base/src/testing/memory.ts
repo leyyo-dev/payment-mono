@@ -57,7 +57,7 @@ export class PaymentMemorySetup extends PaymentSetup<PaymentMemory, PaymentMemor
  * `PaymentConflictError`. `notificationOf(id)` makes a signed notification that `verify` takes.
  * `failNext(e)` makes the next operation fail, `failOpen(e)` every open until it is cleared,
  * `$testDrop(e)` (only for tests) the pings and operations of the open connection. It has no
- * config: `.configure(...)` takes only options (`leyyo.payment.no-config` otherwise).
+ * config: `.configure(...)` takes only options (`leyyo.core.config.no-config` otherwise).
  */
 export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>> {
   /** Opens at start unless `eager: false` (or the area's `_EAGER` key) says otherwise. */
