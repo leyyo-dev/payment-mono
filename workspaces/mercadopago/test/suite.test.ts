@@ -1,5 +1,5 @@
 import { PaymentMercadopago } from '@leyyo/payment-mercadopago';
-import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment/testing/suite';
+import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment-testing';
 import { attachFetch, useFakeApi, type FakeAnswer } from './fake-api.ts';
 import { answerOf, errorOf, KEYS, notificationOf } from './mercadopago-api.ts';
 

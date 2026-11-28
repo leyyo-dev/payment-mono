@@ -1,5 +1,5 @@
 import { PaymentPaypal } from '@leyyo/payment-paypal';
-import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment/testing/suite';
+import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment-testing';
 import { attachFetch, useFakeApi, type FakeAnswer } from './fake-api.ts';
 import { answerOf, CAPTURED, errorOf, KEYS, notificationOf, ORDER_ID } from './paypal-api.ts';
 

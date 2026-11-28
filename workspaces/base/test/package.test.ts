@@ -11,7 +11,7 @@ describe('package', () => {
     const testing = await import('@leyyo/payment/testing');
     assert.equal(typeof testing.PaymentMemory.create, 'function');
     assert.equal('paymentSuite' in testing, false, 'the testing entry loads without Vitest');
-    const suite = await import('@leyyo/payment/testing/suite');
+    const suite = await import('@leyyo/payment-testing');
     assert.equal(typeof suite.paymentSuite, 'function');
   });
 });

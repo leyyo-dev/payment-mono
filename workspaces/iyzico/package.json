@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/payment-iyzico",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "description": "The iyzico driver of the Leyyo payment providers: the Checkout Form, payments, cancels, refunds and signed webhooks through HttpClient of @leyyo/http with its IYZWSv2 request signer, without the SDK",
   "keywords": [
     "leyyo",
@@ -66,6 +66,7 @@
     "@leyyo/http": "^2.0.22",
     "@leyyo/http-fetch": "^2.0.12",
     "@leyyo/payment": "*",
+    "@leyyo/payment-testing": "*",
     "@leyyo/test": "^2.0.18",
     "@leyyo/webhook-signature": "^0.1.3"
   }

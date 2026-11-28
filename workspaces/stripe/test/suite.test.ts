@@ -1,5 +1,5 @@
 import { PaymentStripe } from '@leyyo/payment-stripe';
-import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment/testing/suite';
+import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment-testing';
 import { attachFetch, useFakeApi, type FakeAnswer } from './fake-api.ts';
 import { answerOf, errorOf, KEYS, notificationOf, SUCCEEDED } from './stripe-api.ts';
 

@@ -1,5 +1,5 @@
 import { PaymentRazorpay } from '@leyyo/payment-razorpay';
-import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment/testing/suite';
+import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment-testing';
 import { attachFetch, useFakeApi, type FakeAnswer } from './fake-api.ts';
 import { answerOf, CAPTURED, errorOf, KEYS, notificationOf } from './razorpay-api.ts';
 

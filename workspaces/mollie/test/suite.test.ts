@@ -1,5 +1,5 @@
 import { PaymentMollie } from '@leyyo/payment-mollie';
-import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment/testing/suite';
+import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment-testing';
 import { attachFetch, useFakeApi, type FakeAnswer } from './fake-api.ts';
 import { answerOf, errorOf, KEYS, PAID, signedOf } from './mollie-api.ts';
 

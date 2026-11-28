@@ -1,5 +1,5 @@
 import { PaymentPaddle } from '@leyyo/payment-paddle';
-import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment/testing/suite';
+import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment-testing';
 import { attachFetch, useFakeApi, type FakeAnswer } from './fake-api.ts';
 import { answerOf, COMPLETED, errorOf, KEYS, notificationOf } from './paddle-api.ts';
 

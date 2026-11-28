@@ -1,5 +1,5 @@
 import { PaymentPaytr } from '@leyyo/payment-paytr';
-import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment/testing/suite';
+import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment-testing';
 import { attachFetch, useFakeApi, type FakeAnswer } from './fake-api.ts';
 import { answerOf, CUSTOMER, errorOf, KEYS, notificationOf } from './paytr-api.ts';
 

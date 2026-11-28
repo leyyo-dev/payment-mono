@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/payment-braintree",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "The Braintree driver of the Leyyo payment providers: its GraphQL API for charges, captures and refunds through HttpClient of @leyyo/http, without the SDK",
   "keywords": [
     "leyyo",
@@ -63,9 +63,10 @@
   },
   "devDependencies": {
     "@leyyo/core": "^2.0.73",
-    "@leyyo/payment": "*",
     "@leyyo/http": "^2.0.21",
     "@leyyo/http-fetch": "^2.0.12",
+    "@leyyo/payment": "*",
+    "@leyyo/payment-testing": "*",
     "@leyyo/test": "^2.0.18"
   }
 }

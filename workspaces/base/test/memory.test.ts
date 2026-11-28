@@ -11,7 +11,7 @@ import {
   payments,
 } from '@leyyo/payment';
 import { PaymentMemory } from '@leyyo/payment/testing';
-import { paymentSuite } from '@leyyo/payment/testing/suite';
+import { paymentSuite } from '@leyyo/payment-testing';
 
 const ORDER = {
   amount: { value: 1050, currency: 'EUR' },

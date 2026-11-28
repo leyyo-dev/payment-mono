@@ -1,5 +1,5 @@
 import { PaymentIyzico } from '@leyyo/payment-iyzico';
-import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment/testing/suite';
+import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment-testing';
 import { attachFetch, useFakeApi, type FakeAnswer } from './fake-api.ts';
 import { answerOf, CUSTOMER, errorOf, KEYS, webhookOf } from './iyzico-api.ts';
 

@@ -1,5 +1,5 @@
 import { PaymentCraftgate } from '@leyyo/payment-craftgate';
-import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment/testing/suite';
+import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment-testing';
 import { attachFetch, useFakeApi, type FakeAnswer } from './fake-api.ts';
 import { answerOf, errorOf, KEYS, STORED_CARD, webhookOf } from './craftgate-api.ts';
 

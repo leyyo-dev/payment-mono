@@ -1,5 +1,5 @@
 import { PaymentAmazonpay } from '@leyyo/payment-amazonpay';
-import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment/testing/suite';
+import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment-testing';
 import { attachFetch, useFakeApi, type FakeAnswer } from './fake-api.ts';
 import { answerOf, errorOf, KEYS, SESSION } from './amazonpay-api.ts';
 

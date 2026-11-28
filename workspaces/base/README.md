@@ -269,7 +269,7 @@ currency, an id or a customer. Hooks: `payments.hook(...)` and `.hook(...)` of a
 
 ```ts
 import { PaymentMemory } from '@leyyo/payment/testing';
-import { paymentSuite } from '@leyyo/payment/testing/suite'; // loads Vitest
+import { paymentSuite } from '@leyyo/payment-testing'; // loads Vitest
 
 const payment = PaymentMemory.create().configure({}).attach();
 // open at start (PaymentHost); without the lifecycle the first operation opens it

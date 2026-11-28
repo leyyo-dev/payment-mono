@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/payment-checkoutcom",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "description": "The Checkout.com driver of the Leyyo payment providers: Payments, the Hosted Payments Page and signed webhooks through HttpClient of @leyyo/http, without the SDK",
   "keywords": [
     "leyyo",
@@ -66,6 +66,7 @@
     "@leyyo/http": "^2.0.22",
     "@leyyo/http-fetch": "^2.0.12",
     "@leyyo/payment": "*",
+    "@leyyo/payment-testing": "*",
     "@leyyo/test": "^2.0.18",
     "@leyyo/webhook-signature": "^0.1.3"
   }
