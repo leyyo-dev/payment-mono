@@ -219,6 +219,14 @@ Connections are named (`main` by default; `PaymentStripe.named('eu')` reads `PAY
 kept in `payments` (`payments.get('eu')`, `@InjectPayment('eu')`) and closed at shutdown by
 `PaymentHost`; `.optional()` lets the application start without one.
 
+A config reference the driver cannot read is a developer error with core's keys, the same in every
+area: `leyyo.core.config.no-config` when the setup is built (`.attach()`, or the start for a setup
+that is not attached) and the driver has no config, so it takes options only, or its config is not a
+`@Config` class (for a name other than `main`); `leyyo.core.config.wrong-config` when the options
+are read at start and the reference names another driver's config. Both carry `area` (`payment`) and
+`name` (the connection) in their params; `wrong-config` adds `expected` and `actual`, the two config
+classes.
+
 At bootstrap `PaymentHost` reads and checks the config of every connection, so a missing or wrong
 value stops the start whether the connection opens then or later. A connection opens (makes its
 client) on its first operation, `verify` of a notification from `@PaymentWebhook` included;
