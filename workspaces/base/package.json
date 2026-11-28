@@ -1,10 +1,11 @@
 {
   "name": "@leyyo/payment",
-  "version": "0.1.21",
+  "version": "0.1.22",
   "description": "The base of the Leyyo payment providers: lifecycle, pool, setup, request checks, ISO 4217 amounts, idempotency keys, webhook verification helpers, errors, metrics and a memory provider",
   "keywords": [
     "leyyo",
     "payment",
+    "stable",
     "typescript",
     "x-be-component",
     "x-mr-child"

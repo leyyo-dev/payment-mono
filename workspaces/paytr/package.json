@@ -1,12 +1,13 @@
 {
   "name": "@leyyo/payment-paytr",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "The PayTR driver of the Leyyo payment providers: the iFrame API, status queries, refunds and hashed callbacks through HttpClient of @leyyo/http",
   "keywords": [
     "leyyo",
     "payment",
     "paytr",
     "http",
+    "experimental",
     "typescript",
     "x-be-component",
     "x-mr-child"

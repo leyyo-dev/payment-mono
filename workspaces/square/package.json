@@ -1,12 +1,13 @@
 {
   "name": "@leyyo/payment-square",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "The Square driver of the Leyyo payment providers: Payments, Checkout payment links, refunds and HMAC-signed webhooks through HttpClient of @leyyo/http, without the SDK",
   "keywords": [
     "leyyo",
     "payment",
     "square",
     "http",
+    "experimental",
     "typescript",
     "x-be-component",
     "x-mr-child"

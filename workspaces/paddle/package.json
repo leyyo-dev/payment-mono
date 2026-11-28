@@ -1,12 +1,13 @@
 {
   "name": "@leyyo/payment-paddle",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "description": "The Paddle driver of the Leyyo payment providers: one-off Billing transactions with Paddle Checkout, adjustments and signed webhooks through HttpClient of @leyyo/http, without the SDK",
   "keywords": [
     "leyyo",
     "payment",
     "paddle",
     "http",
+    "experimental",
     "typescript",
     "x-be-component",
     "x-mr-child"

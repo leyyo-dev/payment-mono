@@ -1,12 +1,13 @@
 {
   "name": "@leyyo/payment-craftgate",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "description": "The Craftgate driver of the Leyyo payment providers: the checkout form, payments, refunds and signed webhooks through HttpClient of @leyyo/http, without the SDK",
   "keywords": [
     "leyyo",
     "payment",
     "craftgate",
     "http",
+    "experimental",
     "typescript",
     "x-be-component",
     "x-mr-child"

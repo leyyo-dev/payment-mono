@@ -1,12 +1,13 @@
 {
   "name": "@leyyo/payment-paypal",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "The PayPal driver of the Leyyo payment providers: Orders v2, captures and refunds with an OAuth token, and verified webhooks through HttpClient of @leyyo/http, without the SDK",
   "keywords": [
     "leyyo",
     "payment",
     "paypal",
     "http",
+    "experimental",
     "typescript",
     "x-be-component",
     "x-mr-child"

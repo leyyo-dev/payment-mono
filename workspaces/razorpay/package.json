@@ -1,12 +1,13 @@
 {
   "name": "@leyyo/payment-razorpay",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "The Razorpay driver of the Leyyo payment providers: Orders, Payments, Payment Links and refunds with signed webhooks through HttpClient of @leyyo/http, without the SDK",
   "keywords": [
     "leyyo",
     "payment",
     "razorpay",
     "http",
+    "experimental",
     "typescript",
     "x-be-component",
     "x-mr-child"

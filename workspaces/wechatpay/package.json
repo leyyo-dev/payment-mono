@@ -1,12 +1,13 @@
 {
   "name": "@leyyo/payment-wechatpay",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "description": "The WeChat Pay driver of the Leyyo payment providers: Native and H5 orders, queries, closes, refunds and verified notifications of API v3 through HttpClient of @leyyo/http with its SHA256-RSA request signer, without the SDK",
   "keywords": [
     "leyyo",
     "payment",
     "wechat-pay",
     "http",
+    "experimental",
     "typescript",
     "x-be-component",
     "x-mr-child"
