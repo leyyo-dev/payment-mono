@@ -27,6 +27,7 @@ import { PaymentSignatureError } from './payment-signature.error.ts';
 import { PaymentTimeoutError } from './payment-timeout.error.ts';
 import { PaymentUnavailableError } from './payment-unavailable.error.ts';
 import { PaymentUnsupportedError } from './payment-unsupported.error.ts';
+import type { PaymentConnectionScope } from './payment-connection-scope.ts';
 import type { PaymentFeature } from './payment-feature.ts';
 import { PaymentConfig } from './config/payment.config.ts';
 import { paymentHooks, type PaymentHook } from './hooks.ts';
@@ -162,6 +163,15 @@ export interface PaymentOptions {
    * over it.
    */
   readonly eager?: boolean | undefined;
+  /**
+   * How long the client of the connection lives: `process` (default), one client for the process;
+   * `request`, one client per request, only on a driver that runs per request
+   * (`connectionScopes`), else a developer error (`leyyo.payment.unsupported-scope`). Given in code
+   * only: no driver config reads it, as it follows the runtime, not the deployment.
+   * It never opens at start: with `eager: true` or `PAYMENT_EAGER=true` the request scope is a
+   * developer error (`leyyo.payment.eager-request`).
+   */
+  readonly connectionScope?: PaymentConnectionScope | undefined;
 }
 
 /**
@@ -187,6 +197,8 @@ export interface PaymentBaseLeyyo<O> {
 }
 
 const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
+/** The scopes of a driver that opens one client for the process. */
+const PROCESS_SCOPE: readonly PaymentConnectionScope[] = Object.freeze(['process']);
 
 /** The feature each operation needs. */
 const NEEDS: Readonly<Record<PaymentOperation, PaymentFeature>> = {
@@ -284,8 +296,9 @@ export abstract class PaymentBase<
 
   /**
    * Takes the driver, the name, where the settings come from, what `.native(...)` gave and the
-   * hooks `.hook(...)` gave.
-   * @throws {DeveloperError} `leyyo.payment.invalid-name`.
+   * hooks `.hook(...)` gave. Options given in code are checked here; a config when it is read.
+   * @throws {DeveloperError} `leyyo.payment.invalid-name`, `leyyo.payment.unsupported-scope`,
+   * `leyyo.payment.eager-request`.
    */
   protected constructor(
     tech: string,
@@ -311,6 +324,9 @@ export abstract class PaymentBase<
     this._paymentSettings = settings;
     this._paymentLibrary = library;
     this._paymentHooks = hooks;
+    if ('options' in settings) {
+      this._checkScope(settings.options);
+    }
   }
 
   /**
@@ -322,16 +338,19 @@ export abstract class PaymentBase<
       options: () => this.resolved(),
       library: this._paymentLibrary,
       isEager: () =>
-        this._paymentAreaSettings()?.eager ??
-        (this.resolved().eager ?? (this.constructor as { defaultEager?: boolean }).defaultEager) ===
-          true,
+        !this._isPerRequest(this._paymentAreaSettings()?.eager) &&
+        (this._paymentAreaSettings()?.eager ??
+          (this.resolved().eager ??
+            (this.constructor as { defaultEager?: boolean }).defaultEager) === true),
     };
     return this._paymentLeyyo;
   }
 
   /**
    * The client of the driver's library (an `HttpClient`, an SDK client), for what Leyyo does not
-   * offer.
+   * offer. With `connectionScope` `process` it is one object for the process; with `request` it may
+   * be the client of the current request only: read it where it is used, never keep it in a field or
+   * across requests (Workers refuse a socket of another request).
    * @throws {DeveloperError} `leyyo.payment.not-open` before `connect`.
    */
   get native(): N {
@@ -352,6 +371,25 @@ export abstract class PaymentBase<
   /** What the driver does with its provider: the `static direction` of its class. */
   get direction(): ConnectionDirection {
     return (this.constructor as { direction?: ConnectionDirection }).direction ?? 'outbound';
+  }
+
+  /**
+   * How long the client of the connection lives: `process` (default), one client opened once and
+   * shared by every call until shutdown, so `native` is the same object for every call; `request`,
+   * one client per request (an edge driver), so `native` belongs to the request that reads it and
+   * is never kept beyond it. Read from the options, so after the config is loaded for a config
+   * source.
+   */
+  get connectionScope(): PaymentConnectionScope {
+    return this._scopeOf(this.resolved());
+  }
+
+  /**
+   * The connection scopes the driver runs: `process` only; a driver that opens a client per
+   * request adds `request`. Asked while the connection is built, so a getter, never a field.
+   */
+  protected get connectionScopes(): readonly PaymentConnectionScope[] {
+    return PROCESS_SCOPE;
   }
 
   /** Whether the connection is open. */
@@ -605,14 +643,86 @@ export abstract class PaymentBase<
   /**
    * The options, resolved once: those given in code, or the values of the config, read after the
    * config is loaded. Drivers read them when they open, never in their constructor.
-   * @throws {ConfigLoadError}, {DeveloperError} `leyyo.core.config.wrong-config`.
+   * @throws {ConfigLoadError}, {DeveloperError} `leyyo.core.config.wrong-config`,
+   * `leyyo.payment.unsupported-scope`, `leyyo.payment.eager-request`.
    */
   protected resolved(): O {
     if (this._paymentResolved === undefined) {
       const read = sourceSettings.read(this._paymentSettings, { area: 'payment', name: this.name });
-      this._paymentResolved = 'options' in read ? read.options : this.toOptions(read.config);
+      const options = 'options' in read ? read.options : this.toOptions(read.config);
+      if (!('options' in read)) {
+        // Options in code were checked at attach; a driver may turn the config's values.
+        this._checkScope(options);
+      }
+      this._paymentResolved = options;
     }
     return this._paymentResolved;
+  }
+
+  /**
+   * Refuses a `connectionScope` the driver does not run, and `eager: true` with the request scope.
+   * @throws {DeveloperError} `leyyo.payment.unsupported-scope`, `leyyo.payment.eager-request`.
+   */
+  private _checkScope(options: O): void {
+    const scope = this._scopeOf(options);
+    if (this.connectionScopes.includes(scope)) {
+      if (scope === 'request' && options.eager === true) {
+        this._refuseEagerRequest('eager: true');
+      }
+      return;
+    }
+    const driver = this.constructor.name;
+    throw new DeveloperError(
+      'leyyo.payment.unsupported-scope',
+      `${driver} (${this.name}) does not run with the connection scope ${scope}`,
+      {
+        connection: this.name,
+        driver,
+        scope,
+        scopes: [...this.connectionScopes],
+        hint: 'A client per request is for runtimes that forbid reusing a socket across requests (Cloudflare Workers); the drivers of Node.js open one client for the process.',
+        fix: `Leave connectionScope out of the options of ${driver} (process), or use a driver that runs per request.`,
+      },
+    );
+  }
+
+  /** The `connectionScope` of the options; `process` without it. */
+  private _scopeOf(options: O): PaymentConnectionScope {
+    return options.connectionScope ?? 'process';
+  }
+
+  /**
+   * Whether the connection has the request scope, so nothing opens it at start: its client opens
+   * per request.
+   * @throws {DeveloperError} `leyyo.payment.eager-request` when `PAYMENT_EAGER` (`area`) turns it on.
+   */
+  private _isPerRequest(area: boolean | undefined): boolean {
+    if (this._scopeOf(this.resolved()) !== 'request') {
+      return false;
+    }
+    if (area === true) {
+      this._refuseEagerRequest('PAYMENT_EAGER=true');
+    }
+    return true;
+  }
+
+  /**
+   * Refuses to open a connection with the request scope at start.
+   * @throws {DeveloperError} `leyyo.payment.eager-request`.
+   */
+  private _refuseEagerRequest(given: string): never {
+    const driver = this.constructor.name;
+    throw new DeveloperError(
+      'leyyo.payment.eager-request',
+      `${driver} (${this.name}) opens a client per request and cannot open at start (${given})`,
+      {
+        connection: this.name,
+        driver,
+        given,
+        hint: 'With connectionScope request the client opens for each request and closes after it; at start there is no request, so the connection cannot be eager.',
+        fix: `Leave eager out of the options of the "${this.name}" connection (or set it false) and unset PAYMENT_EAGER and PAYMENT_<DRIVER>_EAGER, or use connectionScope process.`,
+      },
+    );
   }
 
   /**

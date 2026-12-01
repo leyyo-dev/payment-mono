@@ -3,12 +3,14 @@
 import { defineLiteral } from '@leyyo/core';
 import { PaymentActionKindItems } from './payment-action-kind.ts';
 import { PaymentCaptureModeItems } from './payment-capture-mode.ts';
+import { PaymentConnectionScopeItems } from './payment-connection-scope.ts';
 import { PaymentFeatureItems } from './payment-feature.ts';
 import { PaymentRefundStatusItems } from './payment-refund-status.ts';
 import { PaymentStatusItems } from './payment-status.ts';
 
 defineLiteral(PaymentActionKindItems, 'leyyo.payment.PaymentActionKind');
 defineLiteral(PaymentCaptureModeItems, 'leyyo.payment.PaymentCaptureMode');
+defineLiteral(PaymentConnectionScopeItems, 'leyyo.payment.PaymentConnectionScope');
 defineLiteral(PaymentFeatureItems, 'leyyo.payment.PaymentFeature');
 defineLiteral(PaymentRefundStatusItems, 'leyyo.payment.PaymentRefundStatus');
 defineLiteral(PaymentStatusItems, 'leyyo.payment.PaymentStatus');

@@ -61,6 +61,8 @@ export type { PaymentActionKind } from './payment-action-kind.ts';
 export { PaymentActionKindItems } from './payment-action-kind.ts';
 export type { PaymentCaptureMode } from './payment-capture-mode.ts';
 export { PaymentCaptureModeItems } from './payment-capture-mode.ts';
+export type { PaymentConnectionScope } from './payment-connection-scope.ts';
+export { PaymentConnectionScopeItems } from './payment-connection-scope.ts';
 export type { PaymentFeature } from './payment-feature.ts';
 export { PaymentFeatureItems } from './payment-feature.ts';
 export type { PaymentRefundStatus } from './payment-refund-status.ts';

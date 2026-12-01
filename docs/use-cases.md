@@ -351,5 +351,15 @@ PaymentCraftgate.configure(PAYMENT_CRAFTGATE_CONFIG); // PAYMENT_CRAFTGATE_EAGER
 - The memory connection of the tests (`PaymentMemory`) opens at start, as it loads nothing: a test
   reads its `native` right after the start. `eager: false` or `PAYMENT_EAGER=false` leaves it for
   its first operation, to test the lazy path.
+- `connectionScope` (`process`, `request`) is in the options already, so a driver that opens a
+  client per request on an edge runtime comes later without changing the API; the open on the
+  first operation stays as it is.
 
 **payment-u311** payment-t307, payment-t308, payment-t309, payment-t310, payment-t312
+
+**payment-d315** payment-t313 — `connectionScope: 'request'` on a driver that runs `process` only:
+refused at attach, or at start when the options come from a config, never ignored.
+
+**payment-e316** payment-t314 — A driver that lists `request` in its `connectionScopes` runs per
+request: a connection of that scope never opens at start (its driver's default eagerness is
+ignored), and `eager: true` or `PAYMENT_EAGER=true` with it is refused.

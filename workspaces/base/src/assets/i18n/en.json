@@ -27,6 +27,10 @@
     "partial-refund": "Partial refund",
     "verify": "Verify notifications"
   },
+  "leyyo.payment.PaymentConnectionScope": {
+    "process": "One client for the process",
+    "request": "One client per request"
+  },
   "leyyo.payment.PaymentCaptureMode": {
     "automatic": "Automatic",
     "manual": "Manual"
