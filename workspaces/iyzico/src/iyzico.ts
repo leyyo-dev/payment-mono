@@ -27,6 +27,7 @@ import {
   type WireNotification,
   type WireRefund,
   type PaymentOperation,
+  type PaymentTransport,
 } from '@leyyo/payment';
 import {
   HttpClient,
@@ -156,6 +157,14 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
   }
 
   /**
+   * The address the driver calls, for the transport policy of `@leyyo/core` (common-1660): an
+   * address given in the options; the default one is the provider's `https` address.
+   */
+  protected override transportOf(options: PaymentIyzicoOptions): readonly PaymentTransport[] {
+    return options.baseUrl === undefined ? [] : [{ address: options.baseUrl }];
+  }
+
+  /**
    * Creates the client and its signer; makes no call.
    * @throws {DeveloperError} `leyyo.payment.iyzico.missing-credentials`.
    */
@@ -175,6 +184,7 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
     const timeoutMs = callTimeoutMs ?? PAYMENT_CALL_TIMEOUT_MS;
     return Promise.resolve({
       client: new HttpClient({
+        ...this.insecureOption(),
         name: 'iyzico',
         baseUrl: (baseUrl ?? PAYMENT_IYZICO_BASE_URL).replace(/\/+$/, ''),
         // A third party: no correlation id, no baggage; only its own signature.

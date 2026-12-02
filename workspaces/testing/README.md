@@ -58,9 +58,11 @@ need no Vitest (memory drivers and helpers) stay in `@leyyo/payment/testing`.
 ## Exports
 
 - `paymentSuite`: the behaviour every payment driver must have: every operation of its `features`, refusals before the driver, error mapping (`failNext`), notifications verified and tampered ones refused, an operation after `close`.
+- `paymentTransportCheck`: inside a test, checks that a driver reports its address to the transport policy of `@leyyo/core` (common-1660): plain `http://` off loopback refused at attach in `production`, accepted with `insecure: { reason }` and listed, loopback and `https://` untouched.
 
 Types:
 
+- `PaymentTransportCase`: a driver under the transport check, with how to attach one of its connections.
 - `PaymentSuiteFactory`: opens a connection for the suite.
 - `PaymentSuiteTarget`: a connected payment connection, with what the suite may do with it.
 - `PaymentSuiteFailure`: a failure the suite asks a driver to fake, by the error class it must come out as.

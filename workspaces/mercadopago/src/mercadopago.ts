@@ -28,6 +28,7 @@ import {
   type WireCreate,
   type WireNotification,
   type WireRefund,
+  type PaymentTransport,
 } from '@leyyo/payment';
 import {
   HttpClient,
@@ -159,6 +160,14 @@ export class PaymentMercadopago extends PaymentBase<HttpClient, PaymentMercadopa
   }
 
   /**
+   * The address the driver calls, for the transport policy of `@leyyo/core` (common-1660): an
+   * address given in the options; the default one is the provider's `https` address.
+   */
+  protected override transportOf(options: PaymentMercadopagoOptions): readonly PaymentTransport[] {
+    return options.baseUrl === undefined ? [] : [{ address: options.baseUrl }];
+  }
+
+  /**
    * Creates the client; makes no call.
    * @throws {DeveloperError} `leyyo.payment.mercadopago.missing-token`.
    */
@@ -178,6 +187,7 @@ export class PaymentMercadopago extends PaymentBase<HttpClient, PaymentMercadopa
     const timeoutMs = callTimeoutMs ?? PAYMENT_CALL_TIMEOUT_MS;
     return Promise.resolve(
       new HttpClient({
+        ...this.insecureOption(),
         name: 'mercadopago',
         baseUrl: baseUrl ?? PAYMENT_MERCADOPAGO_BASE_URL,
         // A third party: no correlation id, no baggage; only its own credentials.

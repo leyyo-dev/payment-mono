@@ -54,17 +54,20 @@ FetchProvider.create().client({ timeoutMs: 30_000 }).attach();
 PaymentAdyen.configure(PAYMENT_ADYEN_CONFIG); // `main`, PAYMENT_ADYEN_*
 ```
 
-| Option            | `PAYMENT_ADYEN_*`  | Default                           | What it is                                                                             |
-| ----------------- | ------------------ | --------------------------------- | -------------------------------------------------------------------------------------- |
-| `apiKey`          | `API_KEY`          | required                          | the API key of the web service user, sent in `X-API-Key`                               |
-| `merchantAccount` | `MERCHANT_ACCOUNT` | required                          | the merchant account of every payment                                                  |
-| `livePrefix`      | `LIVE_PREFIX`      | none: the test environment        | the live URL prefix (Customer Area, Developers, API URLs)                              |
-| `hmacKey`         | `HMAC_KEY`         | none                              | the HMAC key of the webhook, hex; `verify` needs it                                    |
-| `webhookUser`     | `WEBHOOK_USER`     | none                              | the user of the webhook's basic authentication, checked when given                     |
-| `webhookPassword` | `WEBHOOK_PASSWORD` | none                              | its password                                                                           |
-| `baseUrl`         | `BASE_URL`         | `https://checkout-test.adyen.com` | the address of the API, over the test or live one                                      |
-| `callTimeoutMs`   | `CALL_TIMEOUT_MS`  | 1 minute                          | one call; also the client's limit; `0` for none                                        |
-| `eager`           | `EAGER`            | off                               | open the connection at start, not on its first operation; `PAYMENT_EAGER` wins over it |
+| Option            | `PAYMENT_ADYEN_*`  | Default                           | What it is                                                                                                   |
+| ----------------- | ------------------ | --------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `apiKey`          | `API_KEY`          | required                          | the API key of the web service user, sent in `X-API-Key`                                                     |
+| `merchantAccount` | `MERCHANT_ACCOUNT` | required                          | the merchant account of every payment                                                                        |
+| `livePrefix`      | `LIVE_PREFIX`      | none: the test environment        | the live URL prefix (Customer Area, Developers, API URLs)                                                    |
+| `hmacKey`         | `HMAC_KEY`         | none                              | the HMAC key of the webhook, hex; `verify` needs it                                                          |
+| `webhookUser`     | `WEBHOOK_USER`     | none                              | the user of the webhook's basic authentication, checked when given                                           |
+| `webhookPassword` | `WEBHOOK_PASSWORD` | none                              | its password                                                                                                 |
+| `baseUrl`         | `BASE_URL`         | `https://checkout-test.adyen.com` | the address of the API, over the test or live one                                                            |
+| `insecure`        | `INSECURE_REASON`  | none                              | `{ reason }`: the exception from the transport policy of `@leyyo/core` for an `http://` baseUrl off loopback |
+| `callTimeoutMs`   | `CALL_TIMEOUT_MS`  | 1 minute                          | one call; also the client's limit; `0` for none                                                              |
+| `eager`           | `EAGER`            | off                               | open the connection at start, not on its first operation; `PAYMENT_EAGER` wins over it                       |
+
+Since 2026-12-02 (common-1660) an `http://` `baseUrl` off loopback is refused when the connection is attached, or at start for a config (`leyyo.core.transport.refused`), not on its first call; `insecure: { reason }` (`PAYMENT_ADYEN_INSECURE_REASON`) or the trusted network of the deployment (`TRANSPORT_TRUSTED_HOSTS`) lets it through; loopback needs neither.
 
 Every option but `callTimeoutMs` is sealed; `apiKey`, `hmacKey` and `webhookPassword` are
 `@Secret()`. With `livePrefix` the address is

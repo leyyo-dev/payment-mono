@@ -33,6 +33,7 @@ import {
   type WireCheckout,
   type WireNotification,
   type WireRefund,
+  type PaymentTransport,
 } from '@leyyo/payment';
 import {
   HttpClient,
@@ -255,6 +256,14 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
   }
 
   /**
+   * The address the driver calls, for the transport policy of `@leyyo/core` (common-1660): an
+   * address given in the options; the default one is the provider's `https` address.
+   */
+  protected override transportOf(options: PaymentPaypalOptions): readonly PaymentTransport[] {
+    return options.baseUrl === undefined ? [] : [{ address: options.baseUrl }];
+  }
+
+  /**
    * Creates the client and its token provider; makes no call.
    * @throws {DeveloperError} `leyyo.payment.paypal.missing-credentials`.
    */
@@ -275,6 +284,7 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
     const timeoutMs = callTimeoutMs ?? PAYMENT_CALL_TIMEOUT_MS;
     return Promise.resolve(
       new HttpClient({
+        ...this.insecureOption(),
         name: 'paypal',
         baseUrl: base,
         // A third party: no correlation id, no baggage; only its own credentials.

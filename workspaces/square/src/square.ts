@@ -29,6 +29,7 @@ import {
   type WireCreate,
   type WireNotification,
   type WireRefund,
+  type PaymentTransport,
 } from '@leyyo/payment';
 import {
   HttpClient,
@@ -171,6 +172,14 @@ export class PaymentSquare extends PaymentBase<HttpClient, PaymentSquareOptions>
   }
 
   /**
+   * The address the driver calls, for the transport policy of `@leyyo/core` (common-1660): an
+   * address given in the options; the default one is the provider's `https` address.
+   */
+  protected override transportOf(options: PaymentSquareOptions): readonly PaymentTransport[] {
+    return options.baseUrl === undefined ? [] : [{ address: options.baseUrl }];
+  }
+
+  /**
    * Creates the client; makes no call.
    * @throws {DeveloperError} `leyyo.payment.square.missing-token`.
    */
@@ -191,6 +200,7 @@ export class PaymentSquare extends PaymentBase<HttpClient, PaymentSquareOptions>
     const timeoutMs = callTimeoutMs ?? PAYMENT_CALL_TIMEOUT_MS;
     return Promise.resolve(
       new HttpClient({
+        ...this.insecureOption(),
         name: 'square',
         baseUrl:
           baseUrl ?? (isSandbox === true ? PAYMENT_SQUARE_SANDBOX_URL : PAYMENT_SQUARE_BASE_URL),

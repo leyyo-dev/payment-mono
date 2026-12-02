@@ -27,6 +27,7 @@ import {
   type WireCapture,
   type WireCreate,
   type WireRefund,
+  type PaymentTransport,
 } from '@leyyo/payment';
 import {
   HttpClient,
@@ -186,6 +187,14 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
   }
 
   /**
+   * The address the driver calls, for the transport policy of `@leyyo/core` (common-1660): an
+   * address given in the options; the default one is the provider's `https` address.
+   */
+  protected override transportOf(options: PaymentAmazonpayOptions): readonly PaymentTransport[] {
+    return options.baseUrl === undefined ? [] : [{ address: options.baseUrl }];
+  }
+
+  /**
    * Creates the client and its signer; makes no call.
    * @throws {DeveloperError} `leyyo.payment.amazonpay.missing-credentials`,
    * `leyyo.payment.amazonpay.wrong-region`, `leyyo.payment.amazonpay.wrong-key`,
@@ -226,6 +235,7 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
       prefix,
       privateKey: key,
       client: new HttpClient({
+        ...this.insecureOption(),
         name: 'amazonpay',
         baseUrl: base,
         // A third party: no correlation id, no baggage; only its own signature.

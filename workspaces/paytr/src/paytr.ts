@@ -25,6 +25,7 @@ import {
   type WireNotification,
   type WireRefund,
   type PaymentOperation,
+  type PaymentTransport,
 } from '@leyyo/payment';
 import {
   HttpClient,
@@ -154,6 +155,14 @@ export class PaymentPaytr extends PaymentBase<HttpClient, PaymentPaytrOptions> {
   }
 
   /**
+   * The address the driver calls, for the transport policy of `@leyyo/core` (common-1660): an
+   * address given in the options; the default one is the provider's `https` address.
+   */
+  protected override transportOf(options: PaymentPaytrOptions): readonly PaymentTransport[] {
+    return options.baseUrl === undefined ? [] : [{ address: options.baseUrl }];
+  }
+
+  /**
    * Creates the client; makes no call (PayTR has no free one).
    * @throws {DeveloperError} `leyyo.payment.paytr.missing-credentials`,
    * `leyyo.payment.paytr.invalid-installment`.
@@ -190,6 +199,7 @@ export class PaymentPaytr extends PaymentBase<HttpClient, PaymentPaytrOptions> {
     const timeoutMs = callTimeoutMs ?? PAYMENT_CALL_TIMEOUT_MS;
     return Promise.resolve(
       new HttpClient({
+        ...this.insecureOption(),
         name: 'paytr',
         baseUrl: baseUrl ?? PAYMENT_PAYTR_BASE_URL,
         // A third party: no correlation id, no baggage; the credentials go as hashes in the body.

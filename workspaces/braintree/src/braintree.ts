@@ -27,6 +27,7 @@ import {
   type WireCapture,
   type WireCreate,
   type WireRefund,
+  type PaymentTransport,
 } from '@leyyo/payment';
 import {
   HttpClient,
@@ -245,6 +246,14 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
   }
 
   /**
+   * The address the driver calls, for the transport policy of `@leyyo/core` (common-1660): an
+   * address given in the options; the default one is the provider's `https` address.
+   */
+  protected override transportOf(options: PaymentBraintreeOptions): readonly PaymentTransport[] {
+    return options.baseUrl === undefined ? [] : [{ address: options.baseUrl }];
+  }
+
+  /**
    * Creates the client and asks Braintree for the currency of the merchant account
    * (`merchantAccountId`, or the default one), so a wrong `currency` is refused before anything
    * is charged: Braintree charges in the account's currency whatever the request says.
@@ -278,6 +287,7 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
     }
     const timeoutMs = callTimeoutMs ?? PAYMENT_CALL_TIMEOUT_MS;
     const native = new HttpClient({
+      ...this.insecureOption(),
       name: 'braintree',
       baseUrl: baseUrl ?? PAYMENT_BRAINTREE_BASE_URL,
       // A third party: no correlation id, no baggage; only its own credentials.

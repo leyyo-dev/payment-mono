@@ -9,3 +9,4 @@ export {
   type PaymentSuiteRefusal,
   type PaymentSuiteTarget,
 } from './suite.ts';
+export { paymentTransportCheck, type PaymentTransportCase } from './transport.ts';

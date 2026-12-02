@@ -10,6 +10,7 @@ export {
   type PaymentErrorClass,
   type PaymentOptions,
   type PaymentSettings,
+  type PaymentTransport,
 } from './base.ts';
 export { PAYMENT_CONFIG, PaymentConfig } from './config/payment.config.ts';
 export type {

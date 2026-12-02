@@ -195,6 +195,19 @@ the scope, once the config is loaded for a connection that reads its config.
 - Notifications come in through the HTTP server, not the connection, so `verify` works the same in
   either scope.
 
+## Transport policy
+
+Since 2026-12-02 (common-1660) every driver reports the addresses it calls to the transport policy
+of `@leyyo/core` (`transportOf(options)` of the base), at attach for options given in code and when
+the config is read (at start) for a config section: an address that leaves the machine without
+verified TLS (`http://` off loopback) is refused (`leyyo.core.transport.refused`) unless the
+connection has `insecure: { reason }` (`PAYMENT_<DRIVER>_INSECURE_REASON`, the option every
+driver shares) or its host is in the trusted network of the deployment (`TRANSPORT_TRUSTED_HOSTS`).
+The reason is required in `staging` and `production`; every exception is warned about once and
+listed in the health output (`transport-exceptions`). The providers' own addresses are `https`, and
+loopback (a fake on this machine) needs nothing. A driver on `HttpClient` of `@leyyo/http` spreads
+`insecureOption()` into the client's options, since the client checks its `baseUrl` again.
+
 ## Errors
 
 One class per kind; none carries a code:

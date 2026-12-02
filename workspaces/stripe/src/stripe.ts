@@ -30,6 +30,7 @@ import {
   type WireCreate,
   type WireNotification,
   type WireRefund,
+  type PaymentTransport,
 } from '@leyyo/payment';
 import {
   HttpClient,
@@ -207,6 +208,14 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
   }
 
   /**
+   * The address the driver calls, for the transport policy of `@leyyo/core` (common-1660): an
+   * address given in the options; the default one is the provider's `https` address.
+   */
+  protected override transportOf(options: PaymentStripeOptions): readonly PaymentTransport[] {
+    return options.baseUrl === undefined ? [] : [{ address: options.baseUrl }];
+  }
+
+  /**
    * Creates the client; makes no call (a restricted key may read nothing but what it changes).
    * @throws {DeveloperError} `leyyo.payment.stripe.missing-key`.
    */
@@ -226,6 +235,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     const timeoutMs = callTimeoutMs ?? PAYMENT_CALL_TIMEOUT_MS;
     return Promise.resolve(
       new HttpClient({
+        ...this.insecureOption(),
         name: 'stripe',
         baseUrl: baseUrl ?? PAYMENT_STRIPE_BASE_URL,
         // A third party: no correlation id, no baggage; only its own credentials.

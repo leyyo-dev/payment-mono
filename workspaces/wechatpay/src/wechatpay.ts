@@ -36,6 +36,7 @@ import {
   type WireNotification,
   type WireRefund,
   type PaymentOperation,
+  type PaymentTransport,
 } from '@leyyo/payment';
 import {
   HttpClient,
@@ -200,6 +201,14 @@ export class PaymentWechatpay extends PaymentBase<PaymentWechatpayNative, Paymen
   }
 
   /**
+   * The address the driver calls, for the transport policy of `@leyyo/core` (common-1660): an
+   * address given in the options; the default one is the provider's `https` address.
+   */
+  protected override transportOf(options: PaymentWechatpayOptions): readonly PaymentTransport[] {
+    return options.baseUrl === undefined ? [] : [{ address: options.baseUrl }];
+  }
+
+  /**
    * Creates the client and its signer, and reads the keys; makes no call.
    * @throws {DeveloperError} `leyyo.payment.wechatpay.missing-credentials`,
    * `leyyo.payment.wechatpay.wrong-key`, `leyyo.payment.wechatpay.wrong-api-v3-key`,
@@ -238,6 +247,7 @@ export class PaymentWechatpay extends PaymentBase<PaymentWechatpayNative, Paymen
       platformKey,
       platformKeyId,
       client: new HttpClient({
+        ...this.insecureOption(),
         name: 'wechatpay',
         baseUrl: (baseUrl ?? PAYMENT_WECHATPAY_BASE_URL).replace(/\/+$/, ''),
         // A third party: no correlation id, no baggage; only its own signature.

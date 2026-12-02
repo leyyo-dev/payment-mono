@@ -29,6 +29,7 @@ import {
   type WireNotification,
   type WireOrder,
   type WireRefund,
+  type PaymentTransport,
 } from '@leyyo/payment';
 import {
   HttpClient,
@@ -186,6 +187,14 @@ export class PaymentMollie extends PaymentBase<HttpClient, PaymentMollieOptions>
   }
 
   /**
+   * The address the driver calls, for the transport policy of `@leyyo/core` (common-1660): an
+   * address given in the options; the default one is the provider's `https` address.
+   */
+  protected override transportOf(options: PaymentMollieOptions): readonly PaymentTransport[] {
+    return options.baseUrl === undefined ? [] : [{ address: options.baseUrl }];
+  }
+
+  /**
    * Creates the client; makes no call.
    * @throws {DeveloperError} `leyyo.payment.mollie.missing-key`.
    */
@@ -205,6 +214,7 @@ export class PaymentMollie extends PaymentBase<HttpClient, PaymentMollieOptions>
     const timeoutMs = callTimeoutMs ?? PAYMENT_CALL_TIMEOUT_MS;
     return Promise.resolve(
       new HttpClient({
+        ...this.insecureOption(),
         name: 'mollie',
         baseUrl: baseUrl ?? PAYMENT_MOLLIE_BASE_URL,
         // A third party: no correlation id, no baggage; only its own credentials.

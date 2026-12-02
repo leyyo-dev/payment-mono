@@ -1,4 +1,4 @@
-import { Config, Field, Sealed, Secret } from '@leyyo/core';
+import { Config, Field, Sealed, Secret, TransportInsecureConfig } from '@leyyo/core';
 import type { PaymentOptions } from '@leyyo/payment';
 
 /** The FQN of `PaymentAdyenConfig`, its token in `.configure(...)`. */
@@ -62,4 +62,6 @@ export class PaymentAdyenConfig implements PaymentAdyenOptions {
    * operation). `PAYMENT_EAGER` wins over it.
    */
   @Field('boolean | undefined') eager: boolean | undefined;
+  /** `PAYMENT_ADYEN_INSECURE_REASON`: the exception from the transport policy, with its reason. */
+  @Field(TransportInsecureConfig) insecure!: TransportInsecureConfig;
 }

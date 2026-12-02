@@ -53,14 +53,17 @@ FetchProvider.create().client({ timeoutMs: 30_000 }).attach();
 PaymentMercadopago.configure(PAYMENT_MERCADOPAGO_CONFIG); // `main`, PAYMENT_MERCADOPAGO_*
 ```
 
-| Option            | `PAYMENT_MERCADOPAGO_*` | Default                       | What it is                                                                             |
-| ----------------- | ----------------------- | ----------------------------- | -------------------------------------------------------------------------------------- |
-| `accessToken`     | `ACCESS_TOKEN`          | required                      | the access token of the application (or of a test user)                                |
-| `webhookSecret`   | `WEBHOOK_SECRET`        | none                          | the secret signature of the webhooks                                                   |
-| `notificationUrl` | `NOTIFICATION_URL`      | the application's webhook     | `notification_url` of every preference and payment                                     |
-| `baseUrl`         | `BASE_URL`              | `https://api.mercadopago.com` | the address of the API (a proxy, a test)                                               |
-| `callTimeoutMs`   | `CALL_TIMEOUT_MS`       | 1 minute                      | one call; also the client's limit; `0` for none                                        |
-| `eager`           | `EAGER`                 | off                           | open the connection at start, not on its first operation; `PAYMENT_EAGER` wins over it |
+| Option            | `PAYMENT_MERCADOPAGO_*` | Default                       | What it is                                                                                                   |
+| ----------------- | ----------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `accessToken`     | `ACCESS_TOKEN`          | required                      | the access token of the application (or of a test user)                                                      |
+| `webhookSecret`   | `WEBHOOK_SECRET`        | none                          | the secret signature of the webhooks                                                                         |
+| `notificationUrl` | `NOTIFICATION_URL`      | the application's webhook     | `notification_url` of every preference and payment                                                           |
+| `baseUrl`         | `BASE_URL`              | `https://api.mercadopago.com` | the address of the API (a proxy, a test)                                                                     |
+| `insecure`        | `INSECURE_REASON`       | none                          | `{ reason }`: the exception from the transport policy of `@leyyo/core` for an `http://` baseUrl off loopback |
+| `callTimeoutMs`   | `CALL_TIMEOUT_MS`       | 1 minute                      | one call; also the client's limit; `0` for none                                                              |
+| `eager`           | `EAGER`                 | off                           | open the connection at start, not on its first operation; `PAYMENT_EAGER` wins over it                       |
+
+Since 2026-12-02 (common-1660) an `http://` `baseUrl` off loopback is refused when the connection is attached, or at start for a config (`leyyo.core.transport.refused`), not on its first call; `insecure: { reason }` (`PAYMENT_MERCADOPAGO_INSECURE_REASON`) or the trusted network of the deployment (`TRANSPORT_TRUSTED_HOSTS`) lets it through; loopback needs neither.
 
 `accessToken`, `webhookSecret`, `notificationUrl` and `baseUrl` are sealed; the two secrets are
 `@Secret()`. An empty token stops the connect (`leyyo.payment.mercadopago.missing-token`);

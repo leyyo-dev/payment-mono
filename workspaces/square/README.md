@@ -51,17 +51,20 @@ FetchProvider.create().client({ timeoutMs: 30_000 }).attach();
 PaymentSquare.configure(PAYMENT_SQUARE_CONFIG); // `main`, PAYMENT_SQUARE_*
 ```
 
-| Option          | `PAYMENT_SQUARE_*` | Default                        | What it is                                                                             |
-| --------------- | ------------------ | ------------------------------ | -------------------------------------------------------------------------------------- |
-| `accessToken`   | `ACCESS_TOKEN`     | required                       | the access token, sent as a bearer token                                               |
-| `locationId`    | `LOCATION_ID`      | required                       | the location of the payments and the payment links                                     |
-| `isSandbox`     | `IS_SANDBOX`       | `false`                        | the token is one of the sandbox: `connect.squareupsandbox.com`                         |
-| `webhookSecret` | `WEBHOOK_SECRET`   | none                           | the signature key of the webhook subscription                                          |
-| `webhookUrl`    | `WEBHOOK_URL`      | none                           | its notification URL, exactly as registered                                            |
-| `apiVersion`    | `API_VERSION`      | `2026-11-18`                   | `Square-Version` of every request                                                      |
-| `baseUrl`       | `BASE_URL`         | `https://connect.squareup.com` | the address of the API, over `isSandbox`                                               |
-| `callTimeoutMs` | `CALL_TIMEOUT_MS`  | 1 minute                       | one call; also the client's limit; `0` for none                                        |
-| `eager`         | `EAGER`            | off                            | open the connection at start, not on its first operation; `PAYMENT_EAGER` wins over it |
+| Option          | `PAYMENT_SQUARE_*` | Default                        | What it is                                                                                                   |
+| --------------- | ------------------ | ------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `accessToken`   | `ACCESS_TOKEN`     | required                       | the access token, sent as a bearer token                                                                     |
+| `locationId`    | `LOCATION_ID`      | required                       | the location of the payments and the payment links                                                           |
+| `isSandbox`     | `IS_SANDBOX`       | `false`                        | the token is one of the sandbox: `connect.squareupsandbox.com`                                               |
+| `webhookSecret` | `WEBHOOK_SECRET`   | none                           | the signature key of the webhook subscription                                                                |
+| `webhookUrl`    | `WEBHOOK_URL`      | none                           | its notification URL, exactly as registered                                                                  |
+| `apiVersion`    | `API_VERSION`      | `2026-11-18`                   | `Square-Version` of every request                                                                            |
+| `baseUrl`       | `BASE_URL`         | `https://connect.squareup.com` | the address of the API, over `isSandbox`                                                                     |
+| `insecure`      | `INSECURE_REASON`  | none                           | `{ reason }`: the exception from the transport policy of `@leyyo/core` for an `http://` baseUrl off loopback |
+| `callTimeoutMs` | `CALL_TIMEOUT_MS`  | 1 minute                       | one call; also the client's limit; `0` for none                                                              |
+| `eager`         | `EAGER`            | off                            | open the connection at start, not on its first operation; `PAYMENT_EAGER` wins over it                       |
+
+Since 2026-12-02 (common-1660) an `http://` `baseUrl` off loopback is refused when the connection is attached, or at start for a config (`leyyo.core.transport.refused`), not on its first call; `insecure: { reason }` (`PAYMENT_SQUARE_INSECURE_REASON`) or the trusted network of the deployment (`TRANSPORT_TRUSTED_HOSTS`) lets it through; loopback needs neither.
 
 Every option but `callTimeoutMs` is sealed; `accessToken` and `webhookSecret` are `@Secret()`. An
 empty token or location stops the connect (`leyyo.payment.square.missing-token`). `Square-Version`

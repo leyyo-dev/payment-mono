@@ -25,6 +25,7 @@ import {
   type WireNotification,
   type WireOrder,
   type WireRefund,
+  type PaymentTransport,
 } from '@leyyo/payment';
 import {
   HttpClient,
@@ -174,6 +175,14 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
   }
 
   /**
+   * The address the driver calls, for the transport policy of `@leyyo/core` (common-1660): an
+   * address given in the options; the default one is the provider's `https` address.
+   */
+  protected override transportOf(options: PaymentCheckoutcomOptions): readonly PaymentTransport[] {
+    return options.baseUrl === undefined ? [] : [{ address: options.baseUrl }];
+  }
+
+  /**
    * Creates the client; makes no call. The host is the sandbox's for a `sk_sbox_` or `sk_test_`
    * key. A key of the previous platform goes without `Bearer`, through the client's request
    * signer, which writes `Authorization` as it is.
@@ -199,6 +208,7 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
     const timeoutMs = callTimeoutMs ?? PAYMENT_CALL_TIMEOUT_MS;
     return Promise.resolve(
       new HttpClient({
+        ...this.insecureOption(),
         name: 'checkoutcom',
         baseUrl: baseUrl ?? `https://${prefix === undefined ? '' : `${prefix}.`}${host}`,
         // A third party: no correlation id, no baggage; only its own credentials.

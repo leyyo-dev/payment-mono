@@ -60,10 +60,13 @@ PaymentIyzico.configure(PAYMENT_IYZICO_CONFIG); // `main`, PAYMENT_IYZICO_*
 | `apiKey`        | `API_KEY`          | required                  | the API key (`sandbox-...` in the sandbox)                                                                    |
 | `secretKey`     | `SECRET_KEY`       | required                  | the secret key; it signs the requests, checks the answers and the webhooks, never travels                     |
 | `baseUrl`       | `BASE_URL`         | `https://api.iyzipay.com` | the address of the API; `https://sandbox-api.iyzipay.com` for the sandbox (`PAYMENT_IYZICO_SANDBOX_BASE_URL`) |
+| `insecure`      | `INSECURE_REASON`  | none                      | `{ reason }`: the exception from the transport policy of `@leyyo/core` for an `http://` baseUrl off loopback  |
 | `itemCategory`  | `ITEM_CATEGORY`    | `General`                 | `category1` of every basket item, which iyzico requires                                                       |
 | `itemType`      | `ITEM_TYPE`        | `VIRTUAL`                 | `itemType` of every basket item; `PHYSICAL` sends the customer's address as the shipping address too          |
 | `callTimeoutMs` | `CALL_TIMEOUT_MS`  | 1 minute                  | one call; also the client's limit; `0` for none                                                               |
 | `eager`         | `EAGER`            | off                       | open the connection at start, not on its first operation; `PAYMENT_EAGER` wins over it                        |
+
+Since 2026-12-02 (common-1660) an `http://` `baseUrl` off loopback is refused when the connection is attached, or at start for a config (`leyyo.core.transport.refused`), not on its first call; `insecure: { reason }` (`PAYMENT_IYZICO_INSECURE_REASON`) or the trusted network of the deployment (`TRANSPORT_TRUSTED_HOSTS`) lets it through; loopback needs neither.
 
 The keys and `baseUrl` are sealed; the keys are `@Secret()`. A missing key stops the connect
 (`leyyo.payment.iyzico.missing-credentials`). The client sends no correlation id and no baggage.

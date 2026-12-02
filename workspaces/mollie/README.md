@@ -52,14 +52,17 @@ FetchProvider.create().client({ timeoutMs: 30_000 }).attach();
 PaymentMollie.configure(PAYMENT_MOLLIE_CONFIG); // `main`, PAYMENT_MOLLIE_*
 ```
 
-| Option          | `PAYMENT_MOLLIE_*` | Default                  | What it is                                                                             |
-| --------------- | ------------------ | ------------------------ | -------------------------------------------------------------------------------------- |
-| `apiKey`        | `API_KEY`          | required                 | the API key (`test_...`, `live_...`) or an access token (`access_...`)                 |
-| `webhookUrl`    | `WEBHOOK_URL`      | none                     | `webhookUrl` of every payment: where Mollie posts its changes                          |
-| `webhookSecret` | `WEBHOOK_SECRET`   | none                     | the signing secret of next-gen webhooks                                                |
-| `baseUrl`       | `BASE_URL`         | `https://api.mollie.com` | the address of the API (a proxy, a test)                                               |
-| `callTimeoutMs` | `CALL_TIMEOUT_MS`  | 1 minute                 | one call; also the client's limit; `0` for none                                        |
-| `eager`         | `EAGER`            | off                      | open the connection at start, not on its first operation; `PAYMENT_EAGER` wins over it |
+| Option          | `PAYMENT_MOLLIE_*` | Default                  | What it is                                                                                                   |
+| --------------- | ------------------ | ------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `apiKey`        | `API_KEY`          | required                 | the API key (`test_...`, `live_...`) or an access token (`access_...`)                                       |
+| `webhookUrl`    | `WEBHOOK_URL`      | none                     | `webhookUrl` of every payment: where Mollie posts its changes                                                |
+| `webhookSecret` | `WEBHOOK_SECRET`   | none                     | the signing secret of next-gen webhooks                                                                      |
+| `baseUrl`       | `BASE_URL`         | `https://api.mollie.com` | the address of the API (a proxy, a test)                                                                     |
+| `insecure`      | `INSECURE_REASON`  | none                     | `{ reason }`: the exception from the transport policy of `@leyyo/core` for an `http://` baseUrl off loopback |
+| `callTimeoutMs` | `CALL_TIMEOUT_MS`  | 1 minute                 | one call; also the client's limit; `0` for none                                                              |
+| `eager`         | `EAGER`            | off                      | open the connection at start, not on its first operation; `PAYMENT_EAGER` wins over it                       |
+
+Since 2026-12-02 (common-1660) an `http://` `baseUrl` off loopback is refused when the connection is attached, or at start for a config (`leyyo.core.transport.refused`), not on its first call; `insecure: { reason }` (`PAYMENT_MOLLIE_INSECURE_REASON`) or the trusted network of the deployment (`TRANSPORT_TRUSTED_HOSTS`) lets it through; loopback needs neither.
 
 All but `callTimeoutMs` are sealed; `apiKey` and `webhookSecret` are `@Secret()`. A key of no
 kind stops the connect (`leyyo.payment.mollie.missing-key`); a signed notification without

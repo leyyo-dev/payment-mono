@@ -28,6 +28,7 @@ import {
   type WireNotification,
   type WireOrder,
   type WireRefund,
+  type PaymentTransport,
 } from '@leyyo/payment';
 import {
   HttpClient,
@@ -189,6 +190,14 @@ export class PaymentCraftgate extends PaymentBase<PaymentCraftgateNative, Paymen
   }
 
   /**
+   * The address the driver calls, for the transport policy of `@leyyo/core` (common-1660): an
+   * address given in the options; the default one is the provider's `https` address.
+   */
+  protected override transportOf(options: PaymentCraftgateOptions): readonly PaymentTransport[] {
+    return options.baseUrl === undefined ? [] : [{ address: options.baseUrl }];
+  }
+
+  /**
    * Creates the client; makes no call.
    * @throws {DeveloperError} `leyyo.payment.craftgate.missing-credentials`.
    */
@@ -210,6 +219,7 @@ export class PaymentCraftgate extends PaymentBase<PaymentCraftgateNative, Paymen
     return Promise.resolve({
       baseUrl: base,
       client: new HttpClient({
+        ...this.insecureOption(),
         name: 'craftgate',
         baseUrl: base,
         // A third party: no correlation id, no baggage; the signature goes in its own headers.

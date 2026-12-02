@@ -51,14 +51,17 @@ FetchProvider.create().client({ timeoutMs: 30_000 }).attach();
 PaymentRazorpay.configure(PAYMENT_RAZORPAY_CONFIG); // `main`, PAYMENT_RAZORPAY_*
 ```
 
-| Option          | `PAYMENT_RAZORPAY_*` | Default                    | What it is                                                                             |
-| --------------- | -------------------- | -------------------------- | -------------------------------------------------------------------------------------- |
-| `keyId`         | `KEY_ID`             | required                   | the Key ID (`rzp_test_...`, `rzp_live_...`)                                            |
-| `keySecret`     | `KEY_SECRET`         | required                   | the Key Secret                                                                         |
-| `webhookSecret` | `WEBHOOK_SECRET`     | none                       | the secret of the webhook set in the Dashboard                                         |
-| `baseUrl`       | `BASE_URL`           | `https://api.razorpay.com` | the address of the API (a proxy, a test)                                               |
-| `callTimeoutMs` | `CALL_TIMEOUT_MS`    | 1 minute                   | one call; also the client's limit; `0` for none                                        |
-| `eager`         | `EAGER`              | off                        | open the connection at start, not on its first operation; `PAYMENT_EAGER` wins over it |
+| Option          | `PAYMENT_RAZORPAY_*` | Default                    | What it is                                                                                                   |
+| --------------- | -------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `keyId`         | `KEY_ID`             | required                   | the Key ID (`rzp_test_...`, `rzp_live_...`)                                                                  |
+| `keySecret`     | `KEY_SECRET`         | required                   | the Key Secret                                                                                               |
+| `webhookSecret` | `WEBHOOK_SECRET`     | none                       | the secret of the webhook set in the Dashboard                                                               |
+| `baseUrl`       | `BASE_URL`           | `https://api.razorpay.com` | the address of the API (a proxy, a test)                                                                     |
+| `insecure`      | `INSECURE_REASON`    | none                       | `{ reason }`: the exception from the transport policy of `@leyyo/core` for an `http://` baseUrl off loopback |
+| `callTimeoutMs` | `CALL_TIMEOUT_MS`    | 1 minute                   | one call; also the client's limit; `0` for none                                                              |
+| `eager`         | `EAGER`              | off                        | open the connection at start, not on its first operation; `PAYMENT_EAGER` wins over it                       |
+
+Since 2026-12-02 (common-1660) an `http://` `baseUrl` off loopback is refused when the connection is attached, or at start for a config (`leyyo.core.transport.refused`), not on its first call; `insecure: { reason }` (`PAYMENT_RAZORPAY_INSECURE_REASON`) or the trusted network of the deployment (`TRANSPORT_TRUSTED_HOSTS`) lets it through; loopback needs neither.
 
 `keyId`, `keySecret`, `webhookSecret` and `baseUrl` are sealed; the two secrets are `@Secret()`.
 A Key ID that does not start with `rzp_` or an empty secret stops the connect

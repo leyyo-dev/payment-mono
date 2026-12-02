@@ -60,8 +60,11 @@ PaymentCraftgate.configure(PAYMENT_CRAFTGATE_CONFIG); // `main`, PAYMENT_CRAFTGA
 | `secretKey`     | `SECRET_KEY`          | required                   | the secret key; it signs every request, never travels                                                             |
 | `webhookKey`    | `WEBHOOK_KEY`         | none                       | the merchant's webhook key; `verify` needs it                                                                     |
 | `baseUrl`       | `BASE_URL`            | `https://api.craftgate.io` | the address of the API; `https://sandbox-api.craftgate.io` for the sandbox (`PAYMENT_CRAFTGATE_SANDBOX_BASE_URL`) |
+| `insecure`      | `INSECURE_REASON`     | none                       | `{ reason }`: the exception from the transport policy of `@leyyo/core` for an `http://` baseUrl off loopback      |
 | `callTimeoutMs` | `CALL_TIMEOUT_MS`     | 1 minute                   | one call; also the client's limit; `0` for none                                                                   |
 | `eager`         | `EAGER`               | off                        | open the connection at start, not on its first operation; `PAYMENT_EAGER` wins over it                            |
+
+Since 2026-12-02 (common-1660) an `http://` `baseUrl` off loopback is refused when the connection is attached, or at start for a config (`leyyo.core.transport.refused`), not on its first call; `insecure: { reason }` (`PAYMENT_CRAFTGATE_INSECURE_REASON`) or the trusted network of the deployment (`TRANSPORT_TRUSTED_HOSTS`) lets it through; loopback needs neither.
 
 The three keys and `baseUrl` are sealed; the keys are `@Secret()`. A missing API or secret key stops
 the connect (`leyyo.payment.craftgate.missing-credentials`); `verify` without `webhookKey` is
