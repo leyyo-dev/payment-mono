@@ -66,8 +66,8 @@ PaymentBraintree.configure(PAYMENT_BRAINTREE_CONFIG); // `main`, PAYMENT_BRAINTR
 All but `callTimeoutMs` are sealed; `privateKey` is `@Secret()`. A missing key stops the connect
 (`leyyo.payment.braintree.missing-keys`), as does a currency that is no ISO 4217 code
 (`leyyo.payment.braintree.unknown-currency`). `PAYMENT_BRAINTREE_SANDBOX_URL` is exported. The
-client sends no correlation id and no baggage. `connectTimeoutMs` and `webhookToleranceMs` are not
-used: opening makes no call.
+client sends no correlation id and no baggage. Opening makes one call, the merchant account's
+currency (below), under `callTimeoutMs`; `connectTimeoutMs` and `webhookToleranceMs` are not used.
 
 ## Features
 
@@ -94,9 +94,14 @@ payment page (its Drop-in UI and Hosted Fields run in the browser and give the n
   (`PROCESSOR_DECLINED`, `GATEWAY_REJECTED`, `FAILED`, `SETTLEMENT_DECLINED`) is
   `PaymentDeclinedError`.
 - **The currency is the merchant account's**: Braintree charges in it whatever the request says,
-  so a request in another currency is refused with `field: 'currency'` before the call, never
-  charged as the same digits of another currency. A business with several currencies attaches one
-  connection per merchant account.
+  so a request in another currency than `currency` is refused with `field: 'currency'` before the
+  call. When the connection opens, the driver asks Braintree for the currency of the merchant
+  account (`merchantAccountId`, or the default account; `viewer.merchant.merchantAccounts`) and
+  refuses a `currency` that differs with the developer error
+  `leyyo.payment.braintree.currency-mismatch` (`unknown-merchant-account` when the keys see no
+  such account), so a wrong setting never charges the same digits in the account's real currency.
+  This is one call at connect; with `eager` it runs at start. A business with several currencies
+  attaches one connection per merchant account.
 - **cancel** voids an authorized or submitted transaction; a settled one is not voided but
   refunded, which is `refund`'s (`reverseTransaction`, which picks either, is not used).
 - **refund**: `amount`, `orderId` (the refund's reference), `description` (the reason).

@@ -54,14 +54,20 @@ describe('requests', () => {
   test('[payment-t111] a charge: Basic of the key pair, the version, apiRequestKey, the order id', async () => {
     const before = api.requests().length;
     const payment = await connected({ merchantAccountId: 'velo_eur' });
-    // No call at connect.
-    assert.equal(api.requests().length, before);
+    // One call at connect: the currency of the merchant account.
+    const [account] = since(before);
+    assert.equal(since(before).length, 1);
+    assert.ok(account !== undefined);
+    testMatch.same(callOf(account), {
+      operation: 'Account',
+      variables: { input: { merchantAccountId: { is: 'velo_eur' } } },
+    });
     const made = await payment.create({
       ...ORDER,
       paymentMethod: 'fake-valid-nonce',
       idempotencyKey: 'order-1001',
     });
-    const [request] = since(before);
+    const [, request] = since(before);
     assert.equal(request?.path, '/graphql');
     const basic = Buffer.from(`${KEYS.publicKey}:${KEYS.privateKey}`).toString('base64');
     assert.equal(request.headers.authorization, `Basic ${basic}`);
@@ -214,7 +220,8 @@ describe('errors', () => {
   });
 
   test('[payment-t116] a server nothing listens on, missing keys, an unknown currency', async () => {
-    const payment = await connected({ baseUrl: 'http://127.0.0.1:9' });
+    attachFetch();
+    const payment = PaymentBraintree.configure({ ...KEYS, baseUrl: 'http://127.0.0.1:9' }).attach();
     await assert.rejects(payment.get(TRANSACTION_ID), PaymentUnavailableError);
     const none = PaymentBraintree.named('none')
       .configure({ ...KEYS, privateKey: '' })
@@ -230,6 +237,44 @@ describe('errors', () => {
       await testTool.rejectionCodeOf(odd.connect()),
       'leyyo.payment.braintree.unknown-currency',
     );
+  });
+});
+
+describe('merchant account', () => {
+  test("[payment-t326] a currency other than the merchant account's is refused when the connection opens", async () => {
+    attachFetch();
+    const before = api.requests().length;
+    // The default account of the fake is in EUR; velo_usd is in USD.
+    const usd = PaymentBraintree.named('usd')
+      .configure({ ...KEYS, currency: 'USD', baseUrl: api.url() })
+      .attach();
+    assert.equal(
+      await testTool.rejectionCodeOf(usd.connect()),
+      'leyyo.payment.braintree.currency-mismatch',
+    );
+    const wrong = PaymentBraintree.named('wrong')
+      .configure({ ...KEYS, merchantAccountId: 'velo_usd', baseUrl: api.url() })
+      .attach();
+    assert.equal(
+      await testTool.rejectionCodeOf(wrong.connect()),
+      'leyyo.payment.braintree.currency-mismatch',
+    );
+    const none = PaymentBraintree.named('none')
+      .configure({ ...KEYS, merchantAccountId: 'velo_try', baseUrl: api.url() })
+      .attach();
+    assert.equal(
+      await testTool.rejectionCodeOf(none.connect()),
+      'leyyo.payment.braintree.unknown-merchant-account',
+    );
+    // Nothing was charged: only the questions about the account were asked.
+    testMatch.same(
+      since(before).map((r) => callOf(r).operation),
+      ['Account', 'Account', 'Account'],
+    );
+    const usdAccount = PaymentBraintree.named('usd-account')
+      .configure({ ...KEYS, currency: 'USD', merchantAccountId: 'velo_usd', baseUrl: api.url() })
+      .attach();
+    await usdAccount.connect();
   });
 });
 

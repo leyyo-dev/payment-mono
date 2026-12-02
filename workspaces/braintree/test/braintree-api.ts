@@ -59,6 +59,18 @@ export function answerOf(request: TestHttpRequest, count: number): TestHttpReply
     typeof input['transactionId'] === 'string' ? input['transactionId'] : `txn${String(count)}`;
   const data: Readonly<Record<string, unknown>> = {
     Ping: { ping: 'pong' },
+    Account: {
+      viewer: {
+        merchant: {
+          merchantAccounts: {
+            edges: [
+              { node: { id: 'velo_usd', currencyCode: 'USD', isDefault: false } },
+              { node: { id: 'velo_eur', currencyCode: 'EUR', isDefault: true } },
+            ],
+          },
+        },
+      },
+    },
     Read: { node: transactionOf(String(variables['id']), 'SETTLED') },
     Charge: { chargePaymentMethod: { transaction: transactionOf(id, 'SUBMITTED_FOR_SETTLEMENT') } },
     Authorize: { authorizePaymentMethod: { transaction: transactionOf(id, 'AUTHORIZED') } },

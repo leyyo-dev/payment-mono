@@ -21,7 +21,8 @@ export interface PaymentBraintreeOptions extends PaymentOptions {
   readonly privateKey: string;
   /**
    * The ISO 4217 currency of the merchant account: Braintree charges in the account's currency
-   * whatever the request says, so a request in another currency is refused.
+   * whatever the request says, so a request in another currency is refused. Checked against the
+   * merchant account when the connection opens.
    */
   readonly currency: string;
   /** The merchant account of the transactions; the gateway's default when missing. */

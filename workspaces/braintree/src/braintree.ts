@@ -121,6 +121,30 @@ ${TRANSACTION}`;
 
 const PING = 'query Ping { ping }';
 
+const ACCOUNT = `query Account($input: MerchantAccountSearchInput) {
+  viewer { merchant { merchantAccounts(input: $input, first: 100) {
+    edges { node { id currencyCode isDefault } }
+  } } }
+}`;
+
+/** A `MerchantAccount`, with what the driver reads. */
+interface BraintreeMerchantAccount {
+  readonly id?: string;
+  readonly currencyCode?: string | null;
+  readonly isDefault?: boolean | null;
+}
+
+/** The answer of `ACCOUNT`. */
+interface BraintreeAccountAnswer {
+  readonly viewer?: {
+    readonly merchant?: {
+      readonly merchantAccounts?: {
+        readonly edges?: readonly { readonly node?: BraintreeMerchantAccount | null }[] | null;
+      } | null;
+    } | null;
+  } | null;
+}
+
 /** The statuses (`PaymentStatus` of the API) of a transaction. */
 const STATUSES: Readonly<Record<string, PaymentStatus>> = {
   AUTHORIZING: 'pending',
@@ -221,11 +245,14 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
   }
 
   /**
-   * Creates the client; makes no call.
+   * Creates the client and asks Braintree for the currency of the merchant account
+   * (`merchantAccountId`, or the default one), so a wrong `currency` is refused before anything
+   * is charged: Braintree charges in the account's currency whatever the request says.
    * @throws {DeveloperError} `leyyo.payment.braintree.missing-keys`,
-   * `leyyo.payment.braintree.unknown-currency`.
+   * `leyyo.payment.braintree.unknown-currency`, `leyyo.payment.braintree.unknown-merchant-account`,
+   * `leyyo.payment.braintree.currency-mismatch`.
    */
-  protected open(): Promise<HttpClient> {
+  protected async open(): Promise<HttpClient> {
     const { publicKey, privateKey, currency, apiVersion, baseUrl, callTimeoutMs } = this.resolved();
     if (publicKey === '' || privateKey === '') {
       throw new DeveloperError(
@@ -250,19 +277,19 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
       );
     }
     const timeoutMs = callTimeoutMs ?? PAYMENT_CALL_TIMEOUT_MS;
-    return Promise.resolve(
-      new HttpClient({
-        name: 'braintree',
-        baseUrl: baseUrl ?? PAYMENT_BRAINTREE_BASE_URL,
-        // A third party: no correlation id, no baggage; only its own credentials.
-        shouldSendCorrelationId: false,
-        shouldPropagate: false,
-        basicAuth: { user: publicKey, password: privateKey },
-        headers: { 'Braintree-Version': apiVersion ?? PAYMENT_BRAINTREE_VERSION },
-        // 0 leaves the time to the client's provider.
-        ...(timeoutMs === 0 ? {} : { timeoutMs }),
-      }),
-    );
+    const native = new HttpClient({
+      name: 'braintree',
+      baseUrl: baseUrl ?? PAYMENT_BRAINTREE_BASE_URL,
+      // A third party: no correlation id, no baggage; only its own credentials.
+      shouldSendCorrelationId: false,
+      shouldPropagate: false,
+      basicAuth: { user: publicKey, password: privateKey },
+      headers: { 'Braintree-Version': apiVersion ?? PAYMENT_BRAINTREE_VERSION },
+      // 0 leaves the time to the client's provider.
+      ...(timeoutMs === 0 ? {} : { timeoutMs }),
+    });
+    await this._checkCurrency(native);
+    return native;
   }
 
   protected disconnect(): Promise<void> {
@@ -429,6 +456,61 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
     }
     const status = e.params['status'];
     return typeof status === 'number' ? this.classOfStatus(status) : undefined;
+  }
+
+  /**
+   * The currency of the merchant account against `currency`: `merchantAccountId`, or the
+   * merchant's default account when it is missing.
+   * @throws {DeveloperError} `leyyo.payment.braintree.unknown-merchant-account`,
+   * `leyyo.payment.braintree.currency-mismatch`.
+   */
+  private async _checkCurrency(native: HttpClient): Promise<void> {
+    const { currency, merchantAccountId } = this.resolved();
+    const input =
+      merchantAccountId === undefined
+        ? undefined
+        : { merchantAccountId: { is: merchantAccountId } };
+    const data = await this._call<BraintreeAccountAnswer>(
+      native,
+      ACCOUNT,
+      input === undefined ? {} : { input },
+      new AbortController().signal,
+      'get',
+    );
+    const accounts = (data.viewer?.merchant?.merchantAccounts?.edges ?? [])
+      .map((e) => e.node)
+      .filter((a): a is BraintreeMerchantAccount => a !== undefined && a !== null);
+    const account =
+      merchantAccountId === undefined
+        ? accounts.find((a) => a.isDefault === true)
+        : accounts.find((a) => a.id === merchantAccountId);
+    const actual = account?.currencyCode ?? undefined;
+    if (actual === undefined) {
+      throw new DeveloperError(
+        'leyyo.payment.braintree.unknown-merchant-account',
+        'Braintree gave no merchant account (or no currency of it) for this connection',
+        {
+          connection: this.name,
+          merchantAccountId,
+          hint: 'The driver checks the currency of the merchant account before it charges; it asks viewer.merchant.merchantAccounts.',
+          fix: 'Give PAYMENT_BRAINTREE_MERCHANT_ACCOUNT_ID of an account of these API keys, or set a default merchant account in the Control Panel.',
+        },
+      );
+    }
+    if (actual !== currency) {
+      throw new DeveloperError(
+        'leyyo.payment.braintree.currency-mismatch',
+        `The merchant account charges in ${actual}, not in the configured ${currency}`,
+        {
+          connection: this.name,
+          merchantAccountId: account?.id,
+          currency,
+          accountCurrency: actual,
+          hint: 'Braintree charges in the currency of the merchant account whatever the request says; the same digits in another currency would be charged.',
+          fix: `Give PAYMENT_BRAINTREE_CURRENCY=${actual}, or PAYMENT_BRAINTREE_MERCHANT_ACCOUNT_ID of an account in ${currency}.`,
+        },
+      );
+    }
   }
 
   /**

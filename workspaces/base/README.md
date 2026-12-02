@@ -227,7 +227,8 @@ when its network code says it broke once made (`ECONNRESET`, `ECONNABORTED`, `EP
 `UND_ERR_SOCKET`), since the request may have reached the provider; `PaymentUnavailableError`
 otherwise (no address, refused, no connection in time). An answer of 500, 502 or 503 to a change
 is `PaymentOutcomeUnknownError` too (`mapError`, whatever class the driver gave it): the provider,
-or a gateway in front of it, failed after the request arrived, so the work may have been done. A
+or a gateway in front of it, failed after the request arrived, so the work may have been done
+(payment-t317, payment-t318, payment-t319). A
 driver that reads such a failure from the body (a GraphQL error, an error code with a `200`) asks
 `classOfFailure(op, cls)`. An unknown outcome is only for `create`, `checkout`, `capture`, `cancel`
 and `refund`; a read that breaks so is unavailable (a 500 of a read stays `PaymentProviderError`).
