@@ -91,8 +91,11 @@ kind stops the connect (`leyyo.payment.mollie.missing-key`); a signed notificati
 - **create** with a `paymentMethod` sends it as `cardToken` (`tkn_...`, made by Mollie Components
   in the browser) with `method=creditcard`; Mollie may still answer `open` with a 3-D Secure page
   as the action. Without one, `create` is the same as `checkout`.
-- **refund** without an amount reads the payment first and refunds its `amountRemaining`: Mollie
-  takes no refund without an amount. The reason is the refund's `description` (up to 255
+- **refund** without an amount reads the payment first and refunds what is left: its
+  `amountRemaining`, never more than it took (`amountCaptured`, else `amount`) less
+  `amountRefunded`, since Mollie's docs do not bound `amountRemaining` by the payment. With nothing
+  left it is `PaymentRejectedError` before anything is sent. Mollie takes no refund without an
+  amount. The reason is the refund's `description` (up to 255
   characters), the reference its `metadata.reference`.
 - **cancel**: an `authorized` payment of a manual capture has its authorization released (Mollie
   does it as the issuing bank allows); any other is cancelled while Mollie still lets it
@@ -145,9 +148,10 @@ A refund's `queued`, `pending` and `processing` are `pending`, `refunded` `succe
 Mollie's errors (`{ status, title, detail, field }`) carry no code, so the status decides
 (`classOfStatus` of the base): 401, 403 `PaymentAuthenticationError`; 404
 `PaymentNotFoundError`; 409 (the key of a call still running) `PaymentConflictError`; 429
-`PaymentQuotaError`; another 4xx `PaymentRejectedError`; 502, 503 and Mollie not reached
-`PaymentUnavailableError`; a connection that broke after a change was sent
-`PaymentOutcomeUnknownError`; 408, 504 and the time limits `PaymentTimeoutError`; another 5xx and an
+`PaymentQuotaError`; another 4xx `PaymentRejectedError`; 502, 503 of a read and Mollie not reached
+`PaymentUnavailableError`; a change answered 500, 502 or 503 and a connection that broke after a
+change was sent `PaymentOutcomeUnknownError`; 408, 504 and the time limits `PaymentTimeoutError`;
+another 5xx (500 of a read) and an
 answer without an id, a status or an amount `PaymentProviderError`. A declined card is a payment
 in `failed`, not an error.
 
@@ -162,6 +166,12 @@ the locales, `description` up to 255 characters, metadata about 1 kB, the status
 [next-gen webhooks](https://docs.mollie.com/reference/webhooks-new), read 2026-11-21.
 
 ## Tests
+
+**A sandbox run is still due** (common-1597, review 2 16b-20): whether `amountRemaining` can exceed
+the payment (methods with surcharges or gift cards) is not known here. The tests bound a full
+refund against recorded payment answers (`payment-t323`); a test-mode payment of 10.00 EUR, its
+`GET /v2/payments/{id}` read for `amount`, `amountRemaining` and `amountRefunded` side by side, and a
+full refund through the driver close it.
 
 `paymentSuite` and the driver's own checks run against a fake of Mollie's API on a local HTTP
 server (`vitestKit.useHttpServer` of `@leyyo/test`) through `@leyyo/http-fetch`; next-gen

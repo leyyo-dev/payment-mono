@@ -8,6 +8,7 @@ import {
   PaymentCurrencyMismatchError,
   PaymentInvalidError,
   PaymentNotFoundError,
+  PaymentOutcomeUnknownError,
   PaymentProviderError,
   PaymentQuotaError,
   PaymentRejectedError,
@@ -197,6 +198,19 @@ describe('errors', () => {
       },
     });
     await assert.rejects(payment.create({ ...ORDER, paymentMethod: 'n' }), PaymentDeclinedError);
+  });
+
+  test('[payment-t318] SERVICE_AVAILABILITY and INTERNAL of a change are an unknown outcome', async () => {
+    const payment = await connected();
+    for (const errorClass of ['SERVICE_AVAILABILITY', 'INTERNAL']) {
+      api.next.push(errorOf(errorClass));
+      const e = await testTool.rejectionOf(
+        payment.create({ ...ORDER, paymentMethod: 'n', idempotencyKey: 'bt-1' }),
+      );
+      // Braintree failed after the charge arrived: it may have been made.
+      assert.ok(e instanceof PaymentOutcomeUnknownError, `${errorClass}: ${String(e)}`);
+      assert.equal(e.params['errorClass'], errorClass);
+    }
   });
 
   test('[payment-t116] a server nothing listens on, missing keys, an unknown currency', async () => {

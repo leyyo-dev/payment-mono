@@ -114,6 +114,13 @@ const MAYBE_SENT: ReadonlySet<string> = new Set([
   'UND_ERR_SOCKET',
 ]);
 
+/**
+ * The statuses of an answer that the provider failed on its side after it may have done the work
+ * (an internal error, a bad gateway or an overloaded server in front of it): on an operation that
+ * changes something they are `PaymentOutcomeUnknownError`, whatever class the driver gave.
+ */
+const MAYBE_DONE: ReadonlySet<number> = new Set([500, 502, 503]);
+
 /** The error classes of HTTP statuses a payment API answers, for `classOfStatus`. */
 const STATUSES: Readonly<Record<number, PaymentErrorClass>> = {
   400: PaymentRejectedError,
@@ -616,18 +623,15 @@ export abstract class PaymentBase<
    * back as they are; another error of the platform (an error of `HttpClient` of `@leyyo/http`)
    * goes through the driver's `errorClassOf` first, and comes back as it is when the driver does
    * not map it. `PaymentOutcomeUnknownError` is only for an operation that changes something; for
-   * any other `op` it is `PaymentUnavailableError`.
+   * any other `op` it is `PaymentUnavailableError`. On an operation that changes something, an
+   * answer of 500, 502 or 503 (`statusOf`) that the driver mapped to `PaymentUnavailableError` or
+   * `PaymentProviderError` is `PaymentOutcomeUnknownError`: the provider may have done the work.
    */
   mapError(e: unknown, op = 'native'): BaseError {
     if (e instanceof DeveloperError || OUTCOMES.some(([cls]) => e instanceof cls)) {
       return e as BaseError;
     }
-    const given = this.errorClassOf(e);
-    // A read that broke off changed nothing: the provider could not be reached, nothing more.
-    const cls =
-      given === PaymentOutcomeUnknownError && !(CHANGING as readonly string[]).includes(op)
-        ? PaymentUnavailableError
-        : given;
+    const cls = this._paymentClassFor(this.errorClassOf(e), e, op);
     if (cls !== undefined) {
       // The class takes none of the library error's params (its URL, its status): only these.
       const reason = this.errorReasonOf(e);
@@ -638,6 +642,54 @@ export abstract class PaymentBase<
       });
     }
     return e instanceof BaseError ? e : PaymentProviderError.from(e, { connection: this.name, op });
+  }
+
+  /**
+   * The class of a mapped error for its operation. A read that broke off changed nothing: the
+   * provider could not be reached, nothing more. A change the provider failed on its side (500,
+   * 502, 503) may have been made: its outcome is unknown, never "unavailable", so a caller
+   * reconciles (`get`, the idempotency key) instead of trying again with a new key.
+   */
+  private _paymentClassFor(
+    given: PaymentErrorClass | undefined,
+    e: unknown,
+    op: string,
+  ): PaymentErrorClass | undefined {
+    if (given === PaymentOutcomeUnknownError) {
+      return (CHANGING as readonly string[]).includes(op) ? given : PaymentUnavailableError;
+    }
+    const status = this.statusOf(e);
+    if (
+      (given === PaymentUnavailableError || given === PaymentProviderError) &&
+      status !== undefined &&
+      MAYBE_DONE.has(status)
+    ) {
+      return this.classOfFailure(op, given);
+    }
+    return given;
+  }
+
+  /**
+   * The class of a failure the provider answered on its side (an internal error, a service that is
+   * unavailable) without an HTTP status of its own, for a driver that reads it from the body (a
+   * GraphQL error, an error code with a `200`): `PaymentOutcomeUnknownError` for an operation that
+   * changes something, since the provider may have done the work; else `cls`.
+   */
+  protected classOfFailure(op: string, cls: PaymentErrorClass): PaymentErrorClass {
+    return (CHANGING as readonly string[]).includes(op) ? PaymentOutcomeUnknownError : cls;
+  }
+
+  /**
+   * The HTTP status of the provider's answer in a library error, for `mapError`: the `status`
+   * param of an error of `HttpClient` of `@leyyo/http`; `undefined` for an error without one. A
+   * driver whose library keeps it elsewhere overrides it.
+   */
+  protected statusOf(e: unknown): number | undefined {
+    if (!(e instanceof BaseError)) {
+      return undefined;
+    }
+    const status = e.params['status'];
+    return typeof status === 'number' ? status : undefined;
   }
 
   /**
@@ -760,7 +812,9 @@ export abstract class PaymentBase<
    * `PaymentNotFoundError`, 409 `PaymentConflictError`, 429 `PaymentQuotaError`, 408 and 504
    * `PaymentTimeoutError`, 502 and 503 `PaymentUnavailableError`, the other 4xx
    * `PaymentRejectedError` (the base checked the request, so the provider refused it), anything
-   * else `PaymentProviderError`. A driver checks the provider's own error codes first.
+   * else `PaymentProviderError`. A driver checks the provider's own error codes first. On an
+   * operation that changes something `mapError` makes a 500, 502 or 503
+   * `PaymentOutcomeUnknownError`.
    */
   protected classOfStatus(status: number): PaymentErrorClass {
     const known = STATUSES[status];

@@ -98,8 +98,11 @@ sends no correlation id and no baggage. `connectTimeoutMs` and `webhookTolerance
 - **capture**: an approved order of intent `CAPTURE` is captured in full (a part is refused with
   `field: 'amount'` after the order was read); an approved order of intent `AUTHORIZE` is
   authorized, then its authorization captured (`amount` of it, `final_capture: true`); a
-  completed order of intent `AUTHORIZE` captures its open authorization. Anything else is
-  `PaymentRejectedError`.
+  completed order of intent `AUTHORIZE` captures its open authorization. An order captured
+  already answers its capture instead of a refusal, so a capture again after an unknown outcome
+  or a timeout is safe: in full for any done capture (`COMPLETED`, `PENDING`, refunded), with
+  `amount` only when its captures add up to it; another amount is `PaymentRejectedError`. Anything
+  else is `PaymentRejectedError`.
 - **cancel** voids the open authorization of the order. An order without one (not approved, or
   of intent `CAPTURE`) cannot be voided through the API; PayPal lets it expire, and the driver
   answers `PaymentRejectedError`.
@@ -166,18 +169,18 @@ is `PaymentSignatureError`.
 
 `details[].issue`, `name` (or the token endpoint's `error`) first, then the status:
 
-| PayPal                                                                                                       | Error                        |
-| ------------------------------------------------------------------------------------------------------------ | ---------------------------- |
-| `INSTRUMENT_DECLINED`, `TRANSACTION_REFUSED`, `PAYER_CANNOT_PAY`, `PAYEE_BLOCKED_TRANSACTION`; 402           | `PaymentDeclinedError`       |
-| `RESOURCE_NOT_FOUND`, `INVALID_RESOURCE_ID`; 404                                                             | `PaymentNotFoundError`       |
-| `RATE_LIMIT_REACHED`; 429                                                                                    | `PaymentQuotaError`          |
-| `AUTHENTICATION_FAILURE`, `PERMISSION_DENIED`, `NOT_AUTHORIZED`, `invalid_client`; 401, 403; a refused token | `PaymentAuthenticationError` |
-| 409                                                                                                          | `PaymentConflictError`       |
-| another 4xx (`ORDER_NOT_APPROVED`, `ORDER_ALREADY_CAPTURED`, ...)                                            | `PaymentRejectedError`       |
-| 502, 503; PayPal not reached                                                                                 | `PaymentUnavailableError`    |
-| the connection broke after a change was sent (reset, closed before the answer)                               | `PaymentOutcomeUnknownError` |
-| 408, 504; the client's or the call's time limit                                                              | `PaymentTimeoutError`        |
-| another 5xx; an answer without an id, a status or an amount                                                  | `PaymentProviderError`       |
+| PayPal                                                                                                            | Error                        |
+| ----------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| `INSTRUMENT_DECLINED`, `TRANSACTION_REFUSED`, `PAYER_CANNOT_PAY`, `PAYEE_BLOCKED_TRANSACTION`; 402                | `PaymentDeclinedError`       |
+| `RESOURCE_NOT_FOUND`, `INVALID_RESOURCE_ID`; 404                                                                  | `PaymentNotFoundError`       |
+| `RATE_LIMIT_REACHED`; 429                                                                                         | `PaymentQuotaError`          |
+| `AUTHENTICATION_FAILURE`, `PERMISSION_DENIED`, `NOT_AUTHORIZED`, `invalid_client`; 401, 403; a refused token      | `PaymentAuthenticationError` |
+| 409                                                                                                               | `PaymentConflictError`       |
+| another 4xx (`ORDER_NOT_APPROVED`, `ORDER_ALREADY_CAPTURED`, ...)                                                 | `PaymentRejectedError`       |
+| 502, 503 of a read; PayPal not reached                                                                            | `PaymentUnavailableError`    |
+| a change answered 500, 502 or 503; the connection broke after a change was sent (reset, closed before the answer) | `PaymentOutcomeUnknownError` |
+| 408, 504; the client's or the call's time limit                                                                   | `PaymentTimeoutError`        |
+| another 5xx (500 of a read); an answer without an id, a status or an amount                                       | `PaymentProviderError`       |
 
 Relied on: [the Orders API v2](https://developer.paypal.com/docs/api/orders/v2/) and its
 [OpenAPI schema 2.36](https://developer.paypal.com/api/orders/v2/schema.json) (order, capture,

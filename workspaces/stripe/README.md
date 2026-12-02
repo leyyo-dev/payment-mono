@@ -151,18 +151,18 @@ PaymentIntent maps its object (id, status, amount, reference); `checkout.session
 `error.code` and `error.type` of Stripe's answer first, then the status (`classOfStatus` of the
 base):
 
-| Stripe                                                                          | Error                        |
-| ------------------------------------------------------------------------------- | ---------------------------- |
-| type `card_error`; 402                                                          | `PaymentDeclinedError`       |
-| code `resource_missing`; 404                                                    | `PaymentNotFoundError`       |
-| type `idempotency_error`; 409                                                   | `PaymentConflictError`       |
-| codes `rate_limit`, `lock_timeout`; 429                                         | `PaymentQuotaError`          |
-| codes `api_key_expired`, `secret_key_required`; 401, 403                        | `PaymentAuthenticationError` |
-| another 4xx (`payment_intent_unexpected_state`, `charge_already_refunded`, ...) | `PaymentRejectedError`       |
-| 502, 503; Stripe not reached                                                    | `PaymentUnavailableError`    |
-| the connection broke after a change was sent (reset, closed before the answer)  | `PaymentOutcomeUnknownError` |
-| 408, 504; the client's or the call's time limit                                 | `PaymentTimeoutError`        |
-| another 5xx; an answer without an id, a status or an amount                     | `PaymentProviderError`       |
+| Stripe                                                                                                            | Error                        |
+| ----------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| type `card_error`; 402                                                                                            | `PaymentDeclinedError`       |
+| code `resource_missing`; 404                                                                                      | `PaymentNotFoundError`       |
+| type `idempotency_error`; 409                                                                                     | `PaymentConflictError`       |
+| codes `rate_limit`, `lock_timeout`; 429                                                                           | `PaymentQuotaError`          |
+| codes `api_key_expired`, `secret_key_required`; 401, 403                                                          | `PaymentAuthenticationError` |
+| another 4xx (`payment_intent_unexpected_state`, `charge_already_refunded`, ...)                                   | `PaymentRejectedError`       |
+| 502, 503 of a read; Stripe not reached                                                                            | `PaymentUnavailableError`    |
+| a change answered 500, 502 or 503; the connection broke after a change was sent (reset, closed before the answer) | `PaymentOutcomeUnknownError` |
+| 408, 504; the client's or the call's time limit                                                                   | `PaymentTimeoutError`        |
+| another 5xx (500 of a read); an answer without an id, a status or an amount                                       | `PaymentProviderError`       |
 
 Relied on: [the PaymentIntent object and its statuses](https://docs.stripe.com/api/payment_intents/object),
 [create, capture and cancel a PaymentIntent](https://docs.stripe.com/api/payment_intents),

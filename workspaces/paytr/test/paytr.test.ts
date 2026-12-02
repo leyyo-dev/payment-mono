@@ -7,6 +7,7 @@ import {
   PaymentCurrencyMismatchError,
   PaymentInvalidError,
   PaymentNotFoundError,
+  PaymentOutcomeUnknownError,
   PaymentProviderError,
   PaymentQuotaError,
   PaymentRejectedError,
@@ -324,6 +325,71 @@ describe('errors and setup', () => {
       .attach();
     await down.connect();
     await assert.rejects(down.get('R1001'), PaymentUnavailableError);
+  });
+
+  test('[payment-t321] the JSON of an answer is read whatever its content type', async () => {
+    const payment = await connected();
+    // The answers of PayTR's docs, as a PHP endpoint sends them by default (text/html), as
+    // text/plain, and with no content type at all (bytes for HttpClient).
+    const as = (body: unknown, type: string | undefined): Parameters<typeof api.next.push>[0] => ({
+      body: JSON.stringify(body),
+      ...(type === undefined ? {} : { headers: { 'content-type': type } }),
+    });
+    for (const type of ['text/html; charset=UTF-8', 'text/plain', undefined]) {
+      api.next.push(as({ status: 'success', token: 'tok-1' }, type));
+      assert.match((await payment.checkout(CHECKOUT)).url, /tok-1$/);
+      api.next.push(as(statusOf().body, type));
+      testMatch.like(await payment.get('R1001'), { status: 'succeeded', amount: { value: 1050 } });
+      api.next.push(as(statusOf().body, type));
+      api.next.push(
+        as(
+          {
+            status: 'success',
+            is_test: 1,
+            merchant_oid: 'R1001',
+            return_amount: '1.00',
+            reference_no: 'RF2',
+          },
+          type,
+        ),
+      );
+      testMatch.like(
+        await payment.refund({
+          paymentId: 'R1001',
+          amount: { value: 100, currency: 'TRY' },
+          reference: 'RF2',
+        }),
+        { id: 'RF2', status: 'succeeded' },
+      );
+      // An error answer is read too: its err_no decides, not the content type.
+      api.next.push(as({ status: 'error', err_no: '004', err_msg: 'fake' }, type));
+      await assert.rejects(payment.get('R1001'), PaymentNotFoundError);
+    }
+  });
+
+  test('[payment-t322] a refund whose answer cannot be read has an unknown outcome', async () => {
+    const payment = await connected();
+    const unreadable = [
+      { body: '<html>busy</html>', headers: { 'content-type': 'text/html' } },
+      { body: '{"status":', headers: { 'content-type': 'application/json' } },
+      { body: '[1]', headers: { 'content-type': 'text/plain' } },
+      { body: Buffer.from('\u0000\u0001') },
+    ];
+    for (const [index, reply] of unreadable.entries()) {
+      api.next.push(statusOf());
+      api.next.push(reply);
+      const e = await testTool.rejectionOf(
+        payment.refund({ paymentId: 'R1001', amount: { value: 100, currency: 'TRY' } }),
+      );
+      // The refund may have been made: reconcile with the status query, never refund again.
+      assert.ok(e instanceof PaymentOutcomeUnknownError, `${String(index)}: ${String(e)}`);
+      assert.equal(e.params['reason'], 'unreadable-answer');
+      // Nothing moved for a token or a read: the provider's error.
+      api.next.push(reply);
+      await assert.rejects(payment.checkout(CHECKOUT), PaymentProviderError);
+      api.next.push(reply);
+      await assert.rejects(payment.get('R1001'), PaymentProviderError);
+    }
   });
 
   test('[payment-t218] missing credentials and a wrong number of installments stop the connect', async () => {

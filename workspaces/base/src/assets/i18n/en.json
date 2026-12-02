@@ -53,6 +53,6 @@
     "PaymentUnsupportedError": "Payment connection {{connection}} cannot do {{op}}",
     "PaymentProviderError": "Payment connection {{connection}} failed ({{op}})",
     "PaymentCurrencyMismatchError": "Payment of {{connection}} is in {{paymentCurrency}}, not in {{currency}} ({{op}})",
-    "PaymentOutcomeUnknownError": "Payment connection {{connection}} broke before the answer; the outcome is not known ({{op}})"
+    "PaymentOutcomeUnknownError": "The outcome of {{op}} on payment connection {{connection}} is not known"
   }
 }

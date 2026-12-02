@@ -368,9 +368,12 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
 
   /**
    * Captures an approved order (intent `CAPTURE`, in full), or authorizes an approved order of
-   * intent `AUTHORIZE` and captures its authorization, `amount` of it with `final_capture`.
+   * intent `AUTHORIZE` and captures its authorization, `amount` of it with `final_capture`. An
+   * order that was already captured (a call again after an unknown outcome or a timeout) answers
+   * its capture, when it is the one asked for: in full, or of the same `amount`.
    * @throws {PaymentInvalidError} `amount` for a part of an order of intent `CAPTURE`;
-   * {PaymentRejectedError} for an order that has nothing to capture.
+   * {PaymentRejectedError} for an order that has nothing to capture, or that was captured with
+   * another amount.
    */
   protected override async capturePayment(
     native: HttpClient,
@@ -384,6 +387,9 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
       if (wire.amount !== undefined && wire.amount.value !== full?.value) {
         // An order of intent CAPTURE is captured in full.
         throw new PaymentInvalidError({ connection: this.name, op: 'capture', field: 'amount' });
+      }
+      if (order.status === 'COMPLETED' && this._isCaptured(order, undefined)) {
+        return this._paymentOf(order);
       }
       if (order.status !== 'APPROVED') {
         this._reject('capture');
@@ -410,6 +416,9 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
       (a) => a.status === 'CREATED' || a.status === 'PARTIALLY_CAPTURED' || a.status === 'PENDING',
     );
     if (authorization?.id === undefined) {
+      if (this._isCaptured(order, wire.amount)) {
+        return this._paymentOf(order);
+      }
       this._reject('capture');
     }
     await this._post<PaypalPart>(
@@ -778,6 +787,20 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
     return parts
       .filter((p) => p.status !== undefined && statuses.includes(p.status))
       .reduce((sum, p) => sum + (this._amountOf(p.amount)?.value ?? 0), 0);
+  }
+
+  /**
+   * Whether the order was captured already as asked: a capture that is done or on its way, of
+   * `amount` when one is given (the sum of its captures), of any amount for a capture in full.
+   */
+  private _isCaptured(order: PaypalOrder, amount: WireCapture['amount']): boolean {
+    const done = this._sumOf(this._partsOf(order, 'captures'), [
+      'COMPLETED',
+      'PENDING',
+      'PARTIALLY_REFUNDED',
+      'REFUNDED',
+    ]);
+    return done > 0 && (amount === undefined || amount.value === done);
   }
 
   /** The captures, authorizations or refunds of every purchase unit. */

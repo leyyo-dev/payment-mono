@@ -141,17 +141,17 @@ transaction with `get` instead.
 `extensions.errorClass` and `extensions.legacyCode` of the first error first, then the HTTP
 status:
 
-| Braintree                                                                                | Error                        |
-| ---------------------------------------------------------------------------------------- | ---------------------------- |
-| a `legacyCode` from 2000 to 3000 (a processor's decline); a declined transaction         | `PaymentDeclinedError`       |
-| `AUTHENTICATION`, `AUTHORIZATION`; 401, 403                                              | `PaymentAuthenticationError` |
-| `NOT_FOUND`; a `node` that is `null`                                                     | `PaymentNotFoundError`       |
-| `RESOURCE_LIMIT`; 429                                                                    | `PaymentQuotaError`          |
-| another `VALIDATION`                                                                     | `PaymentRejectedError`       |
-| `SERVICE_AVAILABILITY`; 502, 503; Braintree not reached                                  | `PaymentUnavailableError`    |
-| the connection broke after a change was sent (reset, closed before the answer)           | `PaymentOutcomeUnknownError` |
-| 408, 504; the client's or the call's time limit                                          | `PaymentTimeoutError`        |
-| `INTERNAL`, `NOT_IMPLEMENTED`, `UNSUPPORTED_CLIENT`; another 5xx; an answer without data | `PaymentProviderError`       |
+| Braintree                                                                                                         | Error                        |
+| ----------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| a `legacyCode` from 2000 to 3000 (a processor's decline); a declined transaction                                  | `PaymentDeclinedError`       |
+| `AUTHENTICATION`, `AUTHORIZATION`; 401, 403                                                                       | `PaymentAuthenticationError` |
+| `NOT_FOUND`; a `node` that is `null`                                                                              | `PaymentNotFoundError`       |
+| `RESOURCE_LIMIT`; 429                                                                                             | `PaymentQuotaError`          |
+| another `VALIDATION`                                                                                              | `PaymentRejectedError`       |
+| `SERVICE_AVAILABILITY`; 502, 503 of a read; Braintree not reached                                                 | `PaymentUnavailableError`    |
+| a change answered 500, 502 or 503; the connection broke after a change was sent (reset, closed before the answer) | `PaymentOutcomeUnknownError` |
+| 408, 504; the client's or the call's time limit                                                                   | `PaymentTimeoutError`        |
+| `INTERNAL`, `NOT_IMPLEMENTED`, `UNSUPPORTED_CLIENT`; another 5xx; an answer without data                          | `PaymentProviderError`       |
 
 Relied on: [making API calls](https://developer.paypal.com/braintree/graphql/guides/making_api_calls/)
 (the endpoints, Basic of the key pair, `Braintree-Version`, `errors` with `errorClass` and

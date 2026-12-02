@@ -5,6 +5,7 @@ import {
   PaymentBase,
   PaymentNotFoundError,
   PaymentProviderError,
+  PaymentRejectedError,
   PaymentSetup,
   PaymentTimeoutError,
   paymentCurrencyTool,
@@ -305,9 +306,9 @@ export class PaymentMollie extends PaymentBase<HttpClient, PaymentMollieOptions>
   }
 
   /**
-   * A refund of `amount`, or of all that is left (`amountRemaining`, read first: Mollie needs an
-   * amount).
-   * @throws {PaymentInvalidError} `reason` above 255 characters.
+   * A refund of `amount`, or of all that is left (read first: Mollie needs an amount).
+   * @throws {PaymentInvalidError} `reason` above 255 characters; {PaymentRejectedError} for a
+   * payment with nothing left to refund.
    */
   protected override async refundPayment(
     native: HttpClient,
@@ -317,14 +318,10 @@ export class PaymentMollie extends PaymentBase<HttpClient, PaymentMollieOptions>
     if (wire.reason !== undefined && wire.reason.length > MAX_DESCRIPTION) {
       this.refuse('refund', 'reason');
     }
-    let amount = wire.amount === undefined ? undefined : this._moneyFor(wire.amount);
-    if (amount === undefined) {
-      const remaining = (await this._read(native, wire.paymentId, signal)).amountRemaining;
-      if (remaining?.currency === undefined || remaining.value === undefined) {
-        throw new PaymentProviderError({ connection: this.name, op: 'refund' });
-      }
-      amount = { currency: remaining.currency, value: remaining.value };
-    }
+    const amount =
+      wire.amount === undefined
+        ? this._leftOf(await this._read(native, wire.paymentId, signal))
+        : this._moneyFor(wire.amount);
     const body = {
       amount,
       ...(wire.reason === undefined ? {} : { description: wire.reason }),
@@ -481,6 +478,28 @@ export class PaymentMollie extends PaymentBase<HttpClient, PaymentMollieOptions>
   /** An amount as Mollie takes it: the currency and the value with its digits. */
   private _moneyFor(amount: WireAmount): { currency: string; value: string } {
     return { currency: amount.currency, value: amount.decimal };
+  }
+
+  /**
+   * What is left to refund of a payment: `amountRemaining`, never above what was taken
+   * (`amountCaptured`, else `amount`) less `amountRefunded`. Mollie's docs do not bound
+   * `amountRemaining` by the payment, so a full refund never sends more than it took.
+   * @throws {PaymentProviderError} for a payment without them; {PaymentRejectedError} when nothing
+   * is left, before anything is sent.
+   */
+  private _leftOf(payment: MolliePayment): { currency: string; value: string } {
+    const remaining = this._amountOf(payment.amountRemaining);
+    const taken = this._amountOf(payment.amountCaptured) ?? this._amountOf(payment.amount);
+    if (remaining === undefined || taken === undefined) {
+      throw new PaymentProviderError({ connection: this.name, op: 'refund' });
+    }
+    const refunded = this._amountOf(payment.amountRefunded)?.value ?? 0;
+    const left = Math.min(remaining.value, taken.value - refunded);
+    if (left <= 0) {
+      throw new PaymentRejectedError({ connection: this.name, op: 'refund' });
+    }
+    const { currency } = remaining;
+    return { currency, value: paymentCurrencyTool.toDecimal(left, currency) };
   }
 
   /** An amount of Mollie in minor units; `undefined` when it cannot be read. */

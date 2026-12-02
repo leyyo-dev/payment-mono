@@ -7,6 +7,7 @@ import {
   PaymentDeclinedError,
   PaymentInvalidError,
   PaymentNotFoundError,
+  PaymentOutcomeUnknownError,
   PaymentProviderError,
   PaymentRejectedError,
   PaymentSignatureError,
@@ -288,6 +289,19 @@ describe('errors', () => {
     await assert.rejects(payment.get('1'), PaymentProviderError);
     api.next.push({ body: 'not json', headers: { 'content-type': 'text/plain' } });
     await assert.rejects(payment.get('1'), PaymentProviderError);
+  });
+
+  test('[payment-t319] a system error (code 1, 2) or a 503 of a change is an unknown outcome', async () => {
+    const payment = await connected();
+    for (const reply of [errorOf('1'), errorOf('2'), { status: 503, body: {} }]) {
+      api.next.push(reply);
+      const e = await testTool.rejectionOf(payment.cancel({ paymentId: '42' }));
+      // iyzico failed after the cancel arrived: it may have been made.
+      assert.ok(
+        e instanceof PaymentOutcomeUnknownError,
+        `${JSON.stringify(reply.body)}: ${String(e)}`,
+      );
+    }
   });
 
   test('[payment-t153] a server nothing listens on, and missing keys', async () => {

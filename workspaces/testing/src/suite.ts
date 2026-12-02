@@ -8,6 +8,7 @@ import {
   PaymentFeatureItems,
   PaymentInvalidError,
   PaymentNotFoundError,
+  PaymentOutcomeUnknownError,
   PaymentProviderError,
   PaymentQuotaError,
   PaymentRefundStatusItems,
@@ -433,7 +434,13 @@ export function paymentSuite(_file: number, create: PaymentSuiteFactory): void {
             ? payment.checkout(request())
             : payment.create(request());
         const e = await testTool.rejectionOf(running);
-        assert.ok(e instanceof cls, `${failure}: ${String(e)}`);
+        // A change the provider failed on its side (500, 502, 503) may have been made: its
+        // outcome is unknown; a read keeps the class.
+        const isUnknown =
+          !has('get') &&
+          (failure === 'provider' || failure === 'unavailable') &&
+          e instanceof PaymentOutcomeUnknownError;
+        assert.ok(e instanceof cls || isUnknown, `${failure}: ${String(e)}`);
       }
       assert.equal(payment.isConnected, true);
     });

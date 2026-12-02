@@ -476,7 +476,12 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
       throw new PaymentProviderError({ connection: this.name, op });
     }
     if (answer.status !== 'success') {
-      const cls = this._classOfCode(answer) ?? PaymentRejectedError;
+      const given = this._classOfCode(answer) ?? PaymentRejectedError;
+      // A system error of iyzico: a change may have been made.
+      const cls =
+        answer.errorCode !== undefined && SYSTEM_CODES.has(answer.errorCode)
+          ? this.classOfFailure(op, given)
+          : given;
       throw new cls({
         connection: this.name,
         op,

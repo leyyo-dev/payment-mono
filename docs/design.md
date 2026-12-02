@@ -272,6 +272,11 @@ webhook setup, its errors, the documents it relied on and its live test. In shor
     else; a refused connection, a DNS failure or a connection not made in time stays unavailable,
     and so does a read. Every HTTP driver maps `HttpClientNetworkError` through `classOfNetwork`.
     A timeout keeps its own class (`PaymentTimeoutError`), which says the same of the work.
+    An answer of 500, 502 or 503 to a change is `PaymentOutcomeUnknownError` as well (2026-12-02,
+    common-1597, review 2 16a-01): `mapError` turns it so whatever class the driver gave
+    (`PaymentUnavailableError`, `PaymentProviderError`), and Braintree and iyzico, whose failures
+    come in the body, ask `classOfFailure`. A read keeps its class, so a 502 or 503 of `get` or
+    `ping` still marks an optional connection down, and a 500 of a read stays a provider error.
 
 19. **A connection opens on its first operation** (2026-11-27, `dsr.3.8`): `PaymentHost` reads and
     checks the config of every connection at bootstrap, so a wrong value still stops the start,

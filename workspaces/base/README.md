@@ -212,7 +212,7 @@ One class per kind; none carries a code:
 | `PaymentAuthenticationError`   | 500    | the credentials were refused                                                                                    |
 | `PaymentUnsupportedError`      | 501    | the driver cannot do the operation                                                                              |
 | `PaymentProviderError`         | 502    | any other failure, an answer that cannot be read                                                                |
-| `PaymentOutcomeUnknownError`   | 502    | the connection broke after a change was sent: the work may have been done                                       |
+| `PaymentOutcomeUnknownError`   | 502    | a change answered 500, 502 or 503, or a connection that broke after it was sent: the work may have been done    |
 | `PaymentUnavailableError`      | 503    | the provider cannot be reached; the only one that marks a connection down                                       |
 | `PaymentTimeoutError`          | 504    | no answer within `callTimeoutMs`; the work may have been done                                                   |
 
@@ -225,9 +225,15 @@ reaches a caller; the library's error stays the cause, written to the log with i
 `classOfNetwork(e)` a connection that failed (`HttpClientNetworkError`): `PaymentOutcomeUnknownError`
 when its network code says it broke once made (`ECONNRESET`, `ECONNABORTED`, `EPIPE`, `ETIMEDOUT`,
 `UND_ERR_SOCKET`), since the request may have reached the provider; `PaymentUnavailableError`
-otherwise (no address, refused, no connection in time). An unknown outcome is only for `create`,
-`checkout`, `capture`, `cancel` and `refund`; a read that breaks so is unavailable. After it, read
-the payment with `get` before anything else. No driver retries (`docs/design.md`).
+otherwise (no address, refused, no connection in time). An answer of 500, 502 or 503 to a change
+is `PaymentOutcomeUnknownError` too (`mapError`, whatever class the driver gave it): the provider,
+or a gateway in front of it, failed after the request arrived, so the work may have been done. A
+driver that reads such a failure from the body (a GraphQL error, an error code with a `200`) asks
+`classOfFailure(op, cls)`. An unknown outcome is only for `create`, `checkout`, `capture`, `cancel`
+and `refund`; a read that breaks so is unavailable (a 500 of a read stays `PaymentProviderError`).
+After it, reconcile: read the payment with `get`, and repeat the call only with the key of its
+`idempotencyKey` param, never with a new one and never blindly. No driver retries
+(`docs/design.md`).
 
 ### Currency of a capture or a refund
 

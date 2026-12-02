@@ -166,18 +166,18 @@ through the session (one read more). A charge's id (`S01-...-C...`) works as wel
 Amazon Pay answers an error as `{ "reasonCode": "...", "message": "..." }`; the driver maps the
 reason code first, then the status:
 
-| Amazon Pay                                                                                       | Error                        |
-| ------------------------------------------------------------------------------------------------ | ---------------------------- |
-| `InvalidRequestSignature`, `InvalidAuthentication`, `UnauthorizedAccess`, `InvalidAccountStatus` | `PaymentAuthenticationError` |
-| `ResourceNotFound`                                                                               | `PaymentNotFoundError`       |
-| `TooManyRequests`                                                                                | `PaymentQuotaError`          |
-| `DuplicateIdempotencyKey`                                                                        | `PaymentConflictError`       |
-| `HardDeclined`, `SoftDeclined`, `ProcessingFailure`                                              | `PaymentDeclinedError`       |
-| `TransactionAmountExceeded`, `InvalidChargeStatus`, `CurrencyMismatch`, another 4xx              | `PaymentRejectedError`       |
-| `ServiceUnavailable`, 502, 503; Amazon Pay not reached                                           | `PaymentUnavailableError`    |
-| the connection broke after a change was sent (reset, closed before the answer)                   | `PaymentOutcomeUnknownError` |
-| 408, 504; the client's or the call's time limit                                                  | `PaymentTimeoutError`        |
-| `InternalServerError`, another 5xx; an answer without a state or an amount                       | `PaymentProviderError`       |
+| Amazon Pay                                                                                                        | Error                        |
+| ----------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| `InvalidRequestSignature`, `InvalidAuthentication`, `UnauthorizedAccess`, `InvalidAccountStatus`                  | `PaymentAuthenticationError` |
+| `ResourceNotFound`                                                                                                | `PaymentNotFoundError`       |
+| `TooManyRequests`                                                                                                 | `PaymentQuotaError`          |
+| `DuplicateIdempotencyKey`                                                                                         | `PaymentConflictError`       |
+| `HardDeclined`, `SoftDeclined`, `ProcessingFailure`                                                               | `PaymentDeclinedError`       |
+| `TransactionAmountExceeded`, `InvalidChargeStatus`, `CurrencyMismatch`, another 4xx                               | `PaymentRejectedError`       |
+| `ServiceUnavailable`, 502, 503 of a read; Amazon Pay not reached                                                  | `PaymentUnavailableError`    |
+| a change answered 500, 502 or 503; the connection broke after a change was sent (reset, closed before the answer) | `PaymentOutcomeUnknownError` |
+| 408, 504; the client's or the call's time limit                                                                   | `PaymentTimeoutError`        |
+| `InternalServerError`, another 5xx; an answer without a state or an amount                                        | `PaymentProviderError`       |
 
 Relied on: Amazon Pay's docs: [API introduction](https://developer.amazon.com/docs/amazon-pay-api-v2/introduction.html)
 (the hosts, the environment in the path, the required headers),

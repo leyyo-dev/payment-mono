@@ -5,6 +5,7 @@ import {
   PaymentAuthenticationError,
   PaymentBase,
   PaymentNotFoundError,
+  PaymentOutcomeUnknownError,
   PaymentProviderError,
   PaymentQuotaError,
   PaymentRejectedError,
@@ -27,6 +28,7 @@ import {
 } from '@leyyo/payment';
 import {
   HttpClient,
+  HttpClientBodyError,
   HttpClientCanceledError,
   HttpClientNetworkError,
   HttpClientTimeoutError,
@@ -99,6 +101,9 @@ const REFUND_ERRORS: Readonly<Partial<Record<string, PaymentErrorClass>>> = {
   '009': PaymentRejectedError, // more than the payment or what is left of it
   '010': PaymentRejectedError, // the store's net balance is not enough
 };
+
+/** Decodes the bytes of an answer without a known content type. */
+const DECODER = new TextDecoder();
 
 /** The lengths PayTR takes of the customer's fields. */
 const MAX_EMAIL = 100;
@@ -266,6 +271,7 @@ export class PaymentPaytr extends PaymentBase<HttpClient, PaymentPaytrOptions> {
         lang,
       },
       signal,
+      'checkout',
     );
     if (answer.status !== 'success' || typeof answer.token !== 'string' || answer.token === '') {
       throw new PaymentRejectedError({
@@ -353,6 +359,7 @@ export class PaymentPaytr extends PaymentBase<HttpClient, PaymentPaytrOptions> {
         reference_no: referenceNo,
       },
       signal,
+      'refund',
     );
     if (answer.status !== 'success') {
       const cls =
@@ -446,6 +453,7 @@ export class PaymentPaytr extends PaymentBase<HttpClient, PaymentPaytrOptions> {
       'odeme/durum-sorgu',
       { merchant_id: merchantId, merchant_oid: oid, paytr_token: this._token(merchantId, oid) },
       signal,
+      'get',
     );
     if (answer.status !== 'success') {
       const cls =
@@ -456,12 +464,18 @@ export class PaymentPaytr extends PaymentBase<HttpClient, PaymentPaytrOptions> {
     return answer;
   }
 
-  /** A `POST` of a form; PayTR answers JSON with a `status`. */
-  private async _post<T>(
+  /**
+   * A `POST` of a form; PayTR answers JSON with a `status`, read whatever its content type says:
+   * PayTR is not known to send `application/json`, and its own samples parse the body as text.
+   * @throws {PaymentOutcomeUnknownError} for a refund whose answer cannot be read, since it may
+   * have been made; {PaymentProviderError} for another operation.
+   */
+  private async _post<T extends object>(
     native: HttpClient,
     path: string,
     fields: Readonly<Record<string, string | undefined>>,
     signal: AbortSignal,
+    op: PaymentOperation,
   ): Promise<T> {
     const form = new URLSearchParams();
     for (const [key, value] of Object.entries(fields)) {
@@ -469,15 +483,45 @@ export class PaymentPaytr extends PaymentBase<HttpClient, PaymentPaytrOptions> {
         form.append(key, value);
       }
     }
-    const { body } = await native.post<T | undefined>(path, form.toString(), {
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      signal,
-      retry: false,
-    });
-    if (typeof body !== 'object' || body === null) {
-      throw new PaymentProviderError({ connection: this.name, op: path });
+    let body: unknown;
+    try {
+      ({ body } = await native.post(path, form.toString(), {
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        signal,
+        retry: false,
+      }));
+    } catch (e) {
+      // A body sent as JSON that is no JSON: the answer came, but cannot be read.
+      throw e instanceof HttpClientBodyError ? this._unreadable(op, e) : e;
     }
-    return body;
+    return this._answerOf(body, op) as T;
+  }
+
+  /**
+   * The JSON object of an answer: as `HttpClient` gave it for `application/json`, parsed from the
+   * text of a `text/*` body or the bytes of a body without a known type.
+   * @throws {PaymentOutcomeUnknownError}, {PaymentProviderError} for an answer that is no object.
+   */
+  private _answerOf(body: unknown, op: PaymentOperation): object {
+    let answer = body instanceof Uint8Array ? DECODER.decode(body) : body;
+    if (typeof answer === 'string') {
+      try {
+        answer = JSON.parse(answer) as unknown;
+      } catch (e) {
+        throw this._unreadable(op, e);
+      }
+    }
+    if (typeof answer !== 'object' || answer === null || Array.isArray(answer)) {
+      throw this._unreadable(op);
+    }
+    return answer;
+  }
+
+  /** An answer that cannot be read: of a refund, it may have been made. */
+  private _unreadable(op: PaymentOperation, cause?: unknown): BaseError {
+    const cls = op === 'refund' ? PaymentOutcomeUnknownError : PaymentProviderError;
+    const params = { connection: this.name, op, reason: 'unreadable-answer' };
+    return cause === undefined ? new cls(params) : cls.from(cause, params);
   }
 
   /** `paytr_token`: the base64 HMAC-SHA256 of the parts and the salt, keyed with the key. */

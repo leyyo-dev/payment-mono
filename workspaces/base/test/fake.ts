@@ -99,6 +99,11 @@ export class FakePayment extends PaymentBase<FakeClient> {
     return { id: `fake-${String(native.wires.length)}`, url: 'https://pay.fake.example/1' };
   }
 
+  protected override statusOf(e: unknown): number | undefined {
+    const { status } = e as FakeLibraryError;
+    return typeof status === 'number' ? status : undefined;
+  }
+
   protected errorClassOf(e: unknown): PaymentErrorClass | undefined {
     const { status } = e as FakeLibraryError;
     if (networkErrors.isNetwork(e)) {

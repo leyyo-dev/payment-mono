@@ -162,6 +162,43 @@ describe('requests', () => {
     testMatch.like(refund, { status: 'pending', paymentId: 'tr_1', amount: { value: 1050 } });
   });
 
+  test('[payment-t323] a full refund never sends more than the payment took', async () => {
+    const payment = await connected();
+    const money = (value: string): Readonly<Record<string, string>> => ({ currency: 'EUR', value });
+    const cases: [Readonly<Record<string, unknown>>, string][] = [
+      // amountRemaining above the payment (not bounded by Mollie's docs): the payment's amount.
+      [{ amountRemaining: money('25.00'), amountRefunded: money('0.00') }, '10.50'],
+      // A capture of a part, refunded in part: what is left of the capture.
+      [
+        {
+          amountRemaining: money('10.50'),
+          amountCaptured: money('8.00'),
+          amountRefunded: money('2.00'),
+        },
+        '6.00',
+      ],
+      // amountRemaining below the rest: amountRemaining.
+      [{ amountRemaining: money('3.00'), amountRefunded: money('1.00') }, '3.00'],
+    ];
+    for (const [fields, sent] of cases) {
+      api.next.push(paymentOf('tr_4', 'paid', fields), paymentOf('tr_4', 'paid', fields));
+      const before = api.requests().length;
+      await payment.refund({ paymentId: 'tr_4' });
+      const post = since(before).find((r) => r.method === 'POST');
+      testMatch.same(post?.body, { amount: money(sent) });
+    }
+    // Nothing left: refused before anything is sent, never a refund of 0.00.
+    for (const fields of [
+      { amountRemaining: money('0.00') },
+      { amountRemaining: money('5.00'), amountRefunded: money('10.50') },
+    ]) {
+      api.next.push(paymentOf('tr_5', 'paid', fields), paymentOf('tr_5', 'paid', fields));
+      const before = api.requests().length;
+      await assert.rejects(payment.refund({ paymentId: 'tr_5' }), PaymentRejectedError);
+      assert.equal(since(before).filter((r) => r.method === 'POST').length, 0);
+    }
+  });
+
   test('[payment-t177] statuses of a payment, its refunds and its failure', async () => {
     const payment = await connected();
     const cases: [ReturnType<typeof paymentOf>, Record<string, unknown>][] = [

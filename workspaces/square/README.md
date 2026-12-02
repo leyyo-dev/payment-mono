@@ -153,10 +153,10 @@ gives the `refundId`, the `paymentId` and the amount; the event's `event_id`, `t
 | code `IDEMPOTENCY_KEY_REUSED`                                                                                                             | `PaymentConflictError`       |
 | code `RATE_LIMITED`; category `RATE_LIMIT_ERROR`                                                                                          | `PaymentQuotaError`          |
 | another 4xx                                                                                                                               | `PaymentRejectedError`       |
-| 502, 503; Square not reached                                                                                                              | `PaymentUnavailableError`    |
-| the connection broke after a change was sent (reset, closed before the answer)                                                            | `PaymentOutcomeUnknownError` |
+| 502, 503 of a read; Square not reached                                                                                                    | `PaymentUnavailableError`    |
+| a change answered 500, 502 or 503; the connection broke after a change was sent (reset, closed before the answer)                         | `PaymentOutcomeUnknownError` |
 | 408, 504; the client's or the call's time limit                                                                                           | `PaymentTimeoutError`        |
-| another 5xx; an answer without an id, a status or an amount                                                                               | `PaymentProviderError`       |
+| another 5xx (500 of a read); an answer without an id, a status or an amount                                                               | `PaymentProviderError`       |
 
 Relied on: [CreatePaymentLink](https://developer.squareup.com/reference/square/checkout-api/create-payment-link)
 (`idempotency_key` up to 192 characters, `payment_note`, `Square-Version: 2026-11-18`),

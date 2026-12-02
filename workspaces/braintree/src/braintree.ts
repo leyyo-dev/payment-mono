@@ -450,10 +450,15 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
     const [error] = body?.errors ?? [];
     if (error !== undefined) {
       const { errorClass, legacyCode } = error.extensions ?? {};
-      const cls =
+      const given =
         typeof legacyCode === 'string' && DECLINE_CODE.test(legacyCode)
           ? PaymentDeclinedError
           : (ERROR_CLASSES[errorClass ?? ''] ?? PaymentProviderError);
+      // Braintree failed on its side: a change may have been made.
+      const cls =
+        errorClass === 'SERVICE_AVAILABILITY' || errorClass === 'INTERNAL'
+          ? this.classOfFailure(op, given)
+          : given;
       throw new cls({
         connection: this.name,
         op,

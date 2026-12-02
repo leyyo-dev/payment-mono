@@ -199,6 +199,62 @@ describe('requests', () => {
     await assert.rejects(payment.capture({ paymentId: ORDER_ID }), PaymentRejectedError);
   });
 
+  test('[payment-t320] a capture again of a captured order answers its capture, not a refusal', async () => {
+    const payment = await connected();
+    // The token first, so the answers below meet the calls.
+    await payment.get(ORDER_ID);
+    const captures = [
+      { id: 'C-1', status: 'COMPLETED', amount: { currency_code: 'EUR', value: '10.50' } },
+    ];
+    // An order of intent CAPTURE captured by the first call, whose answer was lost.
+    api.next.push(orderOf(ORDER_ID, 'COMPLETED', { intent: 'CAPTURE' }, { captures }));
+    let before = api.requests().length;
+    testMatch.like(await payment.capture({ paymentId: ORDER_ID, idempotencyKey: 'cap-2' }), {
+      status: 'succeeded',
+      capturedAmount: { value: 1050 },
+    });
+    // Read only: nothing is captured twice.
+    assert.deepEqual(
+      since(before).map((r) => r.method),
+      ['GET'],
+    );
+    // An order of intent AUTHORIZE whose authorization was captured.
+    const authorized = {
+      authorizations: [
+        { id: 'A-1', status: 'CAPTURED', amount: { currency_code: 'EUR', value: '10.50' } },
+      ],
+      captures,
+    };
+    api.next.push(orderOf(ORDER_ID, 'COMPLETED', {}, authorized));
+    before = api.requests().length;
+    testMatch.like(await payment.capture({ paymentId: ORDER_ID }), { status: 'succeeded' });
+    // The same amount again (the order's currency is read first).
+    api.next.push(orderOf(ORDER_ID, 'COMPLETED', {}, authorized));
+    api.next.push(orderOf(ORDER_ID, 'COMPLETED', {}, authorized));
+    testMatch.like(
+      await payment.capture({ paymentId: ORDER_ID, amount: { value: 1050, currency: 'EUR' } }),
+      { status: 'succeeded', capturedAmount: { value: 1050 } },
+    );
+    assert.equal(since(before).filter((r) => r.method === 'POST').length, 0);
+    // Another amount is another capture: refused, never answered as done.
+    api.next.push(orderOf(ORDER_ID, 'COMPLETED', {}, authorized));
+    api.next.push(orderOf(ORDER_ID, 'COMPLETED', {}, authorized));
+    await assert.rejects(
+      payment.capture({ paymentId: ORDER_ID, amount: { value: 900, currency: 'EUR' } }),
+      PaymentRejectedError,
+    );
+    // A declined capture is no capture.
+    api.next.push(
+      orderOf(
+        ORDER_ID,
+        'COMPLETED',
+        { intent: 'CAPTURE' },
+        { captures: [{ id: 'C-2', status: 'DECLINED' }] },
+      ),
+    );
+    await assert.rejects(payment.capture({ paymentId: ORDER_ID }), PaymentRejectedError);
+  });
+
   test('[payment-t199] cancel voids the authorization; refund refunds the capture with its note', async () => {
     const payment = await connected();
     const before = api.requests().length;

@@ -171,18 +171,18 @@ payment its status and amount, for a refund its `refund_id` and amount. Answer 2
 WeChat Pay answers an error as `{ "code": "...", "message": "..." }`; the driver maps the code
 first, then the status:
 
-| WeChat Pay                                                                     | Error                        |
-| ------------------------------------------------------------------------------ | ---------------------------- |
-| `SIGN_ERROR`, `NO_AUTH`, `MCH_NOT_EXISTS`, `APPID_MCHID_NOT_MATCH`             | `PaymentAuthenticationError` |
-| `ORDER_NOT_EXIST`, `RESOURCE_NOT_EXISTS`                                       | `PaymentNotFoundError`       |
-| `FREQUENCY_LIMITED`, `RATELIMIT_EXCEEDED`                                      | `PaymentQuotaError`          |
-| `OUT_TRADE_NO_USED`                                                            | `PaymentConflictError`       |
-| `USER_ACCOUNT_ABNORMAL`                                                        | `PaymentDeclinedError`       |
-| `ORDERPAID`, `ORDER_CLOSED`, `NOT_ENOUGH`, `PARAM_ERROR`, another 4xx          | `PaymentRejectedError`       |
-| `BANK_ERROR`, 502, 503; WeChat Pay not reached                                 | `PaymentUnavailableError`    |
-| the connection broke after a change was sent (reset, closed before the answer) | `PaymentOutcomeUnknownError` |
-| 408, 504; the client's or the call's time limit                                | `PaymentTimeoutError`        |
-| `SYSTEM_ERROR`, another 5xx; an answer not signed or not readable              | `PaymentProviderError`       |
+| WeChat Pay                                                                                                        | Error                        |
+| ----------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| `SIGN_ERROR`, `NO_AUTH`, `MCH_NOT_EXISTS`, `APPID_MCHID_NOT_MATCH`                                                | `PaymentAuthenticationError` |
+| `ORDER_NOT_EXIST`, `RESOURCE_NOT_EXISTS`                                                                          | `PaymentNotFoundError`       |
+| `FREQUENCY_LIMITED`, `RATELIMIT_EXCEEDED`                                                                         | `PaymentQuotaError`          |
+| `OUT_TRADE_NO_USED`                                                                                               | `PaymentConflictError`       |
+| `USER_ACCOUNT_ABNORMAL`                                                                                           | `PaymentDeclinedError`       |
+| `ORDERPAID`, `ORDER_CLOSED`, `NOT_ENOUGH`, `PARAM_ERROR`, another 4xx                                             | `PaymentRejectedError`       |
+| `BANK_ERROR`, 502, 503 of a read; WeChat Pay not reached                                                          | `PaymentUnavailableError`    |
+| a change answered 500, 502 or 503; the connection broke after a change was sent (reset, closed before the answer) | `PaymentOutcomeUnknownError` |
+| 408, 504; the client's or the call's time limit                                                                   | `PaymentTimeoutError`        |
+| `SYSTEM_ERROR`, another 5xx; an answer not signed or not readable                                                 | `PaymentProviderError`       |
 
 Relied on: WeChat Pay's official Go SDK
 [wechatpay-go](https://github.com/wechatpay-apiv3/wechatpay-go) (`core/consts/const.go`: the

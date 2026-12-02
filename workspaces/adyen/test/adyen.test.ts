@@ -7,6 +7,7 @@ import {
   PaymentConflictError,
   PaymentInvalidError,
   PaymentNotFoundError,
+  PaymentOutcomeUnknownError,
   PaymentProviderError,
   PaymentQuotaError,
   PaymentRejectedError,
@@ -319,8 +320,10 @@ describe('errors', () => {
       [errorOf(409), PaymentConflictError],
       [errorOf(422, 'validation', '167'), PaymentRejectedError],
       [errorOf(429), PaymentQuotaError],
-      [errorOf(500, 'internal'), PaymentProviderError],
-      [errorOf(503, 'internal'), PaymentUnavailableError],
+      // A checkout Adyen failed on its side may have been made.
+      [errorOf(500, 'internal'), PaymentOutcomeUnknownError],
+      [errorOf(501, 'internal'), PaymentProviderError],
+      [errorOf(503, 'internal'), PaymentOutcomeUnknownError],
     ];
     for (const [reply, cls] of cases) {
       api.next.push(reply);

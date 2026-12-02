@@ -152,8 +152,11 @@ describe('errors and limits', () => {
       [{ status: 409 }, PaymentConflictError],
       [{ status: 418 }, PaymentRejectedError],
       [{ status: 429 }, PaymentQuotaError],
-      [{ status: 500 }, PaymentProviderError],
-      [{ status: 503 }, PaymentUnavailableError],
+      // A change the provider failed on its side may have been made.
+      [{ status: 500 }, PaymentOutcomeUnknownError],
+      [{ status: 501 }, PaymentProviderError],
+      [{ status: 502 }, PaymentOutcomeUnknownError],
+      [{ status: 503 }, PaymentOutcomeUnknownError],
       [{ status: 504 }, PaymentTimeoutError],
       [{ code: 'ECONNREFUSED' }, PaymentUnavailableError],
       [{ code: 'ECONNRESET' }, PaymentOutcomeUnknownError],
@@ -231,6 +234,36 @@ describe('errors and limits', () => {
     assert.ok(payment.mapError(reset, 'get') instanceof PaymentUnavailableError);
     assert.ok(payment.mapError(reset, 'verify') instanceof PaymentUnavailableError);
     assert.ok(payment.mapError(reset, 'refund') instanceof PaymentOutcomeUnknownError);
+  });
+
+  test('[payment-t317] a change answered 500, 502 or 503 has an unknown outcome; a read keeps its class', async () => {
+    const payment = await opened();
+    for (const status of [500, 502, 503]) {
+      payment.native.next = fakeLibraryError({ status });
+      const e = await testTool.rejectionOf(payment.create({ ...ORDER, idempotencyKey: 'k-4' }));
+      assert.ok(e instanceof PaymentOutcomeUnknownError, `${String(status)}: ${String(e)}`);
+      // Reconciled by the key of the call, never a new one.
+      assert.equal(e.params['idempotencyKey'], 'k-4');
+      for (const op of ['checkout', 'capture', 'cancel', 'refund']) {
+        assert.ok(
+          payment.mapError(fakeLibraryError({ status }), op) instanceof PaymentOutcomeUnknownError,
+        );
+      }
+    }
+    // A read changed nothing: a 502 or 503 is the provider not reached, a 500 its own failure.
+    assert.ok(
+      payment.mapError(fakeLibraryError({ status: 502 }), 'get') instanceof PaymentUnavailableError,
+    );
+    assert.ok(
+      payment.mapError(fakeLibraryError({ status: 503 }), 'ping') instanceof
+        PaymentUnavailableError,
+    );
+    assert.ok(
+      payment.mapError(fakeLibraryError({ status: 500 }), 'get') instanceof PaymentProviderError,
+    );
+    // An unknown outcome never marks the connection down: the next change goes out.
+    await payment.create(ORDER);
+    assert.equal(payment.native.wires.length, 1);
   });
 
   test('[payment-t297] a provider without idempotency keys gives no key with its errors', async () => {
