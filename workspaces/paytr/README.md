@@ -151,7 +151,9 @@ answer PayTR with the plain text `OK` and nothing else, whatever was done; witho
 the order in progress and posts again:
 
 ```ts
-@Post('/paytr/notifications') @PaymentWebhook('paytr') @Output('string')
+@Post('/paytr/notifications')
+@PaymentWebhook('paytr')
+@Output('string')
 paytrNotified(_input: unknown, ctx?: HandlerContext): Promise<string> {
   const events = ctx?.get(PAYMENT_EVENTS) ?? []; // verified; the route answers OK (text/plain)
   ...
