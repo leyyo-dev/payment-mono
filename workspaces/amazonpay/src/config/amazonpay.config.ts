@@ -44,22 +44,36 @@ export interface PaymentAmazonpayOptions extends PaymentOptions {
 @Config(PAYMENT_AMAZONPAY_CONFIG, { prefix: 'PAYMENT_AMAZONPAY', onDemand: true })
 export class PaymentAmazonpayConfig implements PaymentAmazonpayOptions {
   /** `PAYMENT_AMAZONPAY_PUBLIC_KEY_ID`: the public key id. */
-  @Field('leyyo.core.PlainText') @Sealed() publicKeyId!: string;
+  @Field('leyyo.core.PlainText')
+  @Sealed()
+  publicKeyId!: string;
   /** `PAYMENT_AMAZONPAY_PRIVATE_KEY`: the private key, PEM. */
-  @Field('leyyo.core.PlainText') @Secret() @Sealed() privateKey!: string;
+  @Field('leyyo.core.PlainText')
+  @Secret()
+  @Sealed()
+  privateKey!: string;
   /** `PAYMENT_AMAZONPAY_REGION`: `na`, `eu` or `jp`. */
-  @Field("'na' | 'eu' | 'jp'") @Sealed() region!: PaymentAmazonpayRegion;
+  @Field("'na' | 'eu' | 'jp'")
+  @Sealed()
+  region!: PaymentAmazonpayRegion;
   /** `PAYMENT_AMAZONPAY_IS_SANDBOX`: the sandbox, for a key id without a prefix. */
-  @Field('boolean | undefined') @Sealed() isSandbox: boolean | undefined;
+  @Field('boolean | undefined')
+  @Sealed()
+  isSandbox: boolean | undefined;
   /** `PAYMENT_AMAZONPAY_BASE_URL`: the address of the API, over the region's. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() baseUrl: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  baseUrl: string | undefined;
   /** `PAYMENT_AMAZONPAY_CALL_TIMEOUT_MS`: how long one call may take; 1 minute when missing, `0` for no limit. */
-  @Field('leyyo.core.Integer | undefined') callTimeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  callTimeoutMs: number | undefined;
   /**
    * `PAYMENT_AMAZONPAY_EAGER`: the connection opens at start; off when missing (it opens on its first
    * operation). `PAYMENT_EAGER` wins over it.
    */
-  @Field('boolean | undefined') eager: boolean | undefined;
+  @Field('boolean | undefined')
+  eager: boolean | undefined;
   /** `PAYMENT_AMAZONPAY_INSECURE_REASON`: the exception from the transport policy, with its reason. */
-  @Field(TransportInsecureConfig) insecure!: TransportInsecureConfig;
+  @Field(TransportInsecureConfig)
+  insecure!: TransportInsecureConfig;
 }

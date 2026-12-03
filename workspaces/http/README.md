@@ -54,7 +54,8 @@ import { PAYMENT_EVENTS, PaymentWebhook } from '@leyyo/payment-http';
 @HttpApi('/payments')
 class PaymentNotificationApi {
   @Post('/stripe/notifications')
-  @PaymentWebhook('stripe') // the connection by its name in payments; `main` without one
+  @PaymentWebhook('stripe')
+  // the connection by its name in payments; `main` without one
   @Input('unknown')
   @Output('undefined')
   @Status(204)

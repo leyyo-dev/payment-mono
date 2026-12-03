@@ -35,26 +35,43 @@ export interface PaymentPaytrOptions extends PaymentOptions {
 @Config(PAYMENT_PAYTR_CONFIG, { prefix: 'PAYMENT_PAYTR', onDemand: true })
 export class PaymentPaytrConfig implements PaymentPaytrOptions {
   /** `PAYMENT_PAYTR_MERCHANT_ID`: the number of the store. */
-  @Field('leyyo.core.PlainText') @Sealed() merchantId!: string;
+  @Field('leyyo.core.PlainText')
+  @Sealed()
+  merchantId!: string;
   /** `PAYMENT_PAYTR_MERCHANT_KEY`: the key of the store. */
-  @Field('leyyo.core.PlainText') @Secret() @Sealed() merchantKey!: string;
+  @Field('leyyo.core.PlainText')
+  @Secret()
+  @Sealed()
+  merchantKey!: string;
   /** `PAYMENT_PAYTR_MERCHANT_SALT`: the salt of the store. */
-  @Field('leyyo.core.PlainText') @Secret() @Sealed() merchantSalt!: string;
+  @Field('leyyo.core.PlainText')
+  @Secret()
+  @Sealed()
+  merchantSalt!: string;
   /** `PAYMENT_PAYTR_TEST_MODE`: test payments while the store is live. */
-  @Field('boolean | undefined') @Sealed() testMode: boolean | undefined;
+  @Field('boolean | undefined')
+  @Sealed()
+  testMode: boolean | undefined;
   /** `PAYMENT_PAYTR_NO_INSTALLMENT`: the iFrame offers no installments. */
-  @Field('boolean | undefined') noInstallment: boolean | undefined;
+  @Field('boolean | undefined')
+  noInstallment: boolean | undefined;
   /** `PAYMENT_PAYTR_MAX_INSTALLMENT`: the most installments offered; `0` for PayTR's most. */
-  @Field('leyyo.core.Integer | undefined') maxInstallment: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  maxInstallment: number | undefined;
   /** `PAYMENT_PAYTR_BASE_URL`: the address of the API; `https://www.paytr.com` when missing. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() baseUrl: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  baseUrl: string | undefined;
   /** `PAYMENT_PAYTR_CALL_TIMEOUT_MS`: how long one call may take; 1 minute when missing, `0` for no limit. */
-  @Field('leyyo.core.Integer | undefined') callTimeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  callTimeoutMs: number | undefined;
   /**
    * `PAYMENT_PAYTR_EAGER`: the connection opens at start; off when missing (it opens on its first
    * operation). `PAYMENT_EAGER` wins over it.
    */
-  @Field('boolean | undefined') eager: boolean | undefined;
+  @Field('boolean | undefined')
+  eager: boolean | undefined;
   /** `PAYMENT_PAYTR_INSECURE_REASON`: the exception from the transport policy, with its reason. */
-  @Field(TransportInsecureConfig) insecure!: TransportInsecureConfig;
+  @Field(TransportInsecureConfig)
+  insecure!: TransportInsecureConfig;
 }

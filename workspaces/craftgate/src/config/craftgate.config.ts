@@ -32,20 +32,34 @@ export interface PaymentCraftgateOptions extends PaymentOptions {
 @Config(PAYMENT_CRAFTGATE_CONFIG, { prefix: 'PAYMENT_CRAFTGATE', onDemand: true })
 export class PaymentCraftgateConfig implements PaymentCraftgateOptions {
   /** `PAYMENT_CRAFTGATE_API_KEY`: the API key. */
-  @Field('leyyo.core.PlainText') @Secret() @Sealed() apiKey!: string;
+  @Field('leyyo.core.PlainText')
+  @Secret()
+  @Sealed()
+  apiKey!: string;
   /** `PAYMENT_CRAFTGATE_SECRET_KEY`: the secret key. */
-  @Field('leyyo.core.PlainText') @Secret() @Sealed() secretKey!: string;
+  @Field('leyyo.core.PlainText')
+  @Secret()
+  @Sealed()
+  secretKey!: string;
   /** `PAYMENT_CRAFTGATE_WEBHOOK_KEY`: the merchant's webhook key. */
-  @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() webhookKey: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Secret()
+  @Sealed()
+  webhookKey: string | undefined;
   /** `PAYMENT_CRAFTGATE_BASE_URL`: the address of the API; production when missing. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() baseUrl: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  baseUrl: string | undefined;
   /** `PAYMENT_CRAFTGATE_CALL_TIMEOUT_MS`: how long one call may take; 1 minute when missing, `0` for no limit. */
-  @Field('leyyo.core.Integer | undefined') callTimeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  callTimeoutMs: number | undefined;
   /**
    * `PAYMENT_CRAFTGATE_EAGER`: the connection opens at start; off when missing (it opens on its first
    * operation). `PAYMENT_EAGER` wins over it.
    */
-  @Field('boolean | undefined') eager: boolean | undefined;
+  @Field('boolean | undefined')
+  eager: boolean | undefined;
   /** `PAYMENT_CRAFTGATE_INSECURE_REASON`: the exception from the transport policy, with its reason. */
-  @Field(TransportInsecureConfig) insecure!: TransportInsecureConfig;
+  @Field(TransportInsecureConfig)
+  insecure!: TransportInsecureConfig;
 }

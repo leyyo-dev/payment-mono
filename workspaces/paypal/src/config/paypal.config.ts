@@ -38,22 +38,36 @@ export interface PaymentPaypalOptions extends PaymentOptions {
 @Config(PAYMENT_PAYPAL_CONFIG, { prefix: 'PAYMENT_PAYPAL', onDemand: true })
 export class PaymentPaypalConfig implements PaymentPaypalOptions {
   /** `PAYMENT_PAYPAL_CLIENT_ID`: the client id of the REST app. */
-  @Field('leyyo.core.PlainText') @Sealed() clientId!: string;
+  @Field('leyyo.core.PlainText')
+  @Sealed()
+  clientId!: string;
   /** `PAYMENT_PAYPAL_CLIENT_SECRET`: the secret of the REST app. */
-  @Field('leyyo.core.PlainText') @Secret() @Sealed() clientSecret!: string;
+  @Field('leyyo.core.PlainText')
+  @Secret()
+  @Sealed()
+  clientSecret!: string;
   /** `PAYMENT_PAYPAL_WEBHOOK_ID`: the id of the webhook, for `verify`. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() webhookId: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  webhookId: string | undefined;
   /** `PAYMENT_PAYPAL_SHOULD_VERIFY_OFFLINE`: checks notifications with PayPal's certificate. */
-  @Field('boolean | undefined') @Sealed() shouldVerifyOffline: boolean | undefined;
+  @Field('boolean | undefined')
+  @Sealed()
+  shouldVerifyOffline: boolean | undefined;
   /** `PAYMENT_PAYPAL_BASE_URL`: the address of the API; the live one when missing. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() baseUrl: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  baseUrl: string | undefined;
   /** `PAYMENT_PAYPAL_CALL_TIMEOUT_MS`: how long one call may take; 1 minute when missing, `0` for no limit. */
-  @Field('leyyo.core.Integer | undefined') callTimeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  callTimeoutMs: number | undefined;
   /**
    * `PAYMENT_PAYPAL_EAGER`: the connection opens at start; off when missing (it opens on its first
    * operation). `PAYMENT_EAGER` wins over it.
    */
-  @Field('boolean | undefined') eager: boolean | undefined;
+  @Field('boolean | undefined')
+  eager: boolean | undefined;
   /** `PAYMENT_PAYPAL_INSECURE_REASON`: the exception from the transport policy, with its reason. */
-  @Field(TransportInsecureConfig) insecure!: TransportInsecureConfig;
+  @Field(TransportInsecureConfig)
+  insecure!: TransportInsecureConfig;
 }

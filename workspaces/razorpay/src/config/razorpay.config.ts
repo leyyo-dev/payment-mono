@@ -26,20 +26,33 @@ export interface PaymentRazorpayOptions extends PaymentOptions {
 @Config(PAYMENT_RAZORPAY_CONFIG, { prefix: 'PAYMENT_RAZORPAY', onDemand: true })
 export class PaymentRazorpayConfig implements PaymentRazorpayOptions {
   /** `PAYMENT_RAZORPAY_KEY_ID`: the Key ID. */
-  @Field('leyyo.core.PlainText') @Sealed() keyId!: string;
+  @Field('leyyo.core.PlainText')
+  @Sealed()
+  keyId!: string;
   /** `PAYMENT_RAZORPAY_KEY_SECRET`: the Key Secret. */
-  @Field('leyyo.core.PlainText') @Secret() @Sealed() keySecret!: string;
+  @Field('leyyo.core.PlainText')
+  @Secret()
+  @Sealed()
+  keySecret!: string;
   /** `PAYMENT_RAZORPAY_WEBHOOK_SECRET`: the secret of the webhook. */
-  @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() webhookSecret: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Secret()
+  @Sealed()
+  webhookSecret: string | undefined;
   /** `PAYMENT_RAZORPAY_BASE_URL`: the address of the API; `https://api.razorpay.com` when missing. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() baseUrl: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  baseUrl: string | undefined;
   /** `PAYMENT_RAZORPAY_CALL_TIMEOUT_MS`: how long one call may take; 1 minute when missing, `0` for no limit. */
-  @Field('leyyo.core.Integer | undefined') callTimeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  callTimeoutMs: number | undefined;
   /**
    * `PAYMENT_RAZORPAY_EAGER`: the connection opens at start; off when missing (it opens on its first
    * operation). `PAYMENT_EAGER` wins over it.
    */
-  @Field('boolean | undefined') eager: boolean | undefined;
+  @Field('boolean | undefined')
+  eager: boolean | undefined;
   /** `PAYMENT_RAZORPAY_INSECURE_REASON`: the exception from the transport policy, with its reason. */
-  @Field(TransportInsecureConfig) insecure!: TransportInsecureConfig;
+  @Field(TransportInsecureConfig)
+  insecure!: TransportInsecureConfig;
 }

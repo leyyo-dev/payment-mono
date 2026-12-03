@@ -53,32 +53,56 @@ export interface PaymentWechatpayOptions extends PaymentOptions {
 @Config(PAYMENT_WECHATPAY_CONFIG, { prefix: 'PAYMENT_WECHATPAY', onDemand: true })
 export class PaymentWechatpayConfig implements PaymentWechatpayOptions {
   /** `PAYMENT_WECHATPAY_MCHID`: the merchant id. */
-  @Field('leyyo.core.PlainText') @Sealed() mchid!: string;
+  @Field('leyyo.core.PlainText')
+  @Sealed()
+  mchid!: string;
   /** `PAYMENT_WECHATPAY_APPID`: the AppID bound to the merchant. */
-  @Field('leyyo.core.PlainText') @Sealed() appid!: string;
+  @Field('leyyo.core.PlainText')
+  @Sealed()
+  appid!: string;
   /** `PAYMENT_WECHATPAY_PRIVATE_KEY`: the private key of the API certificate, PEM. */
-  @Field('leyyo.core.PlainText') @Secret() @Sealed() privateKey!: string;
+  @Field('leyyo.core.PlainText')
+  @Secret()
+  @Sealed()
+  privateKey!: string;
   /** `PAYMENT_WECHATPAY_SERIAL_NO`: the serial number of the API certificate. */
-  @Field('leyyo.core.PlainText') @Sealed() serialNo!: string;
+  @Field('leyyo.core.PlainText')
+  @Sealed()
+  serialNo!: string;
   /** `PAYMENT_WECHATPAY_API_V3_KEY`: the APIv3 key. */
-  @Field('leyyo.core.PlainText') @Secret() @Sealed() apiV3Key!: string;
+  @Field('leyyo.core.PlainText')
+  @Secret()
+  @Sealed()
+  apiV3Key!: string;
   /** `PAYMENT_WECHATPAY_PLATFORM_PUBLIC_KEY`: WeChat Pay's public key or a platform certificate, PEM. */
-  @Field('leyyo.core.PlainText') @Sealed() platformPublicKey!: string;
+  @Field('leyyo.core.PlainText')
+  @Sealed()
+  platformPublicKey!: string;
   /** `PAYMENT_WECHATPAY_PLATFORM_PUBLIC_KEY_ID`: the id of WeChat Pay's public key. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() platformPublicKeyId: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  platformPublicKeyId: string | undefined;
   /** `PAYMENT_WECHATPAY_NOTIFY_URL`: where the notifications go. */
-  @Field('leyyo.core.PlainText') @Sealed() notifyUrl!: string;
+  @Field('leyyo.core.PlainText')
+  @Sealed()
+  notifyUrl!: string;
   /** `PAYMENT_WECHATPAY_MODE`: `native` (the default) or `h5`. */
-  @Field("'native' | 'h5' | undefined") mode: PaymentWechatpayMode | undefined;
+  @Field("'native' | 'h5' | undefined")
+  mode: PaymentWechatpayMode | undefined;
   /** `PAYMENT_WECHATPAY_BASE_URL`: the address of the API. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() baseUrl: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  baseUrl: string | undefined;
   /** `PAYMENT_WECHATPAY_CALL_TIMEOUT_MS`: how long one call may take; 1 minute when missing, `0` for no limit. */
-  @Field('leyyo.core.Integer | undefined') callTimeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  callTimeoutMs: number | undefined;
   /**
    * `PAYMENT_WECHATPAY_EAGER`: the connection opens at start; off when missing (it opens on its first
    * operation). `PAYMENT_EAGER` wins over it.
    */
-  @Field('boolean | undefined') eager: boolean | undefined;
+  @Field('boolean | undefined')
+  eager: boolean | undefined;
   /** `PAYMENT_WECHATPAY_INSECURE_REASON`: the exception from the transport policy, with its reason. */
-  @Field(TransportInsecureConfig) insecure!: TransportInsecureConfig;
+  @Field(TransportInsecureConfig)
+  insecure!: TransportInsecureConfig;
 }

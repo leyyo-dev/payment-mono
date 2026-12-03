@@ -47,25 +47,41 @@ export interface PaymentCheckoutcomOptions extends PaymentOptions {
 @Config(PAYMENT_CHECKOUTCOM_CONFIG, { prefix: 'PAYMENT_CHECKOUTCOM', onDemand: true })
 export class PaymentCheckoutcomConfig implements PaymentCheckoutcomOptions {
   /** `PAYMENT_CHECKOUTCOM_SECRET_KEY`: the secret API key. */
-  @Field('leyyo.core.PlainText') @Secret() @Sealed() secretKey!: string;
+  @Field('leyyo.core.PlainText')
+  @Secret()
+  @Sealed()
+  secretKey!: string;
   /** `PAYMENT_CHECKOUTCOM_PLATFORM`: `nas` or `previous`; from the key's shape when missing. */
-  @Field("'nas' | 'previous' | undefined") @Sealed() platform:
-    PaymentCheckoutcomPlatform | undefined;
+  @Field("'nas' | 'previous' | undefined")
+  @Sealed()
+  platform: PaymentCheckoutcomPlatform | undefined;
   /** `PAYMENT_CHECKOUTCOM_PROCESSING_CHANNEL_ID`: the processing channel (`pc_...`). */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() processingChannelId: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  processingChannelId: string | undefined;
   /** `PAYMENT_CHECKOUTCOM_PREFIX`: the account's prefix of the API's host. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() prefix: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  prefix: string | undefined;
   /** `PAYMENT_CHECKOUTCOM_WEBHOOK_SECRET`: the signature key of the webhook. */
-  @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() webhookSecret: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Secret()
+  @Sealed()
+  webhookSecret: string | undefined;
   /** `PAYMENT_CHECKOUTCOM_BASE_URL`: the address of the API, over the prefix and the key. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() baseUrl: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  baseUrl: string | undefined;
   /** `PAYMENT_CHECKOUTCOM_CALL_TIMEOUT_MS`: how long one call may take; 1 minute when missing, `0` for no limit. */
-  @Field('leyyo.core.Integer | undefined') callTimeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  callTimeoutMs: number | undefined;
   /**
    * `PAYMENT_CHECKOUTCOM_EAGER`: the connection opens at start; off when missing (it opens on its first
    * operation). `PAYMENT_EAGER` wins over it.
    */
-  @Field('boolean | undefined') eager: boolean | undefined;
+  @Field('boolean | undefined')
+  eager: boolean | undefined;
   /** `PAYMENT_CHECKOUTCOM_INSECURE_REASON`: the exception from the transport policy, with its reason. */
-  @Field(TransportInsecureConfig) insecure!: TransportInsecureConfig;
+  @Field(TransportInsecureConfig)
+  insecure!: TransportInsecureConfig;
 }

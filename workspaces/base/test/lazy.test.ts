@@ -32,8 +32,10 @@ const CHECKOUT = {
 
 @Config('payment.test.LazyMemoryConfig', { prefix: 'PAYMENT_LAZY_MEMORY', onDemand: true })
 class LazyMemoryConfig implements PaymentOptions {
-  @Field('leyyo.core.Integer | undefined') callTimeoutMs: number | undefined;
-  @Field('boolean | undefined') eager: boolean | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  callTimeoutMs: number | undefined;
+  @Field('boolean | undefined')
+  eager: boolean | undefined;
 }
 
 /** A memory connection that reads `PAYMENT_LAZY_MEMORY_*`, like a driver with a config class. */

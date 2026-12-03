@@ -40,7 +40,8 @@ import { PAYMENT_STRIPE_CONFIG, PaymentStripe } from '@leyyo/payment-stripe';
 PaymentStripe.configure(PAYMENT_STRIPE_CONFIG); // `main`, PAYMENT_STRIPE_*
 
 class OrderPayments {
-  @InjectPayment() accessor payment!: PaymentBase;
+  @InjectPayment()
+  accessor payment!: PaymentBase;
 
   async pay(order: Order): Promise<string> {
     const checkout = await this.payment.checkout({

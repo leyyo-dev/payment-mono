@@ -27,20 +27,33 @@ export interface PaymentMercadopagoOptions extends PaymentOptions {
 @Config(PAYMENT_MERCADOPAGO_CONFIG, { prefix: 'PAYMENT_MERCADOPAGO', onDemand: true })
 export class PaymentMercadopagoConfig implements PaymentMercadopagoOptions {
   /** `PAYMENT_MERCADOPAGO_ACCESS_TOKEN`: the access token. */
-  @Field('leyyo.core.PlainText') @Secret() @Sealed() accessToken!: string;
+  @Field('leyyo.core.PlainText')
+  @Secret()
+  @Sealed()
+  accessToken!: string;
   /** `PAYMENT_MERCADOPAGO_WEBHOOK_SECRET`: the secret signature of the webhooks. */
-  @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() webhookSecret: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Secret()
+  @Sealed()
+  webhookSecret: string | undefined;
   /** `PAYMENT_MERCADOPAGO_NOTIFICATION_URL`: where Mercado Pago posts its notifications. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() notificationUrl: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  notificationUrl: string | undefined;
   /** `PAYMENT_MERCADOPAGO_BASE_URL`: the address of the API; `https://api.mercadopago.com` when missing. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() baseUrl: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  baseUrl: string | undefined;
   /** `PAYMENT_MERCADOPAGO_CALL_TIMEOUT_MS`: how long one call may take; 1 minute when missing, `0` for no limit. */
-  @Field('leyyo.core.Integer | undefined') callTimeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  callTimeoutMs: number | undefined;
   /**
    * `PAYMENT_MERCADOPAGO_EAGER`: the connection opens at start; off when missing (it opens on its first
    * operation). `PAYMENT_EAGER` wins over it.
    */
-  @Field('boolean | undefined') eager: boolean | undefined;
+  @Field('boolean | undefined')
+  eager: boolean | undefined;
   /** `PAYMENT_MERCADOPAGO_INSECURE_REASON`: the exception from the transport policy, with its reason. */
-  @Field(TransportInsecureConfig) insecure!: TransportInsecureConfig;
+  @Field(TransportInsecureConfig)
+  insecure!: TransportInsecureConfig;
 }

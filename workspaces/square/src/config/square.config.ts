@@ -38,26 +38,45 @@ export interface PaymentSquareOptions extends PaymentOptions {
 @Config(PAYMENT_SQUARE_CONFIG, { prefix: 'PAYMENT_SQUARE', onDemand: true })
 export class PaymentSquareConfig implements PaymentSquareOptions {
   /** `PAYMENT_SQUARE_ACCESS_TOKEN`: the access token. */
-  @Field('leyyo.core.PlainText') @Secret() @Sealed() accessToken!: string;
+  @Field('leyyo.core.PlainText')
+  @Secret()
+  @Sealed()
+  accessToken!: string;
   /** `PAYMENT_SQUARE_LOCATION_ID`: the location of the payments. */
-  @Field('leyyo.core.PlainText') @Sealed() locationId!: string;
+  @Field('leyyo.core.PlainText')
+  @Sealed()
+  locationId!: string;
   /** `PAYMENT_SQUARE_IS_SANDBOX`: whether the token is one of the sandbox. */
-  @Field('boolean | undefined') @Sealed() isSandbox: boolean | undefined;
+  @Field('boolean | undefined')
+  @Sealed()
+  isSandbox: boolean | undefined;
   /** `PAYMENT_SQUARE_WEBHOOK_SECRET`: the signature key of the webhook subscription. */
-  @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() webhookSecret: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Secret()
+  @Sealed()
+  webhookSecret: string | undefined;
   /** `PAYMENT_SQUARE_WEBHOOK_URL`: the notification URL of the webhook subscription. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() webhookUrl: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  webhookUrl: string | undefined;
   /** `PAYMENT_SQUARE_API_VERSION`: `Square-Version`. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() apiVersion: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  apiVersion: string | undefined;
   /** `PAYMENT_SQUARE_BASE_URL`: the address of the API, over the one of `isSandbox`. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() baseUrl: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  baseUrl: string | undefined;
   /** `PAYMENT_SQUARE_CALL_TIMEOUT_MS`: how long one call may take; 1 minute when missing, `0` for no limit. */
-  @Field('leyyo.core.Integer | undefined') callTimeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  callTimeoutMs: number | undefined;
   /**
    * `PAYMENT_SQUARE_EAGER`: the connection opens at start; off when missing (it opens on its first
    * operation). `PAYMENT_EAGER` wins over it.
    */
-  @Field('boolean | undefined') eager: boolean | undefined;
+  @Field('boolean | undefined')
+  eager: boolean | undefined;
   /** `PAYMENT_SQUARE_INSECURE_REASON`: the exception from the transport policy, with its reason. */
-  @Field(TransportInsecureConfig) insecure!: TransportInsecureConfig;
+  @Field(TransportInsecureConfig)
+  insecure!: TransportInsecureConfig;
 }

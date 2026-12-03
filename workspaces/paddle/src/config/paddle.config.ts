@@ -48,26 +48,42 @@ export interface PaymentPaddleOptions extends PaymentOptions {
 @Config(PAYMENT_PADDLE_CONFIG, { prefix: 'PAYMENT_PADDLE', onDemand: true })
 export class PaymentPaddleConfig implements PaymentPaddleOptions {
   /** `PAYMENT_PADDLE_API_KEY`: the API key. */
-  @Field('leyyo.core.PlainText') @Secret() @Sealed() apiKey!: string;
+  @Field('leyyo.core.PlainText')
+  @Secret()
+  @Sealed()
+  apiKey!: string;
   /** `PAYMENT_PADDLE_WEBHOOK_SECRET`: the secret key of the notification destination. */
-  @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() webhookSecret: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Secret()
+  @Sealed()
+  webhookSecret: string | undefined;
   /** `PAYMENT_PADDLE_CHECKOUT_URL`: the page that loads Paddle.js; the default payment link when missing. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() checkoutUrl: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  checkoutUrl: string | undefined;
   /** `PAYMENT_PADDLE_TAX_CATEGORY`: the tax category of the lines; `standard` when missing. */
-  @Field('leyyo.core.PlainText | undefined') taxCategory: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  taxCategory: string | undefined;
   /** `PAYMENT_PADDLE_TAX_MODE`: the tax mode of the prices; `internal` when missing. */
-  @Field('leyyo.core.PlainText | undefined') taxMode: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  taxMode: string | undefined;
   /** `PAYMENT_PADDLE_BASE_URL`: the address of the API; by the key's environment when missing. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() baseUrl: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  baseUrl: string | undefined;
   /** `PAYMENT_PADDLE_CALL_TIMEOUT_MS`: how long one call may take; 1 minute when missing, `0` for no limit. */
-  @Field('leyyo.core.Integer | undefined') callTimeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  callTimeoutMs: number | undefined;
   /** `PAYMENT_PADDLE_WEBHOOK_TOLERANCE_MS`: how old a signed notification may be; 5 minutes when missing. */
-  @Field('leyyo.core.Integer | undefined') webhookToleranceMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  webhookToleranceMs: number | undefined;
   /**
    * `PAYMENT_PADDLE_EAGER`: the connection opens at start; off when missing (it opens on its first
    * operation). `PAYMENT_EAGER` wins over it.
    */
-  @Field('boolean | undefined') eager: boolean | undefined;
+  @Field('boolean | undefined')
+  eager: boolean | undefined;
   /** `PAYMENT_PADDLE_INSECURE_REASON`: the exception from the transport policy, with its reason. */
-  @Field(TransportInsecureConfig) insecure!: TransportInsecureConfig;
+  @Field(TransportInsecureConfig)
+  insecure!: TransportInsecureConfig;
 }

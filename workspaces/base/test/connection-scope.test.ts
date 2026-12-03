@@ -30,7 +30,8 @@ afterEach(async () => {
 
 @Config('payment.test.ScopedMemoryConfig', { prefix: 'PAYMENT_SCOPED_MEMORY', onDemand: true })
 class ScopedMemoryConfig implements PaymentOptions {
-  @Field('leyyo.core.Integer') callTimeoutMs!: number;
+  @Field('leyyo.core.Integer')
+  callTimeoutMs!: number;
 }
 
 /**

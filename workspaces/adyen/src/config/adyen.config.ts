@@ -41,27 +41,46 @@ export interface PaymentAdyenOptions extends PaymentOptions {
 @Config(PAYMENT_ADYEN_CONFIG, { prefix: 'PAYMENT_ADYEN', onDemand: true })
 export class PaymentAdyenConfig implements PaymentAdyenOptions {
   /** `PAYMENT_ADYEN_API_KEY`: the API key of the web service user. */
-  @Field('leyyo.core.PlainText') @Secret() @Sealed() apiKey!: string;
+  @Field('leyyo.core.PlainText')
+  @Secret()
+  @Sealed()
+  apiKey!: string;
   /** `PAYMENT_ADYEN_MERCHANT_ACCOUNT`: the merchant account. */
-  @Field('leyyo.core.PlainText') @Sealed() merchantAccount!: string;
+  @Field('leyyo.core.PlainText')
+  @Sealed()
+  merchantAccount!: string;
   /** `PAYMENT_ADYEN_LIVE_PREFIX`: the live URL prefix; the test environment without it. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() livePrefix: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  livePrefix: string | undefined;
   /** `PAYMENT_ADYEN_HMAC_KEY`: the HMAC key of the webhook, hex. */
-  @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() hmacKey: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Secret()
+  @Sealed()
+  hmacKey: string | undefined;
   /** `PAYMENT_ADYEN_WEBHOOK_USER`: the user of the webhook's basic authentication. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() webhookUser: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  webhookUser: string | undefined;
   /** `PAYMENT_ADYEN_WEBHOOK_PASSWORD`: the password of the webhook's basic authentication. */
-  @Field('leyyo.core.PlainText | undefined') @Secret() @Sealed() webhookPassword:
-    string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Secret()
+  @Sealed()
+  webhookPassword: string | undefined;
   /** `PAYMENT_ADYEN_BASE_URL`: the address of the API, over the test or live one. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() baseUrl: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  baseUrl: string | undefined;
   /** `PAYMENT_ADYEN_CALL_TIMEOUT_MS`: how long one call may take; 1 minute when missing, `0` for no limit. */
-  @Field('leyyo.core.Integer | undefined') callTimeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  callTimeoutMs: number | undefined;
   /**
    * `PAYMENT_ADYEN_EAGER`: the connection opens at start; off when missing (it opens on its first
    * operation). `PAYMENT_EAGER` wins over it.
    */
-  @Field('boolean | undefined') eager: boolean | undefined;
+  @Field('boolean | undefined')
+  eager: boolean | undefined;
   /** `PAYMENT_ADYEN_INSECURE_REASON`: the exception from the transport policy, with its reason. */
-  @Field(TransportInsecureConfig) insecure!: TransportInsecureConfig;
+  @Field(TransportInsecureConfig)
+  insecure!: TransportInsecureConfig;
 }

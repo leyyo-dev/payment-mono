@@ -43,24 +43,40 @@ export interface PaymentBraintreeOptions extends PaymentOptions {
 @Config(PAYMENT_BRAINTREE_CONFIG, { prefix: 'PAYMENT_BRAINTREE', onDemand: true })
 export class PaymentBraintreeConfig implements PaymentBraintreeOptions {
   /** `PAYMENT_BRAINTREE_PUBLIC_KEY`: the public key of the API key pair. */
-  @Field('leyyo.core.PlainText') @Sealed() publicKey!: string;
+  @Field('leyyo.core.PlainText')
+  @Sealed()
+  publicKey!: string;
   /** `PAYMENT_BRAINTREE_PRIVATE_KEY`: the private key of the pair. */
-  @Field('leyyo.core.PlainText') @Secret() @Sealed() privateKey!: string;
+  @Field('leyyo.core.PlainText')
+  @Secret()
+  @Sealed()
+  privateKey!: string;
   /** `PAYMENT_BRAINTREE_CURRENCY`: the currency of the merchant account. */
-  @Field('leyyo.core.PlainText') @Sealed() currency!: string;
+  @Field('leyyo.core.PlainText')
+  @Sealed()
+  currency!: string;
   /** `PAYMENT_BRAINTREE_MERCHANT_ACCOUNT_ID`: the merchant account of the transactions. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() merchantAccountId: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  merchantAccountId: string | undefined;
   /** `PAYMENT_BRAINTREE_API_VERSION`: `Braintree-Version`; `2019-01-01` when missing. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() apiVersion: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  apiVersion: string | undefined;
   /** `PAYMENT_BRAINTREE_BASE_URL`: the address of the API; production when missing. */
-  @Field('leyyo.core.PlainText | undefined') @Sealed() baseUrl: string | undefined;
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  baseUrl: string | undefined;
   /** `PAYMENT_BRAINTREE_CALL_TIMEOUT_MS`: how long one call may take; 1 minute when missing, `0` for no limit. */
-  @Field('leyyo.core.Integer | undefined') callTimeoutMs: number | undefined;
+  @Field('leyyo.core.Integer | undefined')
+  callTimeoutMs: number | undefined;
   /**
    * `PAYMENT_BRAINTREE_EAGER`: the connection opens at start; off when missing (it opens on its first
    * operation). `PAYMENT_EAGER` wins over it.
    */
-  @Field('boolean | undefined') eager: boolean | undefined;
+  @Field('boolean | undefined')
+  eager: boolean | undefined;
   /** `PAYMENT_BRAINTREE_INSECURE_REASON`: the exception from the transport policy, with its reason. */
-  @Field(TransportInsecureConfig) insecure!: TransportInsecureConfig;
+  @Field(TransportInsecureConfig)
+  insecure!: TransportInsecureConfig;
 }
