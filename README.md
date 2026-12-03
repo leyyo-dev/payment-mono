@@ -25,7 +25,7 @@
 Payment providers of the Leyyo platform for Node.js: one-off payments, hosted checkouts, refunds
 and verified webhooks of the global and regional payment gateways, as named connections in the DI
 layer. The platform never takes a card number: a payment is made on the provider's hosted page or
-with a token its browser component made.
+with a token its browser component made (payment-t123, payment-t236).
 
 Workspaces (each versions on its own):
 
@@ -94,7 +94,7 @@ They are methods of the gateways, not drivers (`docs/design.md` decision 13):
   Console for production.
 - On the server the wallet's token is the gateway's payment-method token (a Stripe `pm_...`, a
   Braintree nonce, a Square source id), which `create({ paymentMethod })` takes. The platform
-  never decrypts a wallet token.
+  never decrypts a wallet token (payment-t244).
 
 ## Commands
 

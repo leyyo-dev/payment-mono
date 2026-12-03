@@ -198,7 +198,7 @@ signed in the test the way Checkout.com signs them. No test reaches the network.
 
 `test/live.test.ts` opens a Hosted Payments Page in the sandbox when the key and the processing
 channel are set, and is skipped otherwise. It refuses to run with a key that is not a sandbox key
-(`sk_sbox_...`), so it never moves real money, and it prints no value:
+(`sk_sbox_...`), so it never moves real money (payment-t130), and it prints no value:
 
 ```sh
 PAYMENT_CHECKOUTCOM_SECRET_KEY=<a sandbox secret key, sk_sbox_...> \

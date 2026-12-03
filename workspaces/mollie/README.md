@@ -96,7 +96,7 @@ kind stops the connect (`leyyo.payment.mollie.missing-key`); a signed notificati
   as the action. Without one, `create` is the same as `checkout`.
 - **refund** without an amount reads the payment first and refunds what is left: its
   `amountRemaining`, never more than it took (`amountCaptured`, else `amount`) less
-  `amountRefunded`, since Mollie's docs do not bound `amountRemaining` by the payment. With nothing
+  `amountRefunded`, since Mollie's docs do not bound `amountRemaining` by the payment (payment-t323). With nothing
   left it is `PaymentRejectedError` before anything is sent. Mollie takes no refund without an
   amount. The reason is the refund's `description` (up to 255
   characters), the reference its `metadata.reference`.
@@ -182,7 +182,7 @@ notifications are signed in the test the way Mollie signs them. No test reaches 
 
 `test/live.test.ts` runs in Mollie's test mode when the key is set, and is skipped otherwise: it
 opens a checkout and reads the payment. It refuses to run with a key that is not a test key
-(`test_...`), so it never moves real money, and it prints no value:
+(`test_...`), so it never moves real money (payment-t172), and it prints no value:
 
 ```sh
 PAYMENT_MOLLIE_API_KEY=<a test API key, test_...> \

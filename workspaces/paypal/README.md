@@ -150,7 +150,7 @@ Add a webhook to the REST app (events `CHECKOUT.ORDER.*`, `PAYMENT.CAPTURE.*`,
 `verify`. The driver sends the five headers (`PAYPAL-AUTH-ALGO`, `PAYPAL-CERT-URL`,
 `PAYPAL-TRANSMISSION-ID`, `PAYPAL-TRANSMISSION-SIG`, `PAYPAL-TRANSMISSION-TIME`), the webhook's
 id and the event exactly as it came (the JSON is written around the raw body, never parsed and
-printed again) to `verify-webhook-signature`, and takes the event only on `SUCCESS`.
+printed again) to `verify-webhook-signature`, and takes the event only on `SUCCESS` (payment-t201).
 
 With `shouldVerifyOffline` the driver checks a notification itself instead, without a call per
 notification, as PayPal documents: `PAYPAL-AUTH-ALGO` is `SHA256withRSA`, and
@@ -207,7 +207,7 @@ changed event fails as at PayPal. No test reaches the network.
 
 `test/live.test.ts` runs in PayPal's sandbox when the credentials are set, and is skipped
 otherwise: it creates an order and reads it. It refuses to run unless `PAYMENT_PAYPAL_BASE_URL`
-is the sandbox's address, so it never reaches the live API, and it prints no value:
+is the sandbox's address, so it never reaches the live API (payment-t194), and it prints no value:
 
 ```sh
 PAYMENT_PAYPAL_CLIENT_ID=<the sandbox app's client id> \

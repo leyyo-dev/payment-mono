@@ -99,7 +99,7 @@ client sends no correlation id and no baggage. Opening makes no call.
 - **create**: the `paymentMethod` is the JSON text of `state.data.paymentMethod` of Drop-in or
   Components: encrypted card fields (`encryptedCardNumber`, ...) or a wallet's token (Apple Pay,
   Google Pay through Adyen), never a card in clear: a method with `number`, `cvc`, `expiryMonth` or
-  `expiryYear` is refused. `returnUrl` is required (3-D Secure and redirect methods come back to
+  `expiryYear` is refused (payment-t50). `returnUrl` is required (3-D Secure and redirect methods come back to
   it). `channel: Web`; a manual capture sends `additionalData.manualCapture: "true"`. The answer's
   `action` is a `redirect` when it is a `GET` redirect, else a `client` action whose `token` is the
   JSON of Adyen's `action` for Drop-in's `handleAction`.
@@ -198,7 +198,7 @@ of Adyen's documentation verifies with its key and signature. No test reaches th
 and is skipped otherwise: it pays with Adyen's unencrypted test card values (`test_...`, which only
 the test environment takes), captures, refunds a part and opens a session. With
 `PAYMENT_ADYEN_LIVE_PREFIX` or `PAYMENT_ADYEN_BASE_URL` set it refuses to run, so it never moves
-real money; it prints no value:
+real money (payment-t57); it prints no value:
 
 ```sh
 PAYMENT_ADYEN_API_KEY=<an API key of the test Customer Area> \

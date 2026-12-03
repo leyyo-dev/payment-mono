@@ -304,6 +304,18 @@ describe('errors', () => {
     }
   });
 
+  test('[payment-t343] a failed call is sent once, never retried', async () => {
+    const payment = await connected();
+    for (const reply of [{ status: 503, body: {} }, errorOf('1')]) {
+      for (const running of [() => payment.get('42'), () => payment.cancel({ paymentId: '42' })]) {
+        api.next.push(reply);
+        const before = api.requests().length;
+        await testTool.rejectionOf(running());
+        assert.equal(api.requests().length, before + 1);
+      }
+    }
+  });
+
   test('[payment-t153] a server nothing listens on, and missing keys', async () => {
     const payment = await connected({ baseUrl: 'http://127.0.0.1:9' });
     await assert.rejects(payment.get('1'), PaymentUnavailableError);

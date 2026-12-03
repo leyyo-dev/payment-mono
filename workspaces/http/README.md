@@ -70,7 +70,7 @@ class PaymentNotificationApi {
 - It hands the raw body of the call (`HttpRequest.rawBody` of `@leyyo/server`, the bytes as they
   came) and its headers to `verify` of the connection before the other checks and the input
   pipeline: a forged or changed notification never reaches the handler (`PaymentSignatureError`,
-  401). A call without raw bytes (not over HTTP, or multipart) is refused the same way.
+  401; payment-t299). A call without raw bytes (not over HTTP, or multipart) is refused the same way.
 - The handler reads the events with `ctx.get(PAYMENT_EVENTS)`. Events may come twice; act on an
   `id` once.
 - A provider that takes one answer only (`notificationAnswer` of its driver: PayTR's plain text

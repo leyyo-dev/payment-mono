@@ -88,7 +88,8 @@ The client sends no correlation id and no baggage. Opening makes no call.
   characters on payments and refunds, so a longer key is refused (a generated UUID has 36).
   `complete` and `cancel` take no key; they do the same thing when repeated.
 - **create**: `source_id` is a token of the Web Payments SDK (`cnon:...`), a card on file
-  (`ccof:...`) or a wallet's token (Apple Pay, Google Pay through the SDK), never a card number;
+  (`ccof:...`) or a wallet's token (Apple Pay, Google Pay through the SDK), never a card number
+  (payment-t236);
   `amount_money`, `autocomplete` (`false` for a manual capture), `location_id`, `reference_id`,
   `note` (the description), `buyer_email_address`.
 - **capture**: Square completes a delayed payment in full; a partial capture is unsupported
@@ -180,7 +181,7 @@ No test reaches the network.
 `test/live.test.ts` runs in Square's sandbox when the token and the location are set, and is
 skipped otherwise: it pays with the sandbox's `cnon:card-nonce-ok`, completes, refunds a part and
 opens a payment link. Without `PAYMENT_SQUARE_IS_SANDBOX=true` (or with `PAYMENT_SQUARE_BASE_URL`)
-it refuses to run, so it never moves real money; it prints no value:
+it refuses to run, so it never moves real money (payment-t231); it prints no value:
 
 ```sh
 PAYMENT_SQUARE_ACCESS_TOKEN=<a sandbox access token> \
