@@ -303,8 +303,9 @@ through the HTTP server, and an inbound user mounted on it is
 `leyyo.core.connections.inbound-on-outbound`. After shutdown an operation fails with
 `PaymentUnavailableError` and never opens it again (payment-t310).
 
-Each connection gets a non-critical health check `payment-<name>`: `UP` with
-`{ connection: 'idle' }` until it opens, then the driver's `ping`. Metrics:
+Each connection gets a non-critical health check `payment-<name>`: an optional one is `UP` with
+`{ connection: 'idle' }` until it opens, a required one (the default) is opened by its check, so a
+provider that is down reads `DOWN` before the first call; then the driver's `ping`. Metrics:
 `payment_operations_total{connection, op, outcome}` and
 `payment_operation_duration_seconds{connection, op, outcome}`, never labelled by an amount, a
 currency, an id or a customer (payment-t101). Hooks: `payments.hook(...)` and `.hook(...)` of a setup get

@@ -57,10 +57,11 @@ class LazyMemory extends PaymentMemory {
 }
 
 describe('payment connections opened on their first operation', () => {
-  test('[payment-t307] a connection stays closed at start, healthy, and opens on its first operation, once for concurrent ones', async () => {
+  test('[payment-t307] a connection stays closed at start, healthy while optional (a required one is opened by its check), and opens on its first operation, once for concurrent ones', async () => {
     config.load({ sources: [testTool.source()] });
     const infra = testTool.infra();
-    const main = PaymentMemory.create().configure({ eager: false }).attach();
+    const main = PaymentMemory.create().configure({ eager: false }).optional().attach();
+    const needed = PaymentMemory.create('needed').configure({ eager: false }).attach();
     const host = new PaymentHost();
     await host.connect();
     try {
@@ -81,6 +82,15 @@ describe('payment connections opened on their first operation', () => {
       assert.equal(main.records.length, 3);
       assert.equal(connections.find('payment', 'main')?.isIdle, false);
       await check.check(new AbortController().signal);
+      // A required connection left idle is opened by its check, so a server that is down reads
+      // DOWN before the first call.
+      assert.equal(needed.isConnected, false);
+      // A ping resolves with nothing: the check holds.
+      assert.equal(
+        await infra.checks.get('payment-needed')?.check(new AbortController().signal),
+        undefined,
+      );
+      assert.equal(needed.isConnected, true);
     } finally {
       await host.close();
     }
