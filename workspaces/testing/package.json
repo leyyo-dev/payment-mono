@@ -1,12 +1,13 @@
 {
   "name": "@leyyo/payment-testing",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "The shared tests of the payment packages of the Leyyo platform, on Vitest (paymentSuite): a dev dependency of their tests, never of production code",
   "keywords": [
     "leyyo",
     "payment",
     "testing",
     "stable",
+    "node-only",
     "typescript",
     "x-be-component",
     "x-mr-child"
@@ -33,7 +34,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "engines": {
     "node": ">=24"
