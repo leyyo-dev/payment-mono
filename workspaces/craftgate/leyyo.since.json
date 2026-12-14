@@ -1,0 +1,10 @@
+{
+  "leyyo.payment.craftgate.PaymentCraftgateConfig": "2.0.0",
+  "leyyo.payment.craftgate.PaymentCraftgateConfig.apiKey": "2.0.0",
+  "leyyo.payment.craftgate.PaymentCraftgateConfig.baseUrl": "2.0.0",
+  "leyyo.payment.craftgate.PaymentCraftgateConfig.callTimeoutMs": "2.0.0",
+  "leyyo.payment.craftgate.PaymentCraftgateConfig.eager": "2.0.0",
+  "leyyo.payment.craftgate.PaymentCraftgateConfig.insecure": "2.0.0",
+  "leyyo.payment.craftgate.PaymentCraftgateConfig.secretKey": "2.0.0",
+  "leyyo.payment.craftgate.PaymentCraftgateConfig.webhookKey": "2.0.0"
+}

@@ -1,0 +1,10 @@
+{
+  "leyyo.payment.razorpay.PaymentRazorpayConfig": "2.0.0",
+  "leyyo.payment.razorpay.PaymentRazorpayConfig.baseUrl": "2.0.0",
+  "leyyo.payment.razorpay.PaymentRazorpayConfig.callTimeoutMs": "2.0.0",
+  "leyyo.payment.razorpay.PaymentRazorpayConfig.eager": "2.0.0",
+  "leyyo.payment.razorpay.PaymentRazorpayConfig.insecure": "2.0.0",
+  "leyyo.payment.razorpay.PaymentRazorpayConfig.keyId": "2.0.0",
+  "leyyo.payment.razorpay.PaymentRazorpayConfig.keySecret": "2.0.0",
+  "leyyo.payment.razorpay.PaymentRazorpayConfig.webhookSecret": "2.0.0"
+}

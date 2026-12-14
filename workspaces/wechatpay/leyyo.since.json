@@ -1,0 +1,16 @@
+{
+  "leyyo.payment.wechatpay.PaymentWechatpayConfig": "2.0.0",
+  "leyyo.payment.wechatpay.PaymentWechatpayConfig.apiV3Key": "2.0.0",
+  "leyyo.payment.wechatpay.PaymentWechatpayConfig.appid": "2.0.0",
+  "leyyo.payment.wechatpay.PaymentWechatpayConfig.baseUrl": "2.0.0",
+  "leyyo.payment.wechatpay.PaymentWechatpayConfig.callTimeoutMs": "2.0.0",
+  "leyyo.payment.wechatpay.PaymentWechatpayConfig.eager": "2.0.0",
+  "leyyo.payment.wechatpay.PaymentWechatpayConfig.insecure": "2.0.0",
+  "leyyo.payment.wechatpay.PaymentWechatpayConfig.mchid": "2.0.0",
+  "leyyo.payment.wechatpay.PaymentWechatpayConfig.mode": "2.0.0",
+  "leyyo.payment.wechatpay.PaymentWechatpayConfig.notifyUrl": "2.0.0",
+  "leyyo.payment.wechatpay.PaymentWechatpayConfig.platformPublicKey": "2.0.0",
+  "leyyo.payment.wechatpay.PaymentWechatpayConfig.platformPublicKeyId": "2.0.0",
+  "leyyo.payment.wechatpay.PaymentWechatpayConfig.privateKey": "2.0.0",
+  "leyyo.payment.wechatpay.PaymentWechatpayConfig.serialNo": "2.0.0"
+}

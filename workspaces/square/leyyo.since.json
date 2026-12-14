@@ -1,0 +1,13 @@
+{
+  "leyyo.payment.square.PaymentSquareConfig": "2.0.0",
+  "leyyo.payment.square.PaymentSquareConfig.accessToken": "2.0.0",
+  "leyyo.payment.square.PaymentSquareConfig.apiVersion": "2.0.0",
+  "leyyo.payment.square.PaymentSquareConfig.baseUrl": "2.0.0",
+  "leyyo.payment.square.PaymentSquareConfig.callTimeoutMs": "2.0.0",
+  "leyyo.payment.square.PaymentSquareConfig.eager": "2.0.0",
+  "leyyo.payment.square.PaymentSquareConfig.insecure": "2.0.0",
+  "leyyo.payment.square.PaymentSquareConfig.isSandbox": "2.0.0",
+  "leyyo.payment.square.PaymentSquareConfig.locationId": "2.0.0",
+  "leyyo.payment.square.PaymentSquareConfig.webhookSecret": "2.0.0",
+  "leyyo.payment.square.PaymentSquareConfig.webhookUrl": "2.0.0"
+}

@@ -1,0 +1,12 @@
+{
+  "leyyo.payment.checkoutcom.PaymentCheckoutcomConfig": "2.0.0",
+  "leyyo.payment.checkoutcom.PaymentCheckoutcomConfig.baseUrl": "2.0.0",
+  "leyyo.payment.checkoutcom.PaymentCheckoutcomConfig.callTimeoutMs": "2.0.0",
+  "leyyo.payment.checkoutcom.PaymentCheckoutcomConfig.eager": "2.0.0",
+  "leyyo.payment.checkoutcom.PaymentCheckoutcomConfig.insecure": "2.0.0",
+  "leyyo.payment.checkoutcom.PaymentCheckoutcomConfig.platform": "2.0.0",
+  "leyyo.payment.checkoutcom.PaymentCheckoutcomConfig.prefix": "2.0.0",
+  "leyyo.payment.checkoutcom.PaymentCheckoutcomConfig.processingChannelId": "2.0.0",
+  "leyyo.payment.checkoutcom.PaymentCheckoutcomConfig.secretKey": "2.0.0",
+  "leyyo.payment.checkoutcom.PaymentCheckoutcomConfig.webhookSecret": "2.0.0"
+}

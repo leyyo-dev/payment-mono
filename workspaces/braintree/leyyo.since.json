@@ -1,0 +1,12 @@
+{
+  "leyyo.payment.braintree.PaymentBraintreeConfig": "2.0.0",
+  "leyyo.payment.braintree.PaymentBraintreeConfig.apiVersion": "2.0.0",
+  "leyyo.payment.braintree.PaymentBraintreeConfig.baseUrl": "2.0.0",
+  "leyyo.payment.braintree.PaymentBraintreeConfig.callTimeoutMs": "2.0.0",
+  "leyyo.payment.braintree.PaymentBraintreeConfig.currency": "2.0.0",
+  "leyyo.payment.braintree.PaymentBraintreeConfig.eager": "2.0.0",
+  "leyyo.payment.braintree.PaymentBraintreeConfig.insecure": "2.0.0",
+  "leyyo.payment.braintree.PaymentBraintreeConfig.merchantAccountId": "2.0.0",
+  "leyyo.payment.braintree.PaymentBraintreeConfig.privateKey": "2.0.0",
+  "leyyo.payment.braintree.PaymentBraintreeConfig.publicKey": "2.0.0"
+}

@@ -1,0 +1,11 @@
+{
+  "leyyo.payment.iyzico.PaymentIyzicoConfig": "2.0.0",
+  "leyyo.payment.iyzico.PaymentIyzicoConfig.apiKey": "2.0.0",
+  "leyyo.payment.iyzico.PaymentIyzicoConfig.baseUrl": "2.0.0",
+  "leyyo.payment.iyzico.PaymentIyzicoConfig.callTimeoutMs": "2.0.0",
+  "leyyo.payment.iyzico.PaymentIyzicoConfig.eager": "2.0.0",
+  "leyyo.payment.iyzico.PaymentIyzicoConfig.insecure": "2.0.0",
+  "leyyo.payment.iyzico.PaymentIyzicoConfig.itemCategory": "2.0.0",
+  "leyyo.payment.iyzico.PaymentIyzicoConfig.itemType": "2.0.0",
+  "leyyo.payment.iyzico.PaymentIyzicoConfig.secretKey": "2.0.0"
+}

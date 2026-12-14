@@ -1,0 +1,10 @@
+{
+  "leyyo.payment.mercadopago.PaymentMercadopagoConfig": "2.0.0",
+  "leyyo.payment.mercadopago.PaymentMercadopagoConfig.accessToken": "2.0.0",
+  "leyyo.payment.mercadopago.PaymentMercadopagoConfig.baseUrl": "2.0.0",
+  "leyyo.payment.mercadopago.PaymentMercadopagoConfig.callTimeoutMs": "2.0.0",
+  "leyyo.payment.mercadopago.PaymentMercadopagoConfig.eager": "2.0.0",
+  "leyyo.payment.mercadopago.PaymentMercadopagoConfig.insecure": "2.0.0",
+  "leyyo.payment.mercadopago.PaymentMercadopagoConfig.notificationUrl": "2.0.0",
+  "leyyo.payment.mercadopago.PaymentMercadopagoConfig.webhookSecret": "2.0.0"
+}

@@ -1,0 +1,13 @@
+{
+  "leyyo.payment.paddle.PaymentPaddleConfig": "2.0.0",
+  "leyyo.payment.paddle.PaymentPaddleConfig.apiKey": "2.0.0",
+  "leyyo.payment.paddle.PaymentPaddleConfig.baseUrl": "2.0.0",
+  "leyyo.payment.paddle.PaymentPaddleConfig.callTimeoutMs": "2.0.0",
+  "leyyo.payment.paddle.PaymentPaddleConfig.checkoutUrl": "2.0.0",
+  "leyyo.payment.paddle.PaymentPaddleConfig.eager": "2.0.0",
+  "leyyo.payment.paddle.PaymentPaddleConfig.insecure": "2.0.0",
+  "leyyo.payment.paddle.PaymentPaddleConfig.taxCategory": "2.0.0",
+  "leyyo.payment.paddle.PaymentPaddleConfig.taxMode": "2.0.0",
+  "leyyo.payment.paddle.PaymentPaddleConfig.webhookSecret": "2.0.0",
+  "leyyo.payment.paddle.PaymentPaddleConfig.webhookToleranceMs": "2.0.0"
+}

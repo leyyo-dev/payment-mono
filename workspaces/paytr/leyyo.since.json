@@ -1,0 +1,13 @@
+{
+  "leyyo.payment.paytr.PaymentPaytrConfig": "2.0.0",
+  "leyyo.payment.paytr.PaymentPaytrConfig.baseUrl": "2.0.0",
+  "leyyo.payment.paytr.PaymentPaytrConfig.callTimeoutMs": "2.0.0",
+  "leyyo.payment.paytr.PaymentPaytrConfig.eager": "2.0.0",
+  "leyyo.payment.paytr.PaymentPaytrConfig.insecure": "2.0.0",
+  "leyyo.payment.paytr.PaymentPaytrConfig.maxInstallment": "2.0.0",
+  "leyyo.payment.paytr.PaymentPaytrConfig.merchantId": "2.0.0",
+  "leyyo.payment.paytr.PaymentPaytrConfig.merchantKey": "2.0.0",
+  "leyyo.payment.paytr.PaymentPaytrConfig.merchantSalt": "2.0.0",
+  "leyyo.payment.paytr.PaymentPaytrConfig.noInstallment": "2.0.0",
+  "leyyo.payment.paytr.PaymentPaytrConfig.testMode": "2.0.0"
+}

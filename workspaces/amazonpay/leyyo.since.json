@@ -1,0 +1,11 @@
+{
+  "leyyo.payment.amazonpay.PaymentAmazonpayConfig": "2.0.0",
+  "leyyo.payment.amazonpay.PaymentAmazonpayConfig.baseUrl": "2.0.0",
+  "leyyo.payment.amazonpay.PaymentAmazonpayConfig.callTimeoutMs": "2.0.0",
+  "leyyo.payment.amazonpay.PaymentAmazonpayConfig.eager": "2.0.0",
+  "leyyo.payment.amazonpay.PaymentAmazonpayConfig.insecure": "2.0.0",
+  "leyyo.payment.amazonpay.PaymentAmazonpayConfig.isSandbox": "2.0.0",
+  "leyyo.payment.amazonpay.PaymentAmazonpayConfig.privateKey": "2.0.0",
+  "leyyo.payment.amazonpay.PaymentAmazonpayConfig.publicKeyId": "2.0.0",
+  "leyyo.payment.amazonpay.PaymentAmazonpayConfig.region": "2.0.0"
+}

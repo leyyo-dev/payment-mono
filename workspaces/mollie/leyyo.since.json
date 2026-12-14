@@ -1,0 +1,10 @@
+{
+  "leyyo.payment.mollie.PaymentMollieConfig": "2.0.0",
+  "leyyo.payment.mollie.PaymentMollieConfig.apiKey": "2.0.0",
+  "leyyo.payment.mollie.PaymentMollieConfig.baseUrl": "2.0.0",
+  "leyyo.payment.mollie.PaymentMollieConfig.callTimeoutMs": "2.0.0",
+  "leyyo.payment.mollie.PaymentMollieConfig.eager": "2.0.0",
+  "leyyo.payment.mollie.PaymentMollieConfig.insecure": "2.0.0",
+  "leyyo.payment.mollie.PaymentMollieConfig.webhookSecret": "2.0.0",
+  "leyyo.payment.mollie.PaymentMollieConfig.webhookUrl": "2.0.0"
+}

@@ -1,0 +1,11 @@
+{
+  "leyyo.payment.stripe.PaymentStripeConfig": "2.0.0",
+  "leyyo.payment.stripe.PaymentStripeConfig.apiVersion": "2.0.0",
+  "leyyo.payment.stripe.PaymentStripeConfig.baseUrl": "2.0.0",
+  "leyyo.payment.stripe.PaymentStripeConfig.callTimeoutMs": "2.0.0",
+  "leyyo.payment.stripe.PaymentStripeConfig.eager": "2.0.0",
+  "leyyo.payment.stripe.PaymentStripeConfig.insecure": "2.0.0",
+  "leyyo.payment.stripe.PaymentStripeConfig.secretKey": "2.0.0",
+  "leyyo.payment.stripe.PaymentStripeConfig.webhookSecret": "2.0.0",
+  "leyyo.payment.stripe.PaymentStripeConfig.webhookToleranceMs": "2.0.0"
+}
