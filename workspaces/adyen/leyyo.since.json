@@ -1,0 +1,13 @@
+{
+  "leyyo.payment.adyen.PaymentAdyenConfig": "2.0.0",
+  "leyyo.payment.adyen.PaymentAdyenConfig.apiKey": "2.0.0",
+  "leyyo.payment.adyen.PaymentAdyenConfig.baseUrl": "2.0.0",
+  "leyyo.payment.adyen.PaymentAdyenConfig.callTimeoutMs": "2.0.0",
+  "leyyo.payment.adyen.PaymentAdyenConfig.eager": "2.0.0",
+  "leyyo.payment.adyen.PaymentAdyenConfig.hmacKey": "2.0.0",
+  "leyyo.payment.adyen.PaymentAdyenConfig.insecure": "2.0.0",
+  "leyyo.payment.adyen.PaymentAdyenConfig.livePrefix": "2.0.0",
+  "leyyo.payment.adyen.PaymentAdyenConfig.merchantAccount": "2.0.0",
+  "leyyo.payment.adyen.PaymentAdyenConfig.webhookPassword": "2.0.0",
+  "leyyo.payment.adyen.PaymentAdyenConfig.webhookUser": "2.0.0"
+}

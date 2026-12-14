@@ -117,7 +117,10 @@ export interface PaymentOrder extends PaymentIdempotent {
  * (`requires-action`).
  */
 export interface PaymentCreateRequest extends PaymentOrder {
-  /** The provider's token or id of the payment method; never a card number or a CVC. */
+  /**
+   * The provider's token or id of the payment method; never a card number or a CVC.
+   * @see PCI DSS 4.0.1
+   */
   readonly paymentMethod?: string | undefined;
   /**
    * The kind of the payment method, for a provider that wants it beside the token (Mercado Pago's

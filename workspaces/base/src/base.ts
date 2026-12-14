@@ -256,6 +256,7 @@ const NEEDS: Readonly<Record<PaymentOperation, PaymentFeature>> = {
  *
  * The platform never takes a card number: a payment is made on the provider's hosted page
  * (`checkout`) or with a token its browser component made (`create` with `paymentMethod`).
+ * @see PCI DSS 4.0.1
  */
 export abstract class PaymentBase<
   N = unknown,
@@ -463,6 +464,8 @@ export abstract class PaymentBase<
    * Opens a hosted page of the provider that takes the payment (and 3-D Secure, wallets, local
    * methods), the default way to take a card: the application sends the customer to its `url`
    * and learns the result from the notification or with `get`.
+   * @see EMV 3-D Secure
+   * @see PSD2 SCA
    * @throws {PaymentInvalidError}, {PaymentUnsupportedError} and the mapped error classes.
    */
   checkout(request: PaymentCheckoutRequest): Promise<PaymentCheckout> {

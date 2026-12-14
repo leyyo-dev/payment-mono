@@ -120,7 +120,10 @@ const EVENTS: Readonly<Record<string, PaymentStatus>> = {
   OFFER_CLOSED: 'expired',
 };
 
-/** The keys of a card that must never reach the platform unencrypted. */
+/**
+ * The keys of a card that must never reach the platform unencrypted.
+ * @see PCI DSS 4.0.1
+ */
 const RAW_CARD = ['number', 'cvc', 'expiryMonth', 'expiryYear'];
 
 /** Adyen's limits of `metadata`: 20 keys of 20 characters, values of 80. */

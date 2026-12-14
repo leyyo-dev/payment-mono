@@ -17,6 +17,8 @@ const ITEMS = [
  * `succeeded` (the money was taken), `canceled` (voided or abandoned before the money was taken),
  * `expired` (the customer did not finish in time), `failed` (declined or refused), `refunded`
  * (everything taken was given back) and `partially-refunded` (a part of it was).
+ * @see EMV 3-D Secure
+ * @see PSD2 SCA
  */
 export type PaymentStatus = (typeof ITEMS)[number];
 /** The statuses of a payment. */
