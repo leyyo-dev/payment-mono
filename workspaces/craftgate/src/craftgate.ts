@@ -209,6 +209,7 @@ export class PaymentCraftgate extends PaymentBase<PaymentCraftgateNative, Paymen
         'A Craftgate connection needs the API key and the secret key',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'Craftgate signs every request with the API key, the secret key and a random key.',
           fix: 'Give PAYMENT_CRAFTGATE_API_KEY and PAYMENT_CRAFTGATE_SECRET_KEY from the panel (sandbox: sandbox-panel.craftgate.io).',
         },
@@ -296,7 +297,7 @@ export class PaymentCraftgate extends PaymentBase<PaymentCraftgateNative, Paymen
     );
     const { token, pageUrl, tokenExpireDate } = checkout;
     if (typeof token !== 'string' || typeof pageUrl !== 'string') {
-      throw new PaymentProviderError({ connection: this.name, op: 'checkout' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'checkout' });
     }
     const expiresAt = tokenExpireDate === undefined ? undefined : new Date(tokenExpireDate);
     return {
@@ -360,7 +361,7 @@ export class PaymentCraftgate extends PaymentBase<PaymentCraftgateNative, Paymen
     );
     const amount = this._moneyOf(refund.refundPrice, refund.currency);
     if (refund.status === 'FAILURE' || amount === undefined) {
-      throw new PaymentRejectedError({ connection: this.name, op: 'cancel' });
+      throw new PaymentRejectedError({ connection: this.name, driver: this.tech, op: 'cancel' });
     }
     const status: PaymentStatus =
       refund.status === 'WAITING'
@@ -411,6 +412,7 @@ export class PaymentCraftgate extends PaymentBase<PaymentCraftgateNative, Paymen
       if (transactions.length !== 1 || transaction?.id === undefined) {
         throw new PaymentRejectedError({
           connection: this.name,
+          driver: this.tech,
           op: 'refund',
           reason: 'several-transactions',
         });
@@ -427,7 +429,7 @@ export class PaymentCraftgate extends PaymentBase<PaymentCraftgateNative, Paymen
     const amount =
       this._moneyOf(refund.refundPrice, refund.currency ?? wire.amount?.currency) ?? undefined;
     if (refund.id === undefined || refund.status === undefined || amount === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op: 'refund' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
     }
     return {
       id: String(refund.id),
@@ -456,6 +458,7 @@ export class PaymentCraftgate extends PaymentBase<PaymentCraftgateNative, Paymen
         'Verifying a Craftgate webhook needs the merchant webhook key',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'Craftgate signs every webhook with the merchant webhook key of the panel; without it nothing can be verified.',
           fix: 'Give PAYMENT_CRAFTGATE_WEBHOOK_KEY from the panel of the merchant.',
         },
@@ -557,7 +560,7 @@ export class PaymentCraftgate extends PaymentBase<PaymentCraftgateNative, Paymen
     );
     const data = typeof answer === 'object' ? answer.data : undefined;
     if (data === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op: path });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: path });
     }
     return data;
   }
@@ -646,7 +649,7 @@ export class PaymentCraftgate extends PaymentBase<PaymentCraftgateNative, Paymen
     const { id, paymentStatus, paymentPhase } = payment;
     const amount = this._moneyOf(payment.price, payment.currency);
     if (id === undefined || typeof paymentStatus !== 'string' || amount === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op });
     }
     const status = this._statusOf(paymentStatus, paymentPhase);
     const paid = this._moneyOf(payment.paidPrice, payment.currency);

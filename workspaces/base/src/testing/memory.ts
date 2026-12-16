@@ -131,7 +131,7 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
   complete(paymentId: string): Payment {
     const record = this._get(paymentId, 'complete');
     if (record.payment.status !== 'requires-action') {
-      throw new PaymentRejectedError({ connection: this.name, op: 'complete' });
+      throw new PaymentRejectedError({ connection: this.name, driver: this.tech, op: 'complete' });
     }
     return this._put(record, this._paid(record.payment, record.order)).payment;
   }
@@ -397,7 +397,7 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
   private _get(paymentId: string, op: string): PaymentMemoryRecord {
     const record = this._records.get(paymentId);
     if (record === undefined) {
-      throw new PaymentNotFoundError({ connection: this.name, op });
+      throw new PaymentNotFoundError({ connection: this.name, driver: this.tech, op });
     }
     return record;
   }
@@ -422,7 +422,7 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
   }
 
   private _reject(op: string): never {
-    throw new PaymentRejectedError({ connection: this.name, op });
+    throw new PaymentRejectedError({ connection: this.name, driver: this.tech, op });
   }
 
   /**
@@ -436,7 +436,11 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
       const known = this._keys.get(key);
       if (known !== undefined) {
         if (known.request !== request) {
-          throw new PaymentConflictError({ connection: this.name, op: 'idempotency' });
+          throw new PaymentConflictError({
+            connection: this.name,
+            driver: this.tech,
+            op: 'idempotency',
+          });
         }
         return known.answer as T;
       }

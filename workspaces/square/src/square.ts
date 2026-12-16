@@ -192,6 +192,7 @@ export class PaymentSquare extends PaymentBase<HttpClient, PaymentSquareOptions>
         'A Square connection needs an access token and a location',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'Square takes the access token as a bearer token; payments and payment links belong to a location.',
           fix: 'Give PAYMENT_SQUARE_ACCESS_TOKEN and PAYMENT_SQUARE_LOCATION_ID from the Developer Console.',
         },
@@ -294,7 +295,7 @@ export class PaymentSquare extends PaymentBase<HttpClient, PaymentSquareOptions>
     const link = answer.payment_link;
     const url = link?.url ?? link?.long_url;
     if (typeof link?.id !== 'string' || typeof url !== 'string') {
-      throw new PaymentProviderError({ connection: this.name, op: 'checkout' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'checkout' });
     }
     return { id: link.id, url };
   }
@@ -339,7 +340,7 @@ export class PaymentSquare extends PaymentBase<HttpClient, PaymentSquareOptions>
       const total = payment.total_money ?? payment.amount_money;
       const left = (total?.amount ?? 0) - (payment.refunded_money?.amount ?? 0);
       if (total?.currency === undefined || left <= 0) {
-        throw new PaymentProviderError({ connection: this.name, op: 'refund' });
+        throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
       }
       amount = { value: left, currency: total.currency };
     }
@@ -360,7 +361,7 @@ export class PaymentSquare extends PaymentBase<HttpClient, PaymentSquareOptions>
       typeof refund.status !== 'string' ||
       money === undefined
     ) {
-      throw new PaymentProviderError({ connection: this.name, op: 'refund' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
     }
     return {
       id: refund.id,
@@ -387,6 +388,7 @@ export class PaymentSquare extends PaymentBase<HttpClient, PaymentSquareOptions>
         'Verifying a Square notification needs the signature key and the notification URL',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'Square signs the notification URL and the body with the signature key of the subscription.',
           fix: 'Give PAYMENT_SQUARE_WEBHOOK_SECRET and PAYMENT_SQUARE_WEBHOOK_URL (exactly as registered) from the Developer Console.',
         },
@@ -487,7 +489,7 @@ export class PaymentSquare extends PaymentBase<HttpClient, PaymentSquareOptions>
     const amount = this._moneyOf(payment?.amount_money);
     const status = payment?.status;
     if (typeof payment?.id !== 'string' || typeof status !== 'string' || amount === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op: 'read' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'read' });
     }
     const total = this._moneyOf(payment.total_money) ?? amount;
     const refunded = this._moneyOf(payment.refunded_money);

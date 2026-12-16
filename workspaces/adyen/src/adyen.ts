@@ -190,6 +190,7 @@ export class PaymentAdyen extends PaymentBase<HttpClient, PaymentAdyenOptions> {
         'An Adyen connection needs an API key and a merchant account',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'Adyen takes the API key of a web service user in X-API-Key; every payment names its merchant account.',
           fix: 'Give PAYMENT_ADYEN_API_KEY and PAYMENT_ADYEN_MERCHANT_ACCOUNT from the Customer Area.',
         },
@@ -273,7 +274,7 @@ export class PaymentAdyen extends PaymentBase<HttpClient, PaymentAdyenOptions> {
       wire,
     );
     if (typeof session.id !== 'string' || typeof session.url !== 'string') {
-      throw new PaymentProviderError({ connection: this.name, op: 'checkout' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'checkout' });
     }
     return {
       id: session.id,
@@ -324,7 +325,7 @@ export class PaymentAdyen extends PaymentBase<HttpClient, PaymentAdyenOptions> {
     };
     const answer = await this._post<AdyenModification>(native, path, body, signal, wire);
     if (typeof answer.pspReference !== 'string') {
-      throw new PaymentProviderError({ connection: this.name, op: 'refund' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
     }
     return {
       id: answer.pspReference,
@@ -353,6 +354,7 @@ export class PaymentAdyen extends PaymentBase<HttpClient, PaymentAdyenOptions> {
         'Verifying an Adyen notification needs the HMAC key of the webhook, as hex',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'Adyen signs every notification item with the HMAC key of its webhook; without it nothing can be verified.',
           fix: 'Give PAYMENT_ADYEN_HMAC_KEY (Customer Area, Developers, Webhooks, the webhook, HMAC key).',
         },
@@ -516,7 +518,7 @@ export class PaymentAdyen extends PaymentBase<HttpClient, PaymentAdyenOptions> {
   private _paymentOf(answer: AdyenPayment, wire: WireCreate): Payment {
     const { pspReference: id, resultCode } = answer;
     if (typeof id !== 'string' || typeof resultCode !== 'string') {
-      throw new PaymentProviderError({ connection: this.name, op: 'create' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'create' });
     }
     const status: PaymentStatus =
       resultCode === 'Authorised'

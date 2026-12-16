@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.35 (2026-12-16)
+
+Errors about a connection carry connection, driver and op (dsr.10.4)
+
 ## 0.1.34 (2026-12-16)
 
 Host starts its connections with connections.startAll (llm-12)

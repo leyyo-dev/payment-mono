@@ -44,20 +44,28 @@ const MAX_ITEMS = 100;
 const MAX_NOTIFICATION_BYTES = 1024 * 1024;
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
+/** The connection a request is checked for, named in the errors. */
+interface WireConnection {
+  /** The connection's name. */
+  readonly name: string;
+  /** The driver's technology (`tech` of the base). */
+  readonly driver: string;
+}
+
 /** Checks a request and builds what drivers get; every check throws `PaymentInvalidError`. */
 interface WireBuilder {
-  create(request: PaymentCreateRequest, connection: string): WireCreate;
-  checkout(request: PaymentCheckoutRequest, connection: string): WireCheckout;
-  capture(request: PaymentCaptureRequest, connection: string): WireCapture;
-  cancel(request: PaymentCancelRequest, connection: string): WireCancel;
-  refund(request: PaymentRefundRequest, connection: string): WireRefund;
-  paymentId(id: unknown, connection: string, op: string): string;
-  notification(notification: PaymentNotification, connection: string): WireNotification;
-  amount(amount: PaymentAmount, connection: string, op: string, field?: string): WireAmount;
+  create(request: PaymentCreateRequest, connection: WireConnection): WireCreate;
+  checkout(request: PaymentCheckoutRequest, connection: WireConnection): WireCheckout;
+  capture(request: PaymentCaptureRequest, connection: WireConnection): WireCapture;
+  cancel(request: PaymentCancelRequest, connection: WireConnection): WireCancel;
+  refund(request: PaymentRefundRequest, connection: WireConnection): WireRefund;
+  paymentId(id: unknown, connection: WireConnection, op: string): string;
+  notification(notification: PaymentNotification, connection: WireConnection): WireNotification;
+  amount(amount: PaymentAmount, connection: WireConnection, op: string, field?: string): WireAmount;
 }
 
 class WireBuilderImpl implements WireBuilder {
-  create(request: PaymentCreateRequest, connection: string): WireCreate {
+  create(request: PaymentCreateRequest, connection: WireConnection): WireCreate {
     const order = this._order(request, connection, 'create');
     const { paymentMethod, paymentMethodType } = request;
     if (paymentMethod !== undefined && !this._isText(paymentMethod, 255)) {
@@ -73,7 +81,7 @@ class WireBuilderImpl implements WireBuilder {
     };
   }
 
-  checkout(request: PaymentCheckoutRequest, connection: string): WireCheckout {
+  checkout(request: PaymentCheckoutRequest, connection: WireConnection): WireCheckout {
     const order = this._order(request, connection, 'checkout');
     const { returnUrl, expiresAt } = request;
     if (order.returnUrl === undefined || returnUrl === '') {
@@ -92,7 +100,7 @@ class WireBuilderImpl implements WireBuilder {
     };
   }
 
-  capture(request: PaymentCaptureRequest, connection: string): WireCapture {
+  capture(request: PaymentCaptureRequest, connection: WireConnection): WireCapture {
     return {
       idempotencyKey: this._key(request.idempotencyKey, connection, 'capture'),
       paymentId: this.paymentId(request.paymentId, connection, 'capture'),
@@ -102,14 +110,14 @@ class WireBuilderImpl implements WireBuilder {
     };
   }
 
-  cancel(request: PaymentCancelRequest, connection: string): WireCancel {
+  cancel(request: PaymentCancelRequest, connection: WireConnection): WireCancel {
     return {
       idempotencyKey: this._key(request.idempotencyKey, connection, 'cancel'),
       paymentId: this.paymentId(request.paymentId, connection, 'cancel'),
     };
   }
 
-  refund(request: PaymentRefundRequest, connection: string): WireRefund {
+  refund(request: PaymentRefundRequest, connection: WireConnection): WireRefund {
     const { reason, reference } = request;
     if (reason !== undefined && !this._isText(reason, MAX_TEXT)) {
       this._refuse(connection, 'refund', 'reason');
@@ -128,14 +136,14 @@ class WireBuilderImpl implements WireBuilder {
     };
   }
 
-  paymentId(id: unknown, connection: string, op: string): string {
+  paymentId(id: unknown, connection: WireConnection, op: string): string {
     if (typeof id !== 'string' || !PAYMENT_ID.test(id)) {
       this._refuse(connection, op, 'payment-id');
     }
     return id;
   }
 
-  notification(notification: PaymentNotification, connection: string): WireNotification {
+  notification(notification: PaymentNotification, connection: WireConnection): WireNotification {
     const { headers, body } = notification as Partial<PaymentNotification>;
     const bytes =
       typeof body === 'string'
@@ -161,7 +169,12 @@ class WireBuilderImpl implements WireBuilder {
     return { headers: lower, text: bytes.toString('utf8'), bytes };
   }
 
-  amount(amount: PaymentAmount, connection: string, op: string, field = 'amount'): WireAmount {
+  amount(
+    amount: PaymentAmount,
+    connection: WireConnection,
+    op: string,
+    field = 'amount',
+  ): WireAmount {
     const { value, currency } = amount as Partial<PaymentAmount>;
     if (typeof currency !== 'string' || !paymentCurrencyTool.isKnown(currency)) {
       this._refuse(connection, op, 'currency');
@@ -173,7 +186,7 @@ class WireBuilderImpl implements WireBuilder {
   }
 
   /** The checks every order shares. */
-  private _order(order: PaymentOrder, connection: string, op: string): WireOrder {
+  private _order(order: PaymentOrder, connection: WireConnection, op: string): WireOrder {
     const amount = this.amount(order.amount, connection, op);
     const { reference, description, customer, items, metadata, capture, locale } = order;
     if (typeof reference !== 'string' || !this._isText(reference, MAX_REFERENCE)) {
@@ -228,7 +241,7 @@ class WireBuilderImpl implements WireBuilder {
   private _items(
     items: readonly PaymentItem[],
     amount: WireAmount,
-    connection: string,
+    connection: WireConnection,
     op: string,
   ): WireItem[] {
     if (!Array.isArray(items) || items.length === 0 || items.length > MAX_ITEMS) {
@@ -278,7 +291,7 @@ class WireBuilderImpl implements WireBuilder {
     return { value, currency, exponent, decimal: paymentCurrencyTool.toDecimal(value, currency) };
   }
 
-  private _checkCustomer(customer: PaymentCustomer, connection: string, op: string): void {
+  private _checkCustomer(customer: PaymentCustomer, connection: WireConnection, op: string): void {
     const { id, email, name, phone, ip, nationalId, address } = customer;
     const isValid =
       (id === undefined || this._isText(id, 64)) &&
@@ -299,7 +312,7 @@ class WireBuilderImpl implements WireBuilder {
 
   private _checkMetadata(
     metadata: Readonly<Record<string, string>>,
-    connection: string,
+    connection: WireConnection,
     op: string,
   ): void {
     const entries = Object.entries(metadata);
@@ -320,7 +333,7 @@ class WireBuilderImpl implements WireBuilder {
   /** An absolute `https` URL, or `http` of a local host; `undefined` stays. */
   private _url(
     url: string | undefined,
-    connection: string,
+    connection: WireConnection,
     op: string,
     field: string,
   ): string | undefined {
@@ -345,7 +358,7 @@ class WireBuilderImpl implements WireBuilder {
   }
 
   /** The given key, checked, or a new UUID. */
-  private _key(key: string | undefined, connection: string, op: string): string {
+  private _key(key: string | undefined, connection: WireConnection, op: string): string {
     if (key === undefined) {
       return randomUUID();
     }
@@ -365,8 +378,13 @@ class WireBuilderImpl implements WireBuilder {
     );
   }
 
-  private _refuse(connection: string, op: string, field: string): never {
-    throw new PaymentInvalidError({ connection, op, field });
+  private _refuse(connection: WireConnection, op: string, field: string): never {
+    throw new PaymentInvalidError({
+      connection: connection.name,
+      driver: connection.driver,
+      op,
+      field,
+    });
   }
 }
 

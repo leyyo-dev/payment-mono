@@ -188,6 +188,7 @@ export class PaymentPaddle extends PaymentBase<HttpClient, PaymentPaddleOptions>
         'A Paddle connection needs an API key',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'Paddle takes an API key (pdl_sdbx_apikey_... or pdl_live_apikey_...) as a bearer token.',
           fix: 'Give PAYMENT_PADDLE_API_KEY from Paddle > Developer tools > Authentication.',
         },
@@ -261,6 +262,7 @@ export class PaymentPaddle extends PaymentBase<HttpClient, PaymentPaddleOptions>
       // A null URL: the account has no default payment link and none was given.
       throw new PaymentProviderError({
         connection: this.name,
+        driver: this.tech,
         op: 'checkout',
         reason: 'no-checkout-url',
       });
@@ -327,7 +329,7 @@ export class PaymentPaddle extends PaymentBase<HttpClient, PaymentPaddleOptions>
       adjustment.totals?.currency_code ?? adjustment.currency_code,
     );
     if (typeof id !== 'string' || typeof status !== 'string' || amount === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op: 'refund' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
     }
     return {
       id,
@@ -355,6 +357,7 @@ export class PaymentPaddle extends PaymentBase<HttpClient, PaymentPaddleOptions>
         'Verifying a Paddle notification needs the secret key of the notification destination',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'Paddle signs every notification with the secret key of its destination (Developer tools > Notifications).',
           fix: 'Give PAYMENT_PADDLE_WEBHOOK_SECRET, the secret key of the destination.',
         },
@@ -470,7 +473,7 @@ export class PaymentPaddle extends PaymentBase<HttpClient, PaymentPaddleOptions>
     const totals = transaction.details?.totals;
     const amount = this._moneyOf(totals?.grand_total ?? totals?.total, transaction.currency_code);
     if (typeof id !== 'string' || typeof status !== 'string' || amount === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op: 'read' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'read' });
     }
     const refunded = (transaction.adjustments ?? [])
       .filter((a) => a.action === 'refund' && a.status === 'approved')

@@ -206,6 +206,7 @@ export class PaymentMollie extends PaymentBase<HttpClient, PaymentMollieOptions>
         'A Mollie connection needs an API key or an organization access token',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'Mollie takes an API key (test_... or live_...) or an organization access token (access_...) as a bearer token.',
           fix: 'Give PAYMENT_MOLLIE_API_KEY=test_... from the Developers page of the Mollie dashboard.',
         },
@@ -265,7 +266,7 @@ export class PaymentMollie extends PaymentBase<HttpClient, PaymentMollieOptions>
     const payment = await this._post<MolliePayment>(native, 'v2/payments', body, signal, wire);
     const url = payment._links?.checkout?.href;
     if (typeof payment.id !== 'string' || url === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op: 'checkout' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'checkout' });
     }
     const expiresAt = payment.expiresAt === undefined ? undefined : new Date(payment.expiresAt);
     return {
@@ -341,7 +342,7 @@ export class PaymentMollie extends PaymentBase<HttpClient, PaymentMollieOptions>
     const refund = await this._post<MollieRefund>(native, path, body, signal, wire);
     const money = this._amountOf(refund.amount);
     if (typeof refund.id !== 'string' || typeof refund.status !== 'string' || money === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op: 'refund' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
     }
     return {
       id: refund.id,
@@ -501,12 +502,12 @@ export class PaymentMollie extends PaymentBase<HttpClient, PaymentMollieOptions>
     const remaining = this._amountOf(payment.amountRemaining);
     const taken = this._amountOf(payment.amountCaptured) ?? this._amountOf(payment.amount);
     if (remaining === undefined || taken === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op: 'refund' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
     }
     const refunded = this._amountOf(payment.amountRefunded)?.value ?? 0;
     const left = Math.min(remaining.value, taken.value - refunded);
     if (left <= 0) {
-      throw new PaymentRejectedError({ connection: this.name, op: 'refund' });
+      throw new PaymentRejectedError({ connection: this.name, driver: this.tech, op: 'refund' });
     }
     const { currency } = remaining;
     return { currency, value: paymentCurrencyTool.toDecimal(left, currency) };
@@ -530,7 +531,7 @@ export class PaymentMollie extends PaymentBase<HttpClient, PaymentMollieOptions>
     const { id, status } = payment;
     const amount = this._amountOf(payment.amount);
     if (typeof id !== 'string' || typeof status !== 'string' || amount === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op: 'read' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'read' });
     }
     const refunded = this._amountOf(payment.amountRefunded);
     const captured = this._amountOf(payment.amountCaptured);
@@ -569,6 +570,7 @@ export class PaymentMollie extends PaymentBase<HttpClient, PaymentMollieOptions>
         'Verifying a signed Mollie notification needs the signing secret of the webhook',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'Next-gen webhooks of Mollie are signed in X-Mollie-Signature with the secret shown when the webhook was made.',
           fix: 'Give PAYMENT_MOLLIE_WEBHOOK_SECRET, the signing secret of the webhook in the Mollie dashboard.',
         },

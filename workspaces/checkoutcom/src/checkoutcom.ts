@@ -196,6 +196,7 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
         'A Checkout.com connection needs a secret key',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'Checkout.com takes the secret key (sk_sbox_... in the sandbox, sk_... in production) as a bearer token; a public key (pk_...) belongs to the browser.',
           fix: 'Give PAYMENT_CHECKOUTCOM_SECRET_KEY=sk_sbox_... from the Dashboard (Developers, Keys).',
         },
@@ -282,7 +283,7 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
     const page = await this._post<CkoPage>(native, 'hosted-payments', body, signal, wire);
     const url = page._links?.redirect?.href;
     if (typeof page.id !== 'string' || typeof url !== 'string') {
-      throw new PaymentProviderError({ connection: this.name, op: 'checkout' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'checkout' });
     }
     return { id: page.id, url };
   }
@@ -332,7 +333,7 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
       const left = payment.balances?.available_to_refund;
       const currency = payment.currency;
       if (typeof left !== 'number' || typeof currency !== 'string' || left <= 0) {
-        throw new PaymentProviderError({ connection: this.name, op: 'refund' });
+        throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
       }
       amount = { value: left, currency };
     }
@@ -340,7 +341,7 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
     const body = { amount: amount.value, reference: wire.reference };
     const action = await this._post<CkoAction>(native, path, body, signal, wire);
     if (typeof action.action_id !== 'string') {
-      throw new PaymentProviderError({ connection: this.name, op: 'refund' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
     }
     return {
       id: action.action_id,
@@ -367,6 +368,7 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
         'Verifying a Checkout.com notification needs the signature key of the webhook',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'Checkout.com signs every webhook with the key of its webhook (Cko-Signature); without it nothing can be verified.',
           fix: 'Give PAYMENT_CHECKOUTCOM_WEBHOOK_SECRET with the signature key of the webhook in the Dashboard.',
         },
@@ -466,7 +468,7 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
       typeof amount !== 'number' ||
       typeof currency !== 'string'
     ) {
-      throw new PaymentProviderError({ connection: this.name, op: 'read' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'read' });
     }
     const redirect = payment._links?.redirect?.href;
     const mapped =

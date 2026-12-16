@@ -227,6 +227,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
         'A Stripe connection needs a secret or restricted key',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'Stripe takes the secret key (sk_...) or a restricted key (rk_...) as a bearer token; a publishable key (pk_...) belongs to the browser.',
           fix: 'Give PAYMENT_STRIPE_SECRET_KEY=sk_test_... (or sk_live_..., rk_...).',
         },
@@ -325,7 +326,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     );
     const { id, url } = session;
     if (typeof id !== 'string' || typeof url !== 'string') {
-      throw new PaymentProviderError({ connection: this.name, op: 'checkout' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'checkout' });
     }
     return {
       id,
@@ -388,7 +389,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     const { id, status } = refund;
     const amount = this._moneyOf(refund.amount, refund.currency);
     if (typeof id !== 'string' || typeof status !== 'string' || amount === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op: 'refund' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
     }
     return {
       id,
@@ -416,6 +417,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
         'Verifying a Stripe notification needs the signing secret of the webhook endpoint',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'Stripe signs every webhook with the secret of its endpoint (whsec_...); without it nothing can be verified.',
           fix: 'Give PAYMENT_STRIPE_WEBHOOK_SECRET=whsec_... from the endpoint in the Dashboard (or `stripe listen`).',
         },
@@ -582,7 +584,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     const { id, status } = intent;
     const amount = this._moneyOf(intent.amount, intent.currency);
     if (typeof id !== 'string' || typeof status !== 'string' || amount === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op: 'read' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'read' });
     }
     const charge = typeof intent.latest_charge === 'object' ? intent.latest_charge : undefined;
     const captured = this._moneyOf(

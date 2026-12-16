@@ -269,6 +269,7 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
         'A Braintree connection needs the public and the private key of an API key pair',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'The GraphQL API takes Basic authentication of the public key and the private key.',
           fix: 'Give PAYMENT_BRAINTREE_PUBLIC_KEY and PAYMENT_BRAINTREE_PRIVATE_KEY from the API page of the Control Panel.',
         },
@@ -280,6 +281,7 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
         'The currency of a Braintree connection is the ISO 4217 code of its merchant account',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'Braintree charges in the currency of the merchant account; the driver refuses a request in another one.',
           fix: 'Give PAYMENT_BRAINTREE_CURRENCY, e.g. EUR, the currency of the merchant account.',
         },
@@ -352,6 +354,7 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
     if (DECLINED.has(transaction?.status ?? '')) {
       throw new PaymentDeclinedError({
         connection: this.name,
+        driver: this.tech,
         op: 'create',
         reason: transaction?.status,
       });
@@ -372,7 +375,7 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
       'get',
     );
     if (data.node === undefined || data.node === null) {
-      throw new PaymentNotFoundError({ connection: this.name, op: 'get' });
+      throw new PaymentNotFoundError({ connection: this.name, driver: this.tech, op: 'get' });
     }
     return this._paymentOf(data.node);
   }
@@ -434,7 +437,7 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
     const answer = data.refundTransaction?.refund;
     const amount = this._moneyOf(answer?.amount);
     if (answer?.id === undefined || answer.status === undefined || amount === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op: 'refund' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
     }
     return {
       id: answer.id,
@@ -501,6 +504,7 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
         'Braintree gave no merchant account (or no currency of it) for this connection',
         {
           connection: this.name,
+          driver: this.tech,
           merchantAccountId,
           hint: 'The driver checks the currency of the merchant account before it charges; it asks viewer.merchant.merchantAccounts.',
           fix: 'Give PAYMENT_BRAINTREE_MERCHANT_ACCOUNT_ID of an account of these API keys, or set a default merchant account in the Control Panel.',
@@ -513,6 +517,7 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
         `The merchant account charges in ${actual}, not in the configured ${currency}`,
         {
           connection: this.name,
+          driver: this.tech,
           merchantAccountId: account?.id,
           currency,
           accountCurrency: actual,
@@ -553,13 +558,14 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
           : given;
       throw new cls({
         connection: this.name,
+        driver: this.tech,
         op,
         ...(errorClass === undefined ? {} : { errorClass }),
         ...(typeof legacyCode === 'string' ? { reason: legacyCode } : {}),
       });
     }
     if (body?.data === undefined || body.data === null) {
-      throw new PaymentProviderError({ connection: this.name, op });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op });
     }
     return body.data;
   }
@@ -594,7 +600,7 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
     const id = transaction?.id;
     const status = transaction?.status;
     if (id === undefined || status === undefined || amount === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op: 'read' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'read' });
     }
     const refunded = (transaction?.refunds ?? [])
       .filter((r) => !UNREFUNDED.has(r.status ?? ''))

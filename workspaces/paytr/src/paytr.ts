@@ -176,6 +176,7 @@ export class PaymentPaytr extends PaymentBase<HttpClient, PaymentPaytrOptions> {
         'A PayTR connection needs the merchant id, key and salt',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'PayTR hashes every request and every notification with the key and the salt of the store.',
           fix: 'Give PAYMENT_PAYTR_MERCHANT_ID, PAYMENT_PAYTR_MERCHANT_KEY and PAYMENT_PAYTR_MERCHANT_SALT from the store panel (Bilgi).',
         },
@@ -191,6 +192,7 @@ export class PaymentPaytr extends PaymentBase<HttpClient, PaymentPaytrOptions> {
         'The most installments of PayTR are 0 or 2 to 12',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'max_installment is 0 (the most PayTR allows) or a number of installments from 2 to 12.',
           fix: 'Give PAYMENT_PAYTR_MAX_INSTALLMENT=0, or a value from 2 to 12.',
         },
@@ -286,6 +288,7 @@ export class PaymentPaytr extends PaymentBase<HttpClient, PaymentPaytrOptions> {
     if (answer.status !== 'success' || typeof answer.token !== 'string' || answer.token === '') {
       throw new PaymentRejectedError({
         connection: this.name,
+        driver: this.tech,
         op: 'checkout',
         reason: answer.reason,
       });
@@ -313,7 +316,7 @@ export class PaymentPaytr extends PaymentBase<HttpClient, PaymentPaytrOptions> {
     const amount = this._moneyOf(answer.payment_amount, currency);
     const total = this._moneyOf(answer.payment_total, currency) ?? amount;
     if (amount === undefined || total === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op: 'get' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'get' });
     }
     const refunded = this._refundedOf(answer.returns, currency);
     const status =
@@ -350,7 +353,7 @@ export class PaymentPaytr extends PaymentBase<HttpClient, PaymentPaytrOptions> {
       const read = await this.readPayment(native, oid, signal);
       const left = read.amount.value - (read.refundedAmount?.value ?? 0);
       if (left <= 0) {
-        throw new PaymentRejectedError({ connection: this.name, op: 'refund' });
+        throw new PaymentRejectedError({ connection: this.name, driver: this.tech, op: 'refund' });
       }
       amount = { value: left, currency: read.amount.currency };
     } else {
@@ -375,7 +378,12 @@ export class PaymentPaytr extends PaymentBase<HttpClient, PaymentPaytrOptions> {
       const cls =
         (answer.err_no === undefined ? undefined : REFUND_ERRORS[answer.err_no]) ??
         PaymentRejectedError;
-      throw new cls({ connection: this.name, op: 'refund', reason: answer.err_no });
+      throw new cls({
+        connection: this.name,
+        driver: this.tech,
+        op: 'refund',
+        reason: answer.err_no,
+      });
     }
     return {
       id: answer.reference_no ?? referenceNo,
@@ -469,7 +477,7 @@ export class PaymentPaytr extends PaymentBase<HttpClient, PaymentPaytrOptions> {
       const cls =
         (answer.err_no === undefined ? undefined : STATUS_ERRORS[answer.err_no]) ??
         PaymentProviderError;
-      throw new cls({ connection: this.name, op: 'get', reason: answer.err_no });
+      throw new cls({ connection: this.name, driver: this.tech, op: 'get', reason: answer.err_no });
     }
     return answer;
   }
@@ -530,7 +538,7 @@ export class PaymentPaytr extends PaymentBase<HttpClient, PaymentPaytrOptions> {
   /** An answer that cannot be read: of a refund, it may have been made. */
   private _unreadable(op: PaymentOperation, cause?: unknown): BaseError {
     const cls = op === 'refund' ? PaymentOutcomeUnknownError : PaymentProviderError;
-    const params = { connection: this.name, op, reason: 'unreadable-answer' };
+    const params = { connection: this.name, driver: this.tech, op, reason: 'unreadable-answer' };
     return cause === undefined ? new cls(params) : cls.from(cause, params);
   }
 

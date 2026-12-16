@@ -32,6 +32,7 @@ const def = defineInterceptor<WebhookConnection>({
       // Not over HTTP, or a body without raw bytes (multipart): nothing to verify, never run.
       throw new PaymentSignatureError({
         connection: payment.name,
+        driver: payment.tech,
         op: 'verify',
         reason: 'no raw body',
       });

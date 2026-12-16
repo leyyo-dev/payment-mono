@@ -176,6 +176,7 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
         'An iyzico connection needs the API key and the secret key',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'iyzico signs every request (IYZWSv2) with the API key and the secret key.',
           fix: 'Give PAYMENT_IYZICO_API_KEY and PAYMENT_IYZICO_SECRET_KEY from the merchant panel (Settings, Merchant Settings; sandbox: sandbox-merchant.iyzipay.com).',
         },
@@ -255,7 +256,7 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
     );
     const { token, paymentPageUrl, tokenExpireTime } = answer;
     if (typeof token !== 'string' || typeof paymentPageUrl !== 'string') {
-      throw new PaymentProviderError({ connection: this.name, op: 'checkout' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'checkout' });
     }
     this._checkSignature(answer, [answer.conversationId, token], 'checkout');
     return {
@@ -317,7 +318,7 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
     );
     const amount = this._moneyOf(answer.price, answer.currency);
     if (amount === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op: 'cancel' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'cancel' });
     }
     return { id, status: 'canceled', providerStatus: answer.status ?? 'success', amount };
   }
@@ -338,6 +339,7 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
     if ((payment.itemTransactions?.length ?? 0) > 1) {
       throw new PaymentRejectedError({
         connection: this.name,
+        driver: this.tech,
         op: 'refund',
         reason: 'several-items',
       });
@@ -346,7 +348,7 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
     let currency: string;
     if (wire.amount === undefined) {
       if (typeof payment.paidPrice !== 'number' || typeof payment.currency !== 'string') {
-        throw new PaymentProviderError({ connection: this.name, op: 'refund' });
+        throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
       }
       price = String(payment.paidPrice);
       currency = payment.currency;
@@ -372,7 +374,7 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
     );
     const amount = this._moneyOf(answer.price, answer.currency ?? currency);
     if (amount === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op: 'refund' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
     }
     // iyzico answers a refund with no id of its own: the call's key stands for it.
     return {
@@ -483,7 +485,7 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
       retry: false,
     });
     if (typeof answer !== 'object') {
-      throw new PaymentProviderError({ connection: this.name, op });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op });
     }
     if (answer.status !== 'success') {
       const given = this._classOfCode(answer) ?? PaymentRejectedError;
@@ -494,6 +496,7 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
           : given;
       throw new cls({
         connection: this.name,
+        driver: this.tech,
         op,
         ...(answer.errorGroup === undefined ? {} : { reason: answer.errorGroup }),
         $sensitive: { body: answer },
@@ -550,7 +553,12 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
       webhookHmac.isEqual(paymentIyzicoSigner.responseSignature(secretKey, p), actual),
     );
     if (!isValid) {
-      throw new PaymentProviderError({ connection: this.name, op, reason: 'signature' });
+      throw new PaymentProviderError({
+        connection: this.name,
+        driver: this.tech,
+        op,
+        reason: 'signature',
+      });
     }
   }
 
@@ -678,7 +686,7 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
   private _paymentOf(payment: IyzicoPayment, asked: string): Payment {
     const amount = this._moneyOf(payment.price, payment.currency);
     if (amount === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op: 'get' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'get' });
     }
     const status = this._statusOf(payment.paymentStatus, payment.fraudStatus);
     const paid = this._moneyOf(payment.paidPrice, payment.currency);

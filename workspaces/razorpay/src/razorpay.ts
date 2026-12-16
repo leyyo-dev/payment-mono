@@ -189,6 +189,7 @@ export class PaymentRazorpay extends PaymentBase<HttpClient, PaymentRazorpayOpti
         'A Razorpay connection needs the Key ID and the Key Secret of an API key',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'Razorpay takes Basic authentication of the Key ID (rzp_test_... or rzp_live_...) and its Key Secret.',
           fix: 'Give PAYMENT_RAZORPAY_KEY_ID=rzp_test_... and PAYMENT_RAZORPAY_KEY_SECRET from the Dashboard.',
         },
@@ -244,7 +245,7 @@ export class PaymentRazorpay extends PaymentBase<HttpClient, PaymentRazorpayOpti
     });
     const { id, short_url: url } = link;
     if (typeof id !== 'string' || typeof url !== 'string') {
-      throw new PaymentProviderError({ connection: this.name, op: 'checkout' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'checkout' });
     }
     return {
       id,
@@ -297,7 +298,7 @@ export class PaymentRazorpay extends PaymentBase<HttpClient, PaymentRazorpayOpti
     const { id, status } = refund;
     const amount = this._moneyOf(refund.amount, refund.currency);
     if (typeof id !== 'string' || typeof status !== 'string' || amount === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op: 'refund' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
     }
     return {
       id,
@@ -324,6 +325,7 @@ export class PaymentRazorpay extends PaymentBase<HttpClient, PaymentRazorpayOpti
         'Verifying a Razorpay notification needs the secret of the webhook',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'Razorpay signs every webhook with the secret given when the webhook was set up in the Dashboard.',
           fix: 'Give PAYMENT_RAZORPAY_WEBHOOK_SECRET, the secret of the webhook in the Dashboard.',
         },
@@ -451,7 +453,7 @@ export class PaymentRazorpay extends PaymentBase<HttpClient, PaymentRazorpayOpti
     const { id, status } = payment;
     const amount = this._moneyOf(payment.amount, payment.currency);
     if (typeof id !== 'string' || typeof status !== 'string' || amount === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op: 'read' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'read' });
     }
     const refunded = payment.amount_refunded ?? 0;
     const mapped: PaymentStatus =

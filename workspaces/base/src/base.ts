@@ -320,6 +320,8 @@ export abstract class PaymentBase<
   readonly notificationAnswer: PaymentNotificationAnswer | undefined = undefined;
   private readonly _paymentSettings: PaymentSettings<O, C>;
   private readonly _paymentLibrary: unknown;
+  /** The connection as the wire builder names it in its errors. */
+  private readonly _paymentWire: { readonly name: string; readonly driver: string };
   /** The connection's own hooks, from `.hook(...)` of its setup. */
   private readonly _paymentHooks: HookSet<PaymentHook> | undefined;
   private _paymentResolved: O | undefined;
@@ -357,6 +359,7 @@ export abstract class PaymentBase<
     }
     this.tech = tech;
     this.name = given;
+    this._paymentWire = { name: given, driver: tech };
     this._paymentSettings = settings;
     this._paymentLibrary = library;
     this._paymentHooks = hooks;
@@ -397,6 +400,7 @@ export abstract class PaymentBase<
         'The native client exists once the connection is open',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'The client of the library is made when the connection opens: on its first operation, at bootstrap when it is eager, or by connect().',
           fix: 'Await connection.connect() before reading native, read it after an operation, or open the connection at start with .configure({ eager: true }) (PAYMENT_EAGER=true).',
         },
@@ -452,7 +456,7 @@ export abstract class PaymentBase<
     return this._paymentRun(
       'create',
       (signal, native) => {
-        const wire = wireBuilder.create(keyed, this.name);
+        const wire = wireBuilder.create(keyed, this._paymentWire);
         this._paymentCheckCapture(wire.capture, 'create');
         return this.createPayment?.(native, wire, signal) ?? this._paymentMissing('create');
       },
@@ -473,7 +477,7 @@ export abstract class PaymentBase<
     return this._paymentRun(
       'checkout',
       (signal, native) => {
-        const wire = wireBuilder.checkout(keyed, this.name);
+        const wire = wireBuilder.checkout(keyed, this._paymentWire);
         this._paymentCheckCapture(wire.capture, 'checkout');
         return this.createCheckout?.(native, wire, signal) ?? this._paymentMissing('checkout');
       },
@@ -490,8 +494,11 @@ export abstract class PaymentBase<
     return this._paymentRun(
       'get',
       (signal, native) =>
-        this.readPayment?.(native, wireBuilder.paymentId(paymentId, this.name, 'get'), signal) ??
-        this._paymentMissing('get'),
+        this.readPayment?.(
+          native,
+          wireBuilder.paymentId(paymentId, this._paymentWire, 'get'),
+          signal,
+        ) ?? this._paymentMissing('get'),
     );
   }
 
@@ -508,7 +515,7 @@ export abstract class PaymentBase<
     return this._paymentRun(
       'capture',
       async (signal, native) => {
-        const wire = wireBuilder.capture(keyed, this.name);
+        const wire = wireBuilder.capture(keyed, this._paymentWire);
         if (wire.amount !== undefined) {
           this._paymentAssertFeature('partial-capture', 'capture');
           await this._paymentCheckCurrency(native, wire, 'capture', signal);
@@ -530,7 +537,7 @@ export abstract class PaymentBase<
     return this._paymentRun(
       'cancel',
       (signal, native) =>
-        this.cancelPayment?.(native, wireBuilder.cancel(keyed, this.name), signal) ??
+        this.cancelPayment?.(native, wireBuilder.cancel(keyed, this._paymentWire), signal) ??
         this._paymentMissing('cancel'),
       keyed.idempotencyKey,
     );
@@ -550,7 +557,7 @@ export abstract class PaymentBase<
     return this._paymentRun(
       'refund',
       async (signal, native) => {
-        const wire = wireBuilder.refund(keyed, this.name);
+        const wire = wireBuilder.refund(keyed, this._paymentWire);
         if (wire.amount !== undefined) {
           this._paymentAssertFeature('partial-refund', 'refund');
           await this._paymentCheckCurrency(native, wire, 'refund', signal);
@@ -575,7 +582,7 @@ export abstract class PaymentBase<
       (signal, native) =>
         this.verifyNotification?.(
           native,
-          wireBuilder.notification(notification, this.name),
+          wireBuilder.notification(notification, this._paymentWire),
           signal,
         ) ?? this._paymentMissing('verify'),
     );
@@ -669,11 +676,14 @@ export abstract class PaymentBase<
       const reason = this.errorReasonOf(e);
       return cls.from(e, {
         connection: this.name,
+        driver: this.tech,
         op,
         ...(reason === undefined ? {} : { reason }),
       });
     }
-    return e instanceof BaseError ? e : PaymentProviderError.from(e, { connection: this.name, op });
+    return e instanceof BaseError
+      ? e
+      : PaymentProviderError.from(e, { connection: this.name, driver: this.tech, op });
   }
 
   /**
@@ -807,7 +817,7 @@ export abstract class PaymentBase<
       `${driver} (${this.name}) does not run with the connection scope ${scope}`,
       {
         connection: this.name,
-        driver,
+        driver: this.tech,
         scope,
         scopes: [...this.connectionScopes],
         hint: 'A client per request is for runtimes that forbid reusing a socket across requests (Cloudflare Workers); the drivers of Node.js open one client for the process.',
@@ -847,7 +857,7 @@ export abstract class PaymentBase<
       `${driver} (${this.name}) opens a client per request and cannot open at start (${given})`,
       {
         connection: this.name,
-        driver,
+        driver: this.tech,
         given,
         hint: 'With connectionScope request the client opens for each request and closes after it; at start there is no request, so the connection cannot be eager.',
         fix: `Leave eager out of the options of the "${this.name}" connection (or set it false) and unset PAYMENT_EAGER and PAYMENT_<DRIVER>_EAGER, or use connectionScope process.`,
@@ -918,7 +928,7 @@ export abstract class PaymentBase<
    * @throws {PaymentInvalidError} with the `field`.
    */
   protected refuse(op: PaymentOperation, field: string): never {
-    throw new PaymentInvalidError({ connection: this.name, op, field });
+    throw new PaymentInvalidError({ connection: this.name, driver: this.tech, op, field });
   }
 
   /**
@@ -926,7 +936,12 @@ export abstract class PaymentBase<
    * @throws {PaymentSignatureError} with the `reason` (never the signature or the secret).
    */
   protected unverified(reason: string): never {
-    throw new PaymentSignatureError({ connection: this.name, op: 'verify', reason });
+    throw new PaymentSignatureError({
+      connection: this.name,
+      driver: this.tech,
+      op: 'verify',
+      reason,
+    });
   }
 
   /**
@@ -958,7 +973,7 @@ export abstract class PaymentBase<
    */
   protected getOpenNative(op: string): N {
     if (this._paymentNative === undefined) {
-      throw new PaymentUnavailableError({ connection: this.name, op });
+      throw new PaymentUnavailableError({ connection: this.name, driver: this.tech, op });
     }
     return this._paymentNative;
   }
@@ -1109,7 +1124,12 @@ export abstract class PaymentBase<
    */
   private _paymentAssertFeature(feature: PaymentFeature, op: PaymentOperation): void {
     if (!this.supports(feature)) {
-      throw new PaymentUnsupportedError({ connection: this.name, op: feature, operation: op });
+      throw new PaymentUnsupportedError({
+        connection: this.name,
+        driver: this.tech,
+        op: feature,
+        operation: op,
+      });
     }
   }
 
@@ -1152,6 +1172,7 @@ export abstract class PaymentBase<
     if (paymentCurrency !== undefined && paymentCurrency !== currency) {
       throw new PaymentCurrencyMismatchError({
         connection: this.name,
+        driver: this.tech,
         op,
         field: 'currency',
         currency,
@@ -1248,7 +1269,7 @@ export abstract class PaymentBase<
     const expired = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {
         controller.abort();
-        reject(new PaymentTimeoutError({ connection: this.name, op }));
+        reject(new PaymentTimeoutError({ connection: this.name, driver: this.tech, op }));
       }, limitMs);
     });
     try {

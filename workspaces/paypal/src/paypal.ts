@@ -275,6 +275,7 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
         'A PayPal connection needs the client id and the secret of a REST app',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'PayPal gives an OAuth token for the client id and the secret of a REST app (client credentials).',
           fix: 'Give PAYMENT_PAYPAL_CLIENT_ID and PAYMENT_PAYPAL_CLIENT_SECRET from the app in the developer dashboard.',
         },
@@ -363,7 +364,7 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
     );
     const url = this._linkOf(order, 'payer-action') ?? this._linkOf(order, 'approve');
     if (typeof order.id !== 'string' || url === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op: 'checkout' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'checkout' });
     }
     return { id: order.id, url, paymentId: order.id };
   }
@@ -396,7 +397,12 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
       const full = this._amountOf(order.purchase_units?.[0]?.amount);
       if (wire.amount !== undefined && wire.amount.value !== full?.value) {
         // An order of intent CAPTURE is captured in full.
-        throw new PaymentInvalidError({ connection: this.name, op: 'capture', field: 'amount' });
+        throw new PaymentInvalidError({
+          connection: this.name,
+          driver: this.tech,
+          op: 'capture',
+          field: 'amount',
+        });
       }
       if (order.status === 'COMPLETED' && this._isCaptured(order, undefined)) {
         return this._paymentOf(order);
@@ -505,7 +511,7 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
     );
     const money = this._amountOf(refund.amount ?? capture.amount);
     if (typeof refund.id !== 'string' || typeof refund.status !== 'string' || money === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op: 'refund' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
     }
     return {
       id: refund.id,
@@ -533,6 +539,7 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
         'Verifying a PayPal notification needs the id of the webhook',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'PayPal signs every notification for one webhook of the app; its id is part of what is verified.',
           fix: 'Give PAYMENT_PAYPAL_WEBHOOK_ID, the id of the webhook in the app of the developer dashboard.',
         },
@@ -826,7 +833,7 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
   }
 
   private _reject(op: PaymentOperation): never {
-    throw new PaymentRejectedError({ connection: this.name, op });
+    throw new PaymentRejectedError({ connection: this.name, driver: this.tech, op });
   }
 
   /**
@@ -838,7 +845,7 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
     const unit = order.purchase_units?.[0];
     const amount = this._amountOf(unit?.amount);
     if (typeof id !== 'string' || typeof status !== 'string' || amount === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op: 'read' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'read' });
     }
     const captures = this._partsOf(order, 'captures');
     const captured = this._sumOf(captures, ['COMPLETED', 'PARTIALLY_REFUNDED', 'REFUNDED']);

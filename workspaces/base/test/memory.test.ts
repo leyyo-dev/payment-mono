@@ -80,7 +80,12 @@ describe('memory', () => {
       payment.refund({ paymentId: made.id, amount: { value: 50, currency: 'USD' } }),
     );
     assert.ok(e instanceof PaymentCurrencyMismatchError, String(e));
-    testMatch.like(e.params, { op: 'refund', currency: 'USD', paymentCurrency: 'EUR' });
+    testMatch.like(e.params, {
+      driver: 'memory',
+      op: 'refund',
+      currency: 'USD',
+      paymentCurrency: 'EUR',
+    });
     assert.equal(payment.last?.refunds.length, 0);
     // The payment's own currency goes through.
     const refund = await payment.refund({

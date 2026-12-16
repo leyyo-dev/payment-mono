@@ -223,6 +223,7 @@ export class PaymentWechatpay extends PaymentBase<PaymentWechatpayNative, Paymen
         "A WeChat Pay connection needs the merchant id, the AppID, the API key pair, the APIv3 key and WeChat Pay's public key",
         {
           connection: this.name,
+          driver: this.tech,
           hint: "Every request is signed with the private key of the API certificate; every answer is checked with WeChat Pay's public key.",
           fix: 'Give PAYMENT_WECHATPAY_MCHID, _APPID, _PRIVATE_KEY, _SERIAL_NO, _API_V3_KEY and _PLATFORM_PUBLIC_KEY from the merchant platform (Account Center, API security).',
         },
@@ -234,6 +235,7 @@ export class PaymentWechatpay extends PaymentBase<PaymentWechatpayNative, Paymen
         'The APIv3 key of a WeChat Pay connection has 32 characters',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'The APIv3 key is the AES-256-GCM key of the notifications: 32 bytes.',
           fix: 'Give PAYMENT_WECHATPAY_API_V3_KEY as set in API security of the merchant platform.',
         },
@@ -321,7 +323,7 @@ export class PaymentWechatpay extends PaymentBase<PaymentWechatpayNative, Paymen
     );
     const page = isH5 ? answer.h5_url : answer.code_url;
     if (typeof page !== 'string') {
-      throw new PaymentProviderError({ connection: this.name, op: 'checkout' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'checkout' });
     }
     const url = isH5
       ? `${page}${page.includes('?') ? '&' : '?'}redirect_url=${encodeURIComponent(wire.returnUrl)}`
@@ -375,7 +377,7 @@ export class PaymentWechatpay extends PaymentBase<PaymentWechatpayNative, Paymen
     const order = await this._order(native, id, signal);
     const total = order.amount?.total;
     if (typeof total !== 'number') {
-      throw new PaymentProviderError({ connection: this.name, op: 'refund' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
     }
     if (wire.amount !== undefined && wire.amount.currency !== CURRENCY) {
       this.refuse('refund', 'currency');
@@ -400,7 +402,7 @@ export class PaymentWechatpay extends PaymentBase<PaymentWechatpayNative, Paymen
     );
     const amount = this._moneyOf(refund.amount?.refund, refund.amount?.currency ?? CURRENCY);
     if (refund.refund_id === undefined || refund.status === undefined || amount === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op: 'refund' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
     }
     return {
       id: refund.refund_id,
@@ -529,7 +531,12 @@ export class PaymentWechatpay extends PaymentBase<PaymentWechatpayNative, Paymen
     for await (const chunk of answer.body) {
       size += chunk.length;
       if (size > MAX_ANSWER_BYTES) {
-        throw new PaymentProviderError({ connection: this.name, op: path, reason: 'too-large' });
+        throw new PaymentProviderError({
+          connection: this.name,
+          driver: this.tech,
+          op: path,
+          reason: 'too-large',
+        });
       }
       chunks.push(chunk);
     }
@@ -551,7 +558,12 @@ export class PaymentWechatpay extends PaymentBase<PaymentWechatpayNative, Paymen
         body: bytes,
       })
     ) {
-      throw new PaymentProviderError({ connection: this.name, op: path, reason: 'signature' });
+      throw new PaymentProviderError({
+        connection: this.name,
+        driver: this.tech,
+        op: path,
+        reason: 'signature',
+      });
     }
     if (bytes.length === 0) {
       return undefined as T;
@@ -559,7 +571,12 @@ export class PaymentWechatpay extends PaymentBase<PaymentWechatpayNative, Paymen
     try {
       return JSON.parse(bytes.toString('utf8')) as T;
     } catch {
-      throw new PaymentProviderError({ connection: this.name, op: path, reason: 'answer' });
+      throw new PaymentProviderError({
+        connection: this.name,
+        driver: this.tech,
+        op: path,
+        reason: 'answer',
+      });
     }
   }
 
@@ -579,7 +596,7 @@ export class PaymentWechatpay extends PaymentBase<PaymentWechatpayNative, Paymen
       { mchid },
     );
     if (typeof order !== 'object') {
-      throw new PaymentProviderError({ connection: this.name, op: 'get' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'get' });
     }
     return order;
   }
@@ -611,7 +628,7 @@ export class PaymentWechatpay extends PaymentBase<PaymentWechatpayNative, Paymen
     const amount = this._moneyOf(order.amount?.total, order.amount?.currency ?? CURRENCY);
     const state = order.trade_state;
     if (order.out_trade_no === undefined || state === undefined || amount === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op: 'get' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'get' });
     }
     const status = STATES[state] ?? 'pending';
     return {
@@ -696,6 +713,7 @@ export class PaymentWechatpay extends PaymentBase<PaymentWechatpayNative, Paymen
       'The private key of a WeChat Pay connection is no RSA private key in PEM',
       {
         connection: this.name,
+        driver: this.tech,
         hint: 'WeChat Pay API v3 signs with SHA256withRSA (RSA 2048).',
         fix: 'Give PAYMENT_WECHATPAY_PRIVATE_KEY as the apiclient_key.pem of the API certificate.',
       },
@@ -725,6 +743,7 @@ export class PaymentWechatpay extends PaymentBase<PaymentWechatpayNative, Paymen
         'The public key of WeChat Pay is no public key or certificate in PEM',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'WeChat Pay signs its answers and notifications; its public key (or a platform certificate) checks them.',
           fix: 'Give PAYMENT_WECHATPAY_PLATFORM_PUBLIC_KEY as the pub_key.pem of the merchant platform (API security, WeChat Pay public key).',
         },
@@ -736,6 +755,7 @@ export class PaymentWechatpay extends PaymentBase<PaymentWechatpayNative, Paymen
         "The id of WeChat Pay's public key is missing",
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'Answers name the key that signed them in Wechatpay-Serial (PUB_KEY_ID_...).',
           fix: 'Give PAYMENT_WECHATPAY_PLATFORM_PUBLIC_KEY_ID from the merchant platform.',
         },

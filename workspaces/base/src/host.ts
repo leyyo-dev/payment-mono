@@ -62,7 +62,8 @@ export class PaymentHost {
       name: payment.name,
       open: () => payment.connect(),
       probe: () => connections.probe(payment),
-      unavailable: () => new PaymentUnavailableError({ connection: payment.name, op: 'down' }),
+      unavailable: () =>
+        new PaymentUnavailableError({ connection: payment.name, driver: payment.tech, op: 'down' }),
       direction: payment.direction,
       isEager: payment.$leyyo.isEager(),
     };

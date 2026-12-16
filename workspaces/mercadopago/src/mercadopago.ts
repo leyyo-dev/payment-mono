@@ -179,6 +179,7 @@ export class PaymentMercadopago extends PaymentBase<HttpClient, PaymentMercadopa
         'A Mercado Pago connection needs the access token of the application',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'Mercado Pago takes the access token of the application (Your integrations > Credentials) as a bearer token.',
           fix: 'Give PAYMENT_MERCADOPAGO_ACCESS_TOKEN=APP_USR-... (or the token of a test user).',
         },
@@ -300,7 +301,7 @@ export class PaymentMercadopago extends PaymentBase<HttpClient, PaymentMercadopa
     );
     const { id, init_point: url } = preference;
     if (typeof id !== 'string' || typeof url !== 'string') {
-      throw new PaymentProviderError({ connection: this.name, op: 'checkout' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'checkout' });
     }
     return { id, url, ...(expiresAt === undefined ? {} : { expiresAt }) };
   }
@@ -355,7 +356,7 @@ export class PaymentMercadopago extends PaymentBase<HttpClient, PaymentMercadopa
       wire.amount?.currency ?? (await this._read(native, wire.paymentId, signal)).currency_id;
     const amount = this._moneyOf(refund.amount, currency);
     if (id === undefined || typeof status !== 'string' || amount === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op: 'refund' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
     }
     return {
       id: String(id),
@@ -386,6 +387,7 @@ export class PaymentMercadopago extends PaymentBase<HttpClient, PaymentMercadopa
         'Verifying a Mercado Pago notification needs the secret signature of the webhooks',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'Mercado Pago signs its webhooks with the secret signature shown under Your integrations > Webhooks.',
           fix: 'Give PAYMENT_MERCADOPAGO_WEBHOOK_SECRET, the secret signature of the application.',
         },
@@ -548,7 +550,7 @@ export class PaymentMercadopago extends PaymentBase<HttpClient, PaymentMercadopa
     const code = payment.currency_id ?? currency;
     const amount = this._moneyOf(payment.transaction_amount, code);
     if (id === undefined || typeof status !== 'string' || amount === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op: 'read' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'read' });
     }
     const refunded = this._moneyOf(payment.transaction_amount_refunded ?? 0, code);
     const challenge = payment.three_ds_info?.external_resource_url;

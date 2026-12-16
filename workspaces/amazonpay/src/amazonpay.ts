@@ -208,6 +208,7 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
         'An Amazon Pay connection needs the public key id and the private key',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'Amazon Pay signs every request with the private key of a key pair; its public key id names the pair.',
           fix: 'Create a key pair in Integration Central of Seller Central and give PAYMENT_AMAZONPAY_PUBLIC_KEY_ID and PAYMENT_AMAZONPAY_PRIVATE_KEY (PEM).',
         },
@@ -220,6 +221,7 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
         'The region of an Amazon Pay connection is na, eu or jp',
         {
           connection: this.name,
+          driver: this.tech,
           region,
           hint: "Requests sent to another region than the account's are declined.",
           fix: 'Give PAYMENT_AMAZONPAY_REGION=na (US), eu (EU and UK) or jp.',
@@ -350,7 +352,7 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
         ? session.paymentDetails?.chargeAmount
         : this._priceOf(wire.amount.decimal, wire.amount.currency);
     if (chargeAmount === undefined || chargeAmount === null) {
-      throw new PaymentProviderError({ connection: this.name, op: 'capture' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'capture' });
     }
     const completed = await this._call<AmazonSession>(
       native,
@@ -400,11 +402,16 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
       const captured = this._moneyOf(charge.captureAmount);
       const refunded = this._moneyOf(charge.refundedAmount);
       if (captured === undefined) {
-        throw new PaymentProviderError({ connection: this.name, op: 'refund' });
+        throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
       }
       const rest = captured.value - (refunded?.value ?? 0);
       if (rest <= 0) {
-        throw new PaymentRejectedError({ connection: this.name, op: 'refund', reason: 'refunded' });
+        throw new PaymentRejectedError({
+          connection: this.name,
+          driver: this.tech,
+          op: 'refund',
+          reason: 'refunded',
+        });
       }
       refundAmount = {
         amount: paymentCurrencyTool.toDecimal(rest, captured.currency),
@@ -424,7 +431,7 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
     const amount = this._moneyOf(refund.refundAmount);
     const state = refund.statusDetails?.state;
     if (refund.refundId === undefined || amount === undefined || state === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op: 'refund' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
     }
     return {
       id: refund.refundId,
@@ -488,7 +495,7 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
       },
     );
     if (typeof answer !== 'object' || answer === null) {
-      throw new PaymentProviderError({ connection: this.name, op: path });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: path });
     }
     return answer;
   }
@@ -527,7 +534,7 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
       captureAmount = this._priceOf(wire.amount.decimal, wire.amount.currency);
     }
     if (captureAmount === undefined || captureAmount === null) {
-      throw new PaymentProviderError({ connection: this.name, op: 'capture' });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'capture' });
     }
     const charge = await this._call<AmazonCharge>(
       native,
@@ -555,7 +562,12 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
     }
     const session = await this._session(native, this._sessionIdOf(id, op), signal);
     if (session.chargeId === undefined || session.chargeId === null) {
-      throw new PaymentRejectedError({ connection: this.name, op, reason: 'no-charge' });
+      throw new PaymentRejectedError({
+        connection: this.name,
+        driver: this.tech,
+        op,
+        reason: 'no-charge',
+      });
     }
     return session.chargeId;
   }
@@ -605,7 +617,7 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
     const amount = this._moneyOf(session.paymentDetails?.chargeAmount);
     const state = session.statusDetails?.state;
     if (amount === undefined || state === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op });
     }
     const reason = session.statusDetails?.reasonCode ?? undefined;
     const url = session.webCheckoutDetails?.amazonPayRedirectUrl ?? undefined;
@@ -654,7 +666,7 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
     const amount = this._moneyOf(charge.chargeAmount);
     const state = charge.statusDetails?.state;
     if (amount === undefined || state === undefined) {
-      throw new PaymentProviderError({ connection: this.name, op });
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op });
     }
     const reason = charge.statusDetails?.reasonCode ?? undefined;
     const captured = this._moneyOf(charge.captureAmount);
@@ -712,6 +724,7 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
       'The private key of an Amazon Pay connection is no RSA private key in PEM',
       {
         connection: this.name,
+        driver: this.tech,
         hint: 'Amazon Pay signs with RSASSA-PSS; its key pairs are RSA 2048.',
         fix: 'Give PAYMENT_AMAZONPAY_PRIVATE_KEY as the PEM file Integration Central gave (-----BEGIN PRIVATE KEY----- ...).',
       },
@@ -739,6 +752,7 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
         'The public key id of an Amazon Pay connection names another environment than isSandbox',
         {
           connection: this.name,
+          driver: this.tech,
           hint: 'A public key id with SANDBOX- or LIVE- chooses its environment itself.',
           fix: 'Leave PAYMENT_AMAZONPAY_IS_SANDBOX out, or give the key id of the environment you want.',
         },
