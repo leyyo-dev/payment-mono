@@ -37,7 +37,11 @@ const def = defineInterceptor<WebhookConnection>({
         reason: 'no raw body',
       });
     }
-    const events = await payment.verify({ headers: request.headers, body: request.rawBody });
+    const events = await payment.verify({
+      headers: request.headers,
+      body: request.rawBody,
+      query: request.query,
+    });
     ctx.set(PAYMENT_EVENTS, events);
     const result = await call();
     const answer = payment.notificationAnswer;

@@ -69,14 +69,17 @@ export function answerOf(request: TestHttpRequest, count: number): TestHttpReply
   return paymentOf(id, 'authorized');
 }
 
-/** A webhook as Mercado Pago sends it: `x-signature` over the manifest, `x-request-id`. */
+/**
+ * A webhook as Mercado Pago sends it: `x-signature` over the manifest, `x-request-id`, and
+ * `data.id` and `type` in the query of the URL.
+ */
 export function notificationOf(
   dataId: string,
   secret = KEYS.webhookSecret,
   requestId = 'velo-request-1',
 ): PaymentNotification {
   const ts = String(Date.now());
-  const manifest = `id:${dataId};request-id:${requestId};ts:${ts};`;
+  const manifest = `id:${dataId.toLowerCase()};request-id:${requestId};ts:${ts};`;
   const v1 = createHmac('sha256', secret).update(manifest).digest('hex');
   const body = JSON.stringify({
     id: 12345,
@@ -88,5 +91,9 @@ export function notificationOf(
     action: 'payment.updated',
     data: { id: dataId },
   });
-  return { headers: { 'x-signature': `ts=${ts},v1=${v1}`, 'x-request-id': requestId }, body };
+  return {
+    headers: { 'x-signature': `ts=${ts},v1=${v1}`, 'x-request-id': requestId },
+    body,
+    query: { 'data.id': dataId, type: 'payment' },
+  };
 }

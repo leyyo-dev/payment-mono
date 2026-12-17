@@ -189,6 +189,11 @@ export interface PaymentNotification {
   readonly headers: Readonly<Record<string, string | readonly string[] | undefined>>;
   /** The raw body. */
   readonly body: string | Uint8Array;
+  /**
+   * The query of the notification's URL, as the server parsed it (`HttpRequest.query`): a
+   * provider that signs a value of the query (Mercado Pago's `data.id`) is checked against it.
+   */
+  readonly query?: Readonly<Record<string, string | readonly string[] | undefined>>;
 }
 
 /** An amount as drivers get it, checked: the minor units and the decimal text of the currency. */
@@ -275,4 +280,6 @@ export interface WireNotification {
   readonly text: string;
   /** The body as bytes, as it came. */
   readonly bytes: Uint8Array;
+  /** The query of the URL, the first value of a list; empty without one. */
+  readonly query: Readonly<Record<string, string>>;
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.37 (2026-12-17)
+
+Signed query of a notification (payment-8)
+
 ## 0.1.36 (2026-12-17)
 
 Lazy part of the data-source contract suite (test-153)

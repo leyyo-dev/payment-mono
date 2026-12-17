@@ -140,8 +140,10 @@ first.
 
 ## Notifications
 
-`verify({ headers, body })` takes a notification exactly as it came (the raw body, before any
-JSON parsing, as a string or a `Uint8Array`; a Node.js `Buffer` is one) and answers its events, or fails with `PaymentSignatureError` (401). A driver checks
+`verify({ headers, body, query })` takes a notification exactly as it came (the raw body, before any
+JSON parsing, as a string or a `Uint8Array`; a Node.js `Buffer` is one; `query`, the parsed query
+of its URL, is optional and read by a driver whose provider signs a value of it, Mercado Pago's
+`data.id`) and answers its events, or fails with `PaymentSignatureError` (401). A driver checks
 the provider's signature (an HMAC compared in constant time with `webhookHmac.isEqual` of `@leyyo/webhook-signature`, the
 timestamp within `webhookToleranceMs`, 5 minutes by default), or asks the provider where it signs
 nothing (Mollie's classic webhooks, PayPal's verification API). Nothing of a notification is

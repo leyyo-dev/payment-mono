@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/payment-http",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "@PaymentWebhook: a route of @leyyo/server that takes the verified notifications of a payment connection, with the answer its provider requires",
   "keywords": [
     "leyyo",

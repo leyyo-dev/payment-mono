@@ -370,8 +370,10 @@ export class PaymentMercadopago extends PaymentBase<HttpClient, PaymentMercadopa
   /**
    * Verifies `x-signature`: `ts=<ts>,v1=<hex>`, the HMAC-SHA256 of the manifest
    * `id:<data.id>;request-id:<x-request-id>;ts:<ts>;` (a missing part left out) with the secret
-   * signature. Mercado Pago signs the `data.id` of the query string; the driver takes it from the
-   * body, which carries the same id. The notification says only which payment changed, so its
+   * signature. Mercado Pago signs the `data.id` of the query string (lower case when it has
+   * letters): the driver takes it from `query` of the notification, and refuses a body whose
+   * `data.id` is another (`data-id`); without a query it takes the body's, which carries the same
+   * id. The notification says only which payment changed, so its
    * status and amount are read from the API.
    * @throws {DeveloperError} `leyyo.payment.mercadopago.missing-webhook-secret`.
    */
@@ -401,10 +403,19 @@ export class PaymentMercadopago extends PaymentBase<HttpClient, PaymentMercadopa
       this.unverified('malformed-signature');
     }
     const notification = this._parse(wire.text);
-    const dataId = notification.data?.id === undefined ? undefined : String(notification.data.id);
+    const bodyId = notification.data?.id === undefined ? undefined : String(notification.data.id);
+    const queryId = wire.query['data.id'];
+    if (
+      queryId !== undefined &&
+      bodyId !== undefined &&
+      queryId.toLowerCase() !== bodyId.toLowerCase()
+    ) {
+      this.unverified('data-id');
+    }
+    const dataId = queryId ?? bodyId;
     const requestId = wire.headers['x-request-id'];
     const manifest = [
-      dataId === undefined ? '' : `id:${dataId};`,
+      dataId === undefined ? '' : `id:${dataId.toLowerCase()};`,
       requestId === undefined ? '' : `request-id:${requestId};`,
       `ts:${ts};`,
     ].join('');

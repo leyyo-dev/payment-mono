@@ -250,6 +250,29 @@ describe('notifications', () => {
     assert.equal(read?.path, '/v1/payments/1001');
   });
 
+  test("[payment-t344] the signed data.id is the one of the query: a body naming another payment is refused, a notification without a query takes the body's", async () => {
+    const payment = await connected();
+    const valid = notificationOf('1001');
+    // The body names another payment than the signed query.
+    const other = { ...valid, body: String(valid.body).replace('"1001"', '"1002"') };
+    const refused = await testTool.rejectionOf(payment.verify(other));
+    assert.ok(refused instanceof PaymentSignatureError);
+    testMatch.like(refused.params, { reason: 'data-id' });
+    // The query changed after signing.
+    const moved = { ...valid, query: { 'data.id': '1002', type: 'payment' } };
+    await assert.rejects(payment.verify(moved), PaymentSignatureError);
+    // Without a query (a caller that does not pass it) the body's id is signed, as before.
+    const { query, ...bare } = valid;
+    assert.ok(query !== undefined);
+    const [event] = await payment.verify(bare);
+    assert.equal(event?.paymentId, '1001');
+    // An id with letters is signed in lower case, also when the query has capitals.
+    const lettered = notificationOf('A1B2');
+    const [unread] = await payment.verify({ ...lettered, query: { 'data.id': 'A1B2' } });
+    testMatch.like(unread, { type: 'payment.updated' });
+    assert.equal(unread?.paymentId, undefined);
+  });
+
   test('[payment-t167] another id, another request id, a wrong secret, no secret configured', async () => {
     const payment = await connected();
     const valid = notificationOf('1001');

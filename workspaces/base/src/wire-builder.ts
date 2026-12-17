@@ -144,7 +144,7 @@ class WireBuilderImpl implements WireBuilder {
   }
 
   notification(notification: PaymentNotification, connection: WireConnection): WireNotification {
-    const { headers, body } = notification as Partial<PaymentNotification>;
+    const { headers, body, query } = notification as Partial<PaymentNotification>;
     const bytes =
       typeof body === 'string'
         ? Buffer.from(body, 'utf8')
@@ -155,18 +155,32 @@ class WireBuilderImpl implements WireBuilder {
       bytes === undefined ||
       bytes.length === 0 ||
       bytes.length > MAX_NOTIFICATION_BYTES ||
-      typeof headers !== 'object'
+      typeof headers !== 'object' ||
+      !['object', 'undefined'].includes(typeof query)
     ) {
       this._refuse(connection, 'verify', 'notification');
     }
-    const lower: Record<string, string> = {};
-    for (const [name, value] of Object.entries(headers)) {
+    return {
+      headers: this._firstOf(headers, true),
+      text: bytes.toString('utf8'),
+      bytes,
+      query: this._firstOf(query ?? {}, false),
+    };
+  }
+
+  /** The first value of each entry of headers or a query; header names in lower case. */
+  private _firstOf(
+    values: Readonly<Record<string, string | readonly string[] | undefined>>,
+    isHeaders: boolean,
+  ): Record<string, string> {
+    const firsts: Record<string, string> = {};
+    for (const [name, value] of Object.entries(values)) {
       const first = typeof value === 'string' ? value : value?.[0];
-      if (first !== undefined) {
-        lower[name.toLowerCase()] = first;
+      if (typeof first === 'string') {
+        firsts[isHeaders ? name.toLowerCase() : name] = first;
       }
     }
-    return { headers: lower, text: bytes.toString('utf8'), bytes };
+    return firsts;
   }
 
   amount(

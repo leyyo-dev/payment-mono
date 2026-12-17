@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.10 (2026-12-17)
+
+Signed query of a notification (payment-8)
+
 ## 0.1.9 (2026-12-16)
 
 Errors about a connection carry connection, driver and op (dsr.10.4)
