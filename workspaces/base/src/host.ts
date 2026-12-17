@@ -48,9 +48,10 @@ export class PaymentHost {
   @OnShutdown()
   async close(): Promise<void> {
     connections.stop('payment');
+    // A close builds nothing: a setup left without .attach() was never started.
     await Promise.all(
-      payments
-        .list()
+      payments.$leyyo
+        .attached()
         .map((d) => closing.quietly(() => d.close(), { area: 'payment', connection: d.name })),
     );
   }

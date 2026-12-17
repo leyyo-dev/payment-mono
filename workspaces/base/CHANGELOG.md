@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.38 (2026-12-18)
+
+Move the pool onto core's dataSourcePools (common-1980)
+
 ## 0.1.37 (2026-12-17)
 
 Signed query of a notification (payment-8)
