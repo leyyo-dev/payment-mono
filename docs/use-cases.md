@@ -357,7 +357,7 @@ PaymentCraftgate.configure(PAYMENT_CRAFTGATE_CONFIG); // PAYMENT_CRAFTGATE_EAGER
   client per request on an edge runtime comes later without changing the API; the open on the
   first operation stays as it is.
 
-**payment-u311** payment-t307, payment-t308, payment-t309, payment-t310, payment-t312
+**payment-u311** test-t150, test-t158, test-t151, payment-t308, payment-t309, payment-t310, payment-t312
 
 **payment-d315** payment-t313 — `connectionScope: 'request'` on a driver that runs `process` only:
 refused at attach, or at start when the options come from a config, never ignored.
