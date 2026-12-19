@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.11 (2026-12-19)
+
+payment: floors of the new exports
+
 ## 0.1.10 (2026-12-17)
 
 Signed query of a notification (payment-8)

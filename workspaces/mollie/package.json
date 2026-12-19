@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/payment-mollie",
-  "version": "0.1.20",
+  "version": "0.1.21",
   "description": "The Mollie driver of the Leyyo payment providers: the Payments API with its hosted checkout, captures and refunds through HttpClient of @leyyo/http, without the SDK",
   "keywords": [
     "leyyo",
@@ -59,7 +59,7 @@
   "peerDependencies": {
     "@leyyo/core": "^2.0.144",
     "@leyyo/http": "^2.0.46",
-    "@leyyo/payment": "^0.1.29",
+    "@leyyo/payment": "^0.1.39",
     "@leyyo/webhook-signature": "^0.1.3"
   },
   "devDependencies": {
