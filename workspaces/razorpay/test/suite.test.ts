@@ -1,7 +1,7 @@
 import { PaymentRazorpay } from '@leyyo/payment-razorpay';
 import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment-testing';
 import { attachFetch, useFakeApi, type FakeAnswer } from './fake-api.ts';
-import { answerOf, CAPTURED, errorOf, KEYS, notificationOf } from './razorpay-api.ts';
+import { answerOf, CAPTURED, DISPUTED, errorOf, KEYS, notificationOf } from './razorpay-api.ts';
 
 /** Razorpay's answer for each failure the suite asks for. */
 const FAILURES: Readonly<Record<PaymentSuiteFailure, FakeAnswer>> = {
@@ -41,5 +41,9 @@ paymentSuite(1, async () => {
     },
     calls: () => api.requests().length,
     notification: () => notificationOf(CAPTURED),
+    disputeId: 'disp_1',
+    // A contest needs an uploaded document, so only `accept` is given.
+    disputeActions: ['accept'],
+    disputeNotification: () => notificationOf(DISPUTED),
   };
 });

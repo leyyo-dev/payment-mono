@@ -62,6 +62,7 @@ PaymentPaddle.configure(PAYMENT_PADDLE_CONFIG); // `main`, PAYMENT_PADDLE_*
 | `checkoutUrl`        | `CHECKOUT_URL`         | the default payment link  | a page of an approved domain that loads Paddle.js                                                            |
 | `taxCategory`        | `TAX_CATEGORY`         | `standard`                | `tax_category` of the product of every line                                                                  |
 | `taxMode`            | `TAX_MODE`             | `internal`                | `tax_mode` of every price (`internal`: the amount includes tax)                                              |
+| `apiVersion`         | `API_VERSION`          | `1`                       | `Paddle-Version` of every request, pinned so a new default of the account never changes the answers          |
 | `baseUrl`            | `BASE_URL`             | by the key                | `https://sandbox-api.paddle.com` for `pdl_sdbx_`, else `https://api.paddle.com`                              |
 | `insecure`           | `INSECURE_REASON`      | none                      | `{ reason }`: the exception from the transport policy of `@leyyo/core` for an `http://` baseUrl off loopback |
 | `callTimeoutMs`      | `CALL_TIMEOUT_MS`      | 1 minute                  | one call; also the client's limit; `0` for none                                                              |
@@ -70,7 +71,7 @@ PaymentPaddle.configure(PAYMENT_PADDLE_CONFIG); // `main`, PAYMENT_PADDLE_*
 
 Since 2026-12-02 (common-1660) an `http://` `baseUrl` off loopback is refused when the connection is attached, or at start for a config (`leyyo.core.transport.refused`), not on its first call; `insecure: { reason }` (`PAYMENT_PADDLE_INSECURE_REASON`) or the trusted network of the deployment (`TRANSPORT_TRUSTED_HOSTS`) lets it through; loopback needs neither.
 
-`apiKey`, `webhookSecret`, `checkoutUrl` and `baseUrl` are sealed; the two secrets are
+`apiKey`, `webhookSecret`, `checkoutUrl`, `apiVersion` and `baseUrl` are sealed; the two secrets are
 `@Secret()`. An empty key stops the connect (`leyyo.payment.paddle.missing-key`); `verify` without
 `webhookSecret` is `leyyo.payment.paddle.missing-webhook-secret`. A sandbox key works only with the
 sandbox address and a live key only with the live one; a key of the old form (without `pdl_`)
@@ -89,7 +90,7 @@ no baggage. `connectTimeoutMs` is not used: opening makes no call.
 
 - **Not features**: `create` (Paddle takes a card only in Paddle Checkout), `capture` and partial
   capture (Paddle has no deferred capture; a manual capture is refused by the base with
-  `field: 'capture'`). Subscriptions and catalog prices are not used (`docs/todo.md` of leyyo/common-mono).
+  `field: 'capture'`). Subscriptions are not used (`docs/todo.md` of leyyo/common-mono).
 - **checkout**: one line per item, each a non-catalog price with a non-catalog product
   (`price.description` and `name` the item's name, `unit_price.amount` its minor units as a
   string, `tax_mode`, `product.name`, `product.tax_category`; a quantity above 100 gets its own
@@ -100,6 +101,11 @@ no baggage. `connectTimeoutMs` is not used: opening makes no call.
   call fails with `PaymentProviderError` (`reason: 'no-checkout-url'`). With `taxMode` `internal`
   the amount is what the customer pays, tax included; Paddle may still refuse a currency or a
   tax category the account is not approved for.
+- **Catalog prices and customers** (2026-12-18, payment-25): an item whose `id` is a price of the
+  catalog (`pri_...`) goes as `{ price_id, quantity }`; Paddle charges the catalog's price, so the
+  item's `unitAmount` must be that price for the amount to hold. A customer whose `id` is a Paddle
+  customer (`ctm_...`) goes as `customer_id`, so Checkout knows the buyer; any other customer is
+  dropped (payment-t347).
 - **Where the customer lands**: Paddle Checkout redirects after payment to the `successUrl` of
   Paddle.js on the `checkoutUrl` page, not to an address of the transaction, so `returnUrl` is
   dropped.
@@ -111,8 +117,7 @@ no baggage. `connectTimeoutMs` is not used: opening makes no call.
   (it stays `ready` and can be canceled); Paddle refuses a refund while another one of the
   transaction waits for approval.
 - **Dropped**: `description` and `locale` (Paddle.js sets the language), `returnUrl` (above), the
-  customer (Paddle takes a `ctm_` customer of its own, and Checkout asks the e-mail and the
-  country itself).
+  customer but a `ctm_` id (Checkout asks the e-mail and the country itself).
 - **Refused before the call** (`PaymentInvalidError` with the `field`):
 
   | What                                                         | `field`      |
@@ -147,7 +152,15 @@ per secret while a secret is rotated), and a `ts` farther than `webhookTolerance
 refused (Paddle's SDKs allow 5 seconds; the default here is the base's 5 minutes, set a smaller
 value where the clocks are synchronised). A `transaction.*` event maps its transaction (id,
 status, amount, reference); an `adjustment.*` of a refund gives the `refundId`, the `paymentId`
-and the amount. Other events come with their type and id only.
+and the amount. An `adjustment.*` of a chargeback (payment-t444) is a dispute event: `disputeId`
+is the adjustment's id, `paymentId` its transaction, `disputeStatus` `inquiry` for
+`chargeback_warning`, `under-review` for `chargeback` (Paddle, the merchant of record, answers
+the bank itself, so nothing waits for the merchant), `won` for `chargeback_reverse` and
+`chargeback_warning_reverse`; a chargeback that is lost has no further event. No `get-dispute`
+and no `answer-dispute`: Paddle has no API for either. The action names are those of
+[the adjustment entity](https://developer.paddle.com/api-reference/adjustments/overview), written
+from it as known on 2026-12-19; to check on an account (payment-28). Other events come with their
+type and id only.
 
 ## Errors
 

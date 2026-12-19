@@ -37,7 +37,12 @@ Alipay+ and the Turkish banks' virtual POS have no package; why is in the decisi
   `checkout`, `get`, `capture`, `cancel`, `refund` and `verify`. Every operation checks its request
   and builds a wire form (`WireCreate`, `WireCheckout`, ...) before the driver sees it; an invalid
   request (`PaymentInvalidError`, 400, with the `field`) never reaches a provider, never costs
-  money and never changes the state of the connection.
+  money and never changes the state of the connection. Since 2026-12-19 it also has `getDispute`
+  and `answerDispute` (decision 21) and `saveCustomer`, `deleteCustomer`, `saveMethod`,
+  `listMethods` and `deleteMethod` (decision 22), with the features `get-dispute`,
+  `answer-dispute`, `saved-customers` and `saved-methods` and a protected method each
+  (`readDispute`, `answerPaymentDispute`, `saveProviderCustomer`, `deleteProviderCustomer`,
+  `savePaymentMethod`, `listPaymentMethods`, `deletePaymentMethod`).
 - A driver lists its `features` (`PaymentFeature`: the seven operations, `partial-capture` and
   `partial-refund`) and implements the protected method of each (`createPayment`,
   `createCheckout`, `readPayment`, `capturePayment`, `cancelPayment`, `refundPayment`,
@@ -97,7 +102,7 @@ Alipay+ and the Turkish banks' virtual POS have no package; why is in the decisi
    (`10.50`); nothing is computed in floating point. Where a provider's digits differ from ISO
    4217 the driver rescales and refuses what does not fit (Stripe: ISK and UGX with two digits,
    MGA with none, three-decimal amounts ending in 0; Adyen: CLP and ISK with two, CVE and IDR with
-   none; PayPal: HUF, JPY and TWD with none). A provider that wants a JSON number (Mercado Pago,
+   none; PayPal: HUF, JPY and TWD with none; Checkout.com: CLP with two). A provider that wants a JSON number (Mercado Pago,
    Craftgate) gets `Number(decimal text)`, parsed from exact text, never computed.
 6. **Idempotency on every call that changes something** (2026-11-21): `create`, `checkout`,
    `capture`, `cancel` and `refund` carry an idempotency key, the given one or a new UUID, sent the
@@ -118,7 +123,8 @@ Alipay+ and the Turkish banks' virtual POS have no package; why is in the decisi
    verified offline: PayPal (its verification API; its offline check needs a certificate
    downloaded from a URL the notification names), Mollie (classic webhooks carry only the id; the
    payment is read from the API) and Mercado Pago (it signs only the id; the payment is read after
-   the signature is checked). It has no dependency on a server: the application hands it the raw
+   the signature is checked); Amazon Pay joined them on 2026-12-18 (its SNS certificate is
+   downloaded, the object of the notification read). It has no dependency on a server: the application hands it the raw
    body and the headers. Signatures are HMACs compared in constant time (`webhookHmac` of `@leyyo/webhook-signature`),
    the timestamp within `webhookToleranceMs` where the provider signs one (Stripe, Paddle); a
    driver that cannot verify a notification refuses it with `PaymentSignatureError`. A
@@ -170,12 +176,13 @@ Alipay+ and the Turkish banks' virtual POS have no package; why is in the decisi
     uses Google Pay's own script; the root README has the steps. Alipay and WeChat Pay are methods
     of Stripe and Adyen the same way.
 14. **Paddle is the merchant of record** (2026-11-21): one-off transactions only, with non-catalog
-    prices; `tax_mode` is `internal` by default, so the amount asked is the amount the customer
+    prices (an item may name a catalog price by its `pri_` id since 2026-12-18, payment-25); `tax_mode` is `internal` by default, so the amount asked is the amount the customer
     pays, tax included. Paddle's subscriptions are with the other billing work (decision 15).
 15. **Later phases** (2026-11-21): subscriptions and billing (Stripe Billing, Paddle Billing,
     Mollie subscriptions, Chargebee, Recurly, Zuora, Maxio, Lago, Orb, Polar: the scope of Laravel
-    Cashier), payouts, marketplaces and split payments, disputes, saved cards and customers are
-    `docs/todo.md` of leyyo/common-mono items, not half-built here.
+    Cashier), payouts, marketplaces and split payments are `docs/todo.md` of leyyo/common-mono
+    items, not half-built here. Disputes and saved cards and customers were built on 2026-12-19
+    (decisions 21 and 22).
 16. **The provider's reference rules win** (2026-11-21): the base takes references of 1 to 64
     characters; a driver refuses what its provider cannot keep (`reference`): PayTR's
     `merchant_oid` is letters and digits only and is the payment's id, Mercado Pago takes
@@ -184,8 +191,9 @@ Alipay+ and the Turkish banks' virtual POS have no package; why is in the decisi
 17. **Read before an amount the provider needs** (2026-11-21): a full refund or capture without an
     amount is read first where the provider needs the amount (Square's refunds, Mollie's
     `amountRemaining`, Checkout.com's `available_to_refund`, Mercado Pago's refunds, PayTR,
-    Razorpay's captures); Adyen needs the amount of every capture and refund and refuses one
-    without it (`amount`), since it cannot read a payment. Captures and voids that the provider
+    Razorpay's captures); Adyen needs the amount of every capture and refuses one without it
+    (`amount`), since it cannot read a payment; its refund without an amount is a reversal since
+    2026-12-19 (decision 20). Captures and voids that the provider
     answers without the payment (Checkout.com's `202`, Mollie) are followed by a read.
 
 ## Drivers
@@ -199,7 +207,8 @@ webhook setup, its errors, the documents it relied on and its live test. In shor
   metadata (`reference`); refunds read from `latest_charge`.
 - **Adyen**: Checkout API v72; `checkout` is `POST /sessions` with `mode: hosted`, `create`
   `POST /payments` with Drop-in's data; captures and refunds are asynchronous (`received` is
-  `pending`), no `get` and no `cancel` (a cancel answers no amount; `docs/todo.md` of leyyo/common-mono). Test
+  `pending`), no `get`; `cancel` (`/cancels`) and a refund of the whole payment (`/reversals`)
+  answer without an amount (decision 20). Test
   environment unless `livePrefix` is given. HMAC notifications over the documented fields, checked
   per item with Adyen's published example in a test; Basic credentials of the webhook when
   configured.
@@ -209,22 +218,26 @@ webhook setup, its errors, the documents it relied on and its live test. In shor
   `POST /v1/notifications/verify-webhook-signature`, one call per notification (decision 7).
 - **Checkout.com**: `POST /payments` with `tok_` / `src_`, the Hosted Payments Page, captures,
   voids and refunds answered `202` and read back; the host from the key (`sk_sbox_` the sandbox)
-  and a `prefix`; `Cko-Signature` over the raw body (no timestamp, so no replay check).
+  and a `prefix`; `Cko-Signature` over the raw body (no timestamp, so no replay check); amounts
+  in its own digits (CLP times 100, three-decimal ones ending in 0), a refund's reason in its
+  metadata (2026-12-18).
 - **Checkout.com, the previous platform** (2026-11-22): a secret key `sk_test_<uuid>` or
   `sk_<uuid>` (the pattern of Checkout.com's SDK), or `platform: 'previous'`, goes without
   `Bearer` through the signer; `sk_test_` keys go to the sandbox.
 - **Mollie**: the Payments API v2; `_links.checkout.href` is the hosted page, `cardToken` of
   Mollie Components is `create`; manual capture with `captureMode: manual`, release of an
-  authorization, `DELETE` of an open payment; classic webhooks read the payment, next-gen ones
+  authorization, `DELETE` of an open payment; the items as `lines`; classic webhooks read the payment, next-gen ones
   (`X-Mollie-Signature`) are checked by their HMAC.
-- **Square**: `POST /v2/payments` with a source id, payment links for `checkout`, `complete` and
+- **Square**: `POST /v2/payments` with a source id, payment links for `checkout` (the metadata on
+  their order), `complete` (a partial capture lowers the amount with `UpdatePayment` first) and
   `cancel`, refunds that need an amount; `Square-Version` pinned to `2026-11-18`; the sandbox an
   option (its tokens look like production ones); `x-square-hmacsha256-signature` over the
   notification URL and the body (Square's own example in a test).
 - **Braintree**: the GraphQL API (`chargePaymentMethod`, `authorizePaymentMethod`,
   `captureTransaction`, `voidTransaction`, `refundTransaction`, `node`); a required `currency`
   option, the merchant account's, since Braintree charges in it whatever the request says; no
-  `checkout` (Drop-in is in the browser) and no `verify` (its webhooks are XML; `docs/todo.md` of leyyo/common-mono).
+  `checkout` (Drop-in is in the browser); `verify` of `bt_signature` / `bt_payload` (HMAC-SHA1
+  keyed with the SHA-1 of the private key, the XML read by a scan of its tags; since 2026-12-18).
 - **Razorpay**: Payment Links for `checkout` (Orders need its `checkout.js`), payments, captures
   (full only) and refunds; no void; `X-Razorpay-Signature` (no timestamp).
 - **Mercado Pago**: Checkout Pro preferences (`init_point`), `POST /v1/payments` with
@@ -242,17 +255,20 @@ webhook setup, its errors, the documents it relied on and its live test. In shor
   official `craftgate-node-client` was the source.
 - **Paddle**: one-off transactions with non-catalog prices, `checkout.url` of the account's
   default payment link, adjustments for refunds (spread over the lines for a partial one), cancel
-  of a `ready` transaction; `Paddle-Signature` (`ts`, every `h1`) of `ts:body`.
+  of a `ready` transaction; `Paddle-Signature` (`ts`, every `h1`) of `ts:body`; `Paddle-Version`
+  pinned to `1`; catalog prices (`pri_`) and Paddle customers (`ctm_`) passed by their ids.
 - **iyzico** (2026-11-22): the Checkout Form (`checkoutform/initialize/auth/ecom` and its
   retrieve), the payment detail, a cancel on the day, refunds v2 by the payment id (a basket of
-  several items is refused); `IYZWSv2` of the random key, the path and the body, a new random key
+  several items item by item, refund v1 per `paymentTransactionId`, since 2026-12-18); `IYZWSv2` of the random key, the path and the body, a new random key
   per try in `x-iyzi-rnd`; answers checked by their `signature`; `X-IYZ-SIGNATURE-V3` of the direct
   and the hosted format. No `create` or `capture`: its API payments take the card on the server
   (decision 4).
 - **Amazon Pay** (2026-11-22): API v2; the button makes the Checkout Session in the browser,
   `create` updates it and answers the redirect, `capture` completes it or captures its charge;
   `AMZN-PAY-RSASSA-PSS-V2` (salt 32) over the canonical request; `signPayload` signs the button's
-  payload. No `verify`: its notifications come through Amazon SNS (`docs/todo.md` of leyyo/common-mono).
+  payload. `verify` (2026-12-18) checks the Amazon SNS message of a notification (the certificate
+  of an SNS host, cached; the topic against `snsTopicArns`), confirms a subscription, and builds
+  the event from the charge, the session or the refund read from the API, never from the message.
 - **WeChat Pay** (2026-11-22): API v3, Native (`code_url`) and H5 (`h5_url`) orders, the query,
   the close, domestic refunds; `WECHATPAY2-SHA256-RSA2048` with the merchant's API key, every
   answer and notification checked with WeChat Pay's public key (or a platform certificate) by
@@ -290,3 +306,83 @@ webhook setup, its errors, the documents it relied on and its live test. In shor
     as it loads nothing. A payment connection is outbound (`static direction = 'outbound'`):
     notifications come through the HTTP server, so there is no listener key, and an inbound user
     on it is `leyyo.core.connections.inbound-on-outbound`.
+
+20. **A change answered without the payment has no amount** (2026-12-19, payment-9):
+    `Payment.amount` and `PaymentRefund.amount` are optional. Of the two forms the to-do offered
+    (no amount, or a `PaymentModification` answer of its own), the optional amount was taken: a
+    second answer type would make `cancel` and `refund` answer a union for every driver because
+    of one provider, while an amount "when the provider tells" is what `capturedAmount` and
+    `refundedAmount` already are. Every read and every `create` still has it; only Adyen leaves
+    it out, for `cancel` (`POST /payments/{id}/cancels`, new) and for a refund without an amount
+    (`POST /payments/{id}/reversals`, which refunds a captured payment and cancels one that is
+    not; a refund with an amount stays `/refunds`). `cancel` never uses `/reversals`: a cancel
+    must not give back money that was taken. The end comes with `CANCELLATION` or
+    `CANCEL_OR_REFUND` (`canceled` when its `modification.action` is `cancel`). The memory driver
+    keeps its payments typed with their amount (`PaymentMemoryPayment`).
+
+21. **Disputes: an event, a read and one answer** (2026-12-19, payment-15):
+    - A dispute is not a status of the payment: its event has `disputeId` and `disputeStatus`
+      and never `status`, since the payment stays captured while the bank decides (Razorpay's
+      payload even carries the captured payment beside the dispute). `PaymentDisputeStatus` is
+      `inquiry` (the bank only asks; no money was taken back), `needs-response`, `under-review`,
+      `won` and `lost`. What ends without money taken from the merchant is `won` (Stripe's
+      `warning_closed`, Square's `INQUIRY_CLOSED`, Checkout.com's `canceled` and `resolved`,
+      Razorpay's `closed`); what was accepted or left to expire is `lost`. A status a driver does
+      not know reads as `under-review` in `getDispute` and is left out of an event.
+    - `answerDispute` is `accept` or `contest` with a text of evidence, at most 5000 characters;
+      files are the provider's business through `native`. A text is the one form every provider
+      that takes an answer has; a provider with a lower limit refuses a longer text (`evidence`:
+      Square and Checkout.com 500) instead of splitting it, and one that contests only with
+      documents refuses `contest` (`action`: PayPal, Razorpay). The answer is the dispute as it
+      stands afterwards, read again where the provider answers nothing (Checkout.com, PayPal).
+    - Keys: Stripe takes `Idempotency-Key`; Square only on the evidence text; Checkout.com's
+      Disputes API, PayPal's and Braintree's dispute mutations take none, so those drivers leave
+      `answer-dispute` out of `idempotentOperations` (Razorpay lists refunds only). Braintree's
+      contest is two mutations, so the driver reads the dispute first and neither adds the same
+      text twice nor finalizes twice.
+    - Per driver: Stripe (`charge.dispute.*`, which were read as charges before; `GET
+/v1/disputes/{id}`, `/close`, `evidence[uncategorized_text]` with `submit`), Checkout.com
+      (`dispute_*`; `accept`; `PUT` then `POST .../evidence`; `dispute_received` carries no
+      status), Square (`dispute.*`; `accept`; `evidence-text` of `GENERIC_EVIDENCE` then
+      `submit-evidence`), Braintree (the `dispute_*` kinds of its XML; `node`, `acceptDispute`,
+      `createDisputeTextEvidence` and `finalizeDispute`; the legacy ids of a notification become
+      global ids offline, base64 of `dispute_<id>`), PayPal (`CUSTOMER.DISPUTE.*`; `accept-claim`;
+      `getDispute` reads the disputed capture for its order, the event names no payment),
+      Razorpay (`payment.dispute.*`; `accept`; an open dispute in the `retrieval` phase is an
+      inquiry). Events only: Adyen (`REQUEST_FOR_INFORMATION`, `NOTIFICATION_OF_CHARGEBACK`,
+      `CHARGEBACK`, `CHARGEBACK_REVERSED`, `SECOND_CHARGEBACK`, `PREARBITRATION_*`; its Disputes
+      API is another service with a key of its own and takes defense codes and documents) and
+      Paddle (a chargeback adjustment is the dispute; Paddle, the merchant of record, answers the
+      bank itself, so a chargeback is `under-review` and its reverse `won`).
+    - Not built: Mollie (its chargebacks have no event that names them and no answer), Mercado
+      Pago (its chargebacks topic and `GET /v1/chargebacks/{id}` were not confirmed), iyzico,
+      Craftgate, PayTR, Amazon Pay and WeChat Pay (no dispute API or notification found).
+
+22. **Saved customers and methods, still without a card number** (2026-12-19, payment-16):
+    - Two features, since providers differ: `saved-customers` (the provider keeps a customer:
+      `saveCustomer`, `deleteCustomer`) and `saved-methods` (`saveMethod` from a token of the
+      provider's browser component, `listMethods`, `deleteMethod`). Decision 4 holds: a saved
+      method comes back with its kind, brand, last four digits and expiry only, what a receipt
+      shows (PCI DSS allows the truncated number), and drivers ask their provider for no more.
+    - Paying again is `create` with the saved method's id as `paymentMethod`, and `customerId`
+      (the provider's id; `customer.id` stays the application's own) where the provider keeps
+      methods below customers. The base refuses `customerId` for a driver without
+      `saved-customers`, and a `saveMethod` without it for a driver with them.
+    - Stripe: Customers (the own id in the metadata), PaymentMethods attached and detached, the
+      customer's list; `create` sends `customer`. Square: Customers (`reference_id`), Cards
+      (`cnon:` to `ccof:`), `DisableCard` as the delete; a `ccof:` id is charged only with its
+      `customerId`, and `deleteCustomer` disables the cards first, since Square keeps them.
+      Braintree: `createCustomer`, `vaultPaymentMethod`, the customer's `paymentMethods`,
+      `deletePaymentMethodFromVault`; its customer has no field for the own id, and
+      `deleteCustomer` deletes the methods first because Braintree refuses otherwise. PayPal:
+      `saved-methods` only (payment tokens of the vault from an approved setup token; no
+      customer API), and with it `create`, an order paid with `vault_id`. Mollie:
+      `saved-customers` only; `create` with `customerId` is a `first` payment, or `recurring`
+      with a mandate id; `saved-methods` is not listed, because a mandate is made only by a first
+      payment or from an IBAN, which is account data.
+    - Not built: Craftgate's card storage (`POST /payment/v1/cards` takes the card number, which
+      decision 4 rules out; its stored cards are still charged as `cardUserKey:cardToken`),
+      Adyen's and Checkout.com's stored payment methods, Mercado Pago's customers and cards,
+      iyzico's card storage.
+    - A delete carries no idempotency key (it is safe to repeat), but a 500, 502 or 503 on it is
+      an unknown outcome like any other change.

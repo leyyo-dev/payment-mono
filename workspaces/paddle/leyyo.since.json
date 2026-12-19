@@ -1,6 +1,7 @@
 {
   "leyyo.payment.paddle.PaymentPaddleConfig": "2.0.0",
   "leyyo.payment.paddle.PaymentPaddleConfig.apiKey": "2.0.0",
+  "leyyo.payment.paddle.PaymentPaddleConfig.apiVersion": "2.0.0",
   "leyyo.payment.paddle.PaymentPaddleConfig.baseUrl": "2.0.0",
   "leyyo.payment.paddle.PaymentPaddleConfig.callTimeoutMs": "2.0.0",
   "leyyo.payment.paddle.PaymentPaddleConfig.checkoutUrl": "2.0.0",

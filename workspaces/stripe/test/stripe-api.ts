@@ -75,9 +75,90 @@ export function errorOf(status: number, type: string, code?: string): TestHttpRe
   };
 }
 
+/** A Dispute as Stripe answers it. */
+export function disputeOf(
+  id: string,
+  status: string,
+  extra: Readonly<Record<string, unknown>> = {},
+): TestHttpReply {
+  return {
+    status: 200,
+    body: {
+      id,
+      object: 'dispute',
+      amount: 1050,
+      currency: 'eur',
+      charge: 'ch_1',
+      payment_intent: 'pi_1',
+      reason: 'fraudulent',
+      status,
+      evidence_details: { due_by: 1_800_000_000, has_evidence: false, submission_count: 0 },
+      ...extra,
+    },
+  };
+}
+
+/** A PaymentMethod of a card as Stripe answers it, with more than the driver may read. */
+export function methodOf(id: string, customer: string | null): Readonly<Record<string, unknown>> {
+  return {
+    id,
+    object: 'payment_method',
+    type: 'card',
+    customer,
+    billing_details: { name: 'Deniz Rider', email: 'rider@velo.example' },
+    card: { brand: 'visa', last4: '4242', exp_month: 8, exp_year: 2030, fingerprint: 'fp_x' },
+  };
+}
+
+/** The answers of the disputes, the customers and the saved methods; `undefined` for the rest. */
+function savedOf(request: TestHttpRequest, count: number): TestHttpReply | undefined {
+  const { path, method } = request;
+  const dispute = /^\/v1\/disputes\/([^/]+)(\/close)?$/.exec(path);
+  if (dispute?.[1] !== undefined) {
+    const status =
+      method === 'GET' ? 'needs_response' : dispute[2] === undefined ? 'under_review' : 'lost';
+    return disputeOf(dispute[1], status);
+  }
+  if (path === '/v1/customers') {
+    const reference = formOf(request)['metadata[reference]'];
+    return {
+      status: 200,
+      body: {
+        id: `cus_${String(count)}`,
+        object: 'customer',
+        metadata: reference === undefined ? {} : { reference },
+      },
+    };
+  }
+  const customer = /^\/v1\/customers\/([^/]+)(\/payment_methods)?$/.exec(path);
+  if (customer?.[1] !== undefined) {
+    return customer[2] === undefined
+      ? { status: 200, body: { id: customer[1], object: 'customer', deleted: true } }
+      : {
+          status: 200,
+          body: { object: 'list', has_more: false, data: [methodOf('pm_card_visa', customer[1])] },
+        };
+  }
+  const saved = /^\/v1\/payment_methods\/([^/]+)\/(attach|detach)$/.exec(path);
+  if (saved?.[1] !== undefined) {
+    return {
+      status: 200,
+      body: methodOf(
+        saved[1],
+        saved[2] === 'attach' ? (formOf(request)['customer'] ?? null) : null,
+      ),
+    };
+  }
+  return undefined;
+}
+
 /** How the fake answers every request: by the path. */
 export function answerOf(request: TestHttpRequest, count: number): TestHttpReply {
   const { path } = request;
+  const saved = savedOf(request, count);
+  if (saved !== undefined) {
+    return saved;
+  }
   if (path === '/v1/checkout/sessions') {
     return sessionOf(count);
   }
@@ -132,6 +213,26 @@ export const SUCCEEDED = {
       currency: 'eur',
       status: 'succeeded',
       metadata: { reference: 'R-1001' },
+    },
+  },
+};
+
+/** An event of a dispute that was opened. */
+export const DISPUTED = {
+  id: 'evt_2',
+  object: 'event',
+  type: 'charge.dispute.created',
+  created: 1_700_000_100,
+  data: {
+    object: {
+      id: 'dp_1',
+      object: 'dispute',
+      amount: 1050,
+      currency: 'eur',
+      charge: 'ch_1',
+      payment_intent: 'pi_1',
+      reason: 'fraudulent',
+      status: 'needs_response',
     },
   },
 };

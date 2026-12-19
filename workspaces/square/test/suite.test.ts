@@ -1,7 +1,7 @@
 import { PaymentSquare } from '@leyyo/payment-square';
 import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment-testing';
 import { attachFetch, useFakeApi, type FakeAnswer } from './fake-api.ts';
-import { answerOf, errorOf, KEYS, notificationOf, UPDATED } from './square-api.ts';
+import { answerOf, DISPUTED, errorOf, KEYS, notificationOf, UPDATED } from './square-api.ts';
 
 /** Square's answer for each failure the suite asks for. */
 const FAILURES: Readonly<Record<PaymentSuiteFailure, FakeAnswer>> = {
@@ -30,13 +30,18 @@ paymentSuite(1, async () => {
     // The source id of Square's sandbox for a card that is accepted.
     paymentMethod: 'cnon:card-nonce-ok',
     paymentId: 'P1',
-    // Payments and payment links keep no metadata; a link has no cancel page, expiry or locale.
-    refuses: ['metadata', 'cancel-url', 'expires-at', 'locale'],
+    // A link has no cancel page, expiry or locale.
+    refuses: ['cancel-url', 'expires-at', 'locale'],
+    // A payment keeps no metadata; the order of a payment link does.
+    createRefuses: ['metadata'],
     failNext: (failure) => {
       api.next.push(FAILURES[failure]);
       return true;
     },
     calls: () => api.requests().length,
     notification: () => notificationOf(UPDATED),
+    // A dispute of the fake; Square takes both answers. The sandbox token saves as a card too.
+    disputeId: 'D1',
+    disputeNotification: () => notificationOf(DISPUTED),
   };
 });

@@ -131,6 +131,53 @@ describe('features', () => {
     assert.equal(e.params['field'], 'capture');
   });
 
+  test('[payment-t387] disputes, customers and saved methods are refused by a driver without them; their changes have an unknown outcome', async () => {
+    const payment = await opened();
+    const lacking: readonly (readonly [string, () => Promise<unknown>])[] = [
+      ['get-dispute', () => payment.getDispute('dp-1')],
+      ['answer-dispute', () => payment.answerDispute({ disputeId: 'dp-1', action: 'accept' })],
+      ['saved-customers', () => payment.saveCustomer({ customer: { id: 'C-1' } })],
+      ['saved-customers', () => payment.deleteCustomer('cus-1')],
+      ['saved-methods', () => payment.saveMethod({ paymentMethod: 'tok-1' })],
+      ['saved-methods', () => payment.listMethods('cus-1')],
+      ['saved-methods', () => payment.deleteMethod({ methodId: 'pm-1' })],
+    ];
+    for (const [feature, run] of lacking) {
+      const e = await testTool.rejectionOf(run());
+      assert.ok(e instanceof PaymentUnsupportedError, `${feature}: ${String(e)}`);
+      assert.equal(e.params['op'], feature);
+    }
+    // A provider's customer id means nothing to a driver that keeps no customers.
+    const e = await testTool.rejectionOf(payment.create({ ...ORDER, customerId: 'cus-1' }));
+    assert.ok(e instanceof PaymentInvalidError);
+    assert.equal(e.params['field'], 'customer-id');
+    assert.equal(payment.native.wires.length, 0);
+    const failed = fakeLibraryError({ status: 503 });
+    for (const op of [
+      'answer-dispute',
+      'save-customer',
+      'delete-customer',
+      'save-method',
+      'delete-method',
+    ]) {
+      assert.ok(payment.mapError(failed, op) instanceof PaymentOutcomeUnknownError, op);
+    }
+    for (const op of ['get-dispute', 'list-methods']) {
+      assert.ok(payment.mapError(failed, op) instanceof PaymentUnavailableError, op);
+    }
+    // The deletes carry no key: they are safe to repeat by themselves.
+    testMatch.same(payment.idempotentOperations, [
+      'create',
+      'checkout',
+      'capture',
+      'cancel',
+      'refund',
+      'answer-dispute',
+      'save-customer',
+      'save-method',
+    ]);
+  });
+
   test('[payment-t88] a feature listed without its method is a developer error', async () => {
     const payment = await opened();
     assert.equal(

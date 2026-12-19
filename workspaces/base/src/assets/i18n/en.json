@@ -25,7 +25,22 @@
     "cancel": "Cancel",
     "refund": "Refund",
     "partial-refund": "Partial refund",
-    "verify": "Verify notifications"
+    "verify": "Verify notifications",
+    "get-dispute": "Read a dispute",
+    "answer-dispute": "Answer a dispute",
+    "saved-customers": "Customers kept at the provider",
+    "saved-methods": "Saved payment methods"
+  },
+  "leyyo.payment.PaymentDisputeStatus": {
+    "inquiry": "Inquiry",
+    "needs-response": "Needs a response",
+    "under-review": "Under review",
+    "won": "Won",
+    "lost": "Lost"
+  },
+  "leyyo.payment.PaymentDisputeAction": {
+    "accept": "Accept",
+    "contest": "Contest"
   },
   "leyyo.payment.PaymentConnectionScope": {
     "process": "One client for the process",

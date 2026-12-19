@@ -17,6 +17,7 @@ import {
   type Payment,
   type PaymentAmount,
   type PaymentErrorClass,
+  type PaymentEvent,
   type PaymentFeature,
   type PaymentHook,
   type PaymentRefund,
@@ -26,6 +27,7 @@ import {
   type WireCancel,
   type WireCapture,
   type WireCreate,
+  type WireNotification,
   type WireRefund,
   type PaymentTransport,
 } from '@leyyo/payment';
@@ -42,6 +44,7 @@ import {
   type PaymentAmazonpayOptions,
 } from './config/amazonpay.config.ts';
 import { paymentAmazonpaySigner } from './amazonpay-signer.ts';
+import { AmazonpaySns, type AmazonpaySnsMessage } from './amazonpay-sns.ts';
 
 /** The setup of `PaymentAmazonpay`: `.configure(...)`, `.attach()`. */
 export class PaymentAmazonpaySetup extends PaymentSetup<
@@ -57,6 +60,8 @@ export interface PaymentAmazonpayNative {
   readonly prefix: string;
   /** The private key, parsed once. */
   readonly privateKey: KeyObject;
+  /** The verifier of the SNS messages of the notifications, with its cache of certificates. */
+  readonly sns: AmazonpaySns;
 }
 
 /** An amount of Amazon Pay: decimal text and a currency. */
@@ -96,6 +101,14 @@ interface AmazonRefund {
   readonly chargeId?: string;
   readonly refundAmount?: AmazonPrice | null;
   readonly statusDetails?: AmazonStatus | null;
+}
+
+/** The message of an instant payment notification, inside the SNS message. */
+interface AmazonNotification {
+  readonly ObjectType?: string;
+  readonly ObjectId?: string;
+  readonly NotificationType?: string;
+  readonly NotificationId?: string;
 }
 
 /** The body of Amazon Pay's errors. */
@@ -157,6 +170,7 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
     'cancel',
     'refund',
     'partial-refund',
+    'verify',
   ];
 
   /** The setup of an Amazon Pay connection; `main` without a name. */
@@ -191,7 +205,9 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
    * address given in the options; the default one is the provider's `https` address.
    */
   protected override transportOf(options: PaymentAmazonpayOptions): readonly PaymentTransport[] {
-    return options.baseUrl === undefined ? [] : [{ address: options.baseUrl }];
+    return [options.baseUrl, options.snsBaseUrl]
+      .filter((address) => address !== undefined)
+      .map((address) => ({ address }));
   }
 
   /**
@@ -201,7 +217,8 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
    * `leyyo.payment.amazonpay.wrong-environment`.
    */
   protected open(): Promise<PaymentAmazonpayNative> {
-    const { publicKeyId, privateKey, region, isSandbox, baseUrl, callTimeoutMs } = this.resolved();
+    const { publicKeyId, privateKey, region, isSandbox, baseUrl, snsBaseUrl, callTimeoutMs } =
+      this.resolved();
     if (publicKeyId === '' || privateKey === '') {
       throw new DeveloperError(
         'leyyo.payment.amazonpay.missing-credentials',
@@ -233,9 +250,31 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
     const base = (baseUrl ?? `https://${regionHost}`).replace(/\/+$/, '');
     const host = new URL(base).host;
     const timeoutMs = callTimeoutMs ?? PAYMENT_CALL_TIMEOUT_MS;
+    // SNS is fetched without a signature, one client per origin (an SNS host, or `snsBaseUrl`).
+    const snsClients = new Map<string, HttpClient>();
+    const fetchText = async (url: URL): Promise<string> => {
+      let client = snsClients.get(url.origin);
+      if (client === undefined) {
+        client = new HttpClient({
+          ...this.insecureOption(),
+          name: 'amazonpay-sns',
+          baseUrl: url.origin,
+          shouldSendCorrelationId: false,
+          shouldPropagate: false,
+          ...(timeoutMs === 0 ? {} : { timeoutMs }),
+        });
+        snsClients.set(url.origin, client);
+      }
+      const { body } = await client.get(url.pathname, {
+        query: Object.fromEntries(url.searchParams),
+        retry: false,
+      });
+      return typeof body === 'string' ? body : Buffer.from(body as Uint8Array).toString('utf8');
+    };
     return Promise.resolve({
       prefix,
       privateKey: key,
+      sns: new AmazonpaySns(fetchText, snsBaseUrl),
       client: new HttpClient({
         ...this.insecureOption(),
         name: 'amazonpay',
@@ -442,6 +481,53 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
     };
   }
 
+  /**
+   * Verifies an instant payment notification: Amazon Pay sends them through Amazon SNS, so the
+   * body is an SNS message, checked by its signature and the certificate of its `SigningCertURL`
+   * (an SNS host only, cached), and by its topic when `snsTopicArns` is given. A subscription
+   * confirmation is answered by fetching its `SubscribeURL`. A notification names an object of
+   * Amazon Pay (`ObjectType`, `ObjectId`); the event is built from the object read from Amazon
+   * Pay's API (`get` of a charge or a Checkout Session, the refund), never from the message, so a
+   * notification only says that something changed.
+   */
+  protected override async verifyNotification(
+    native: PaymentAmazonpayNative,
+    wire: WireNotification,
+  ): Promise<readonly PaymentEvent[]> {
+    const parsed = native.sns.parse(wire.text);
+    if (typeof parsed === 'string') {
+      this.unverified(parsed);
+    }
+    // SNS names the type in a header too; a body posted without it did not come from SNS.
+    if (wire.headers['x-amz-sns-message-type'] !== parsed.Type) {
+      this.unverified('message-type');
+    }
+    const { snsTopicArns, callTimeoutMs } = this.resolved();
+    const topics = (snsTopicArns ?? '')
+      .split(',')
+      .map((t) => t.trim())
+      .filter((t) => t !== '');
+    if (topics.length > 0 && !topics.includes(parsed.TopicArn)) {
+      this.unverified('topic');
+    }
+    const refused = await native.sns.check(parsed);
+    if (refused !== undefined) {
+      this.unverified(refused);
+    }
+    if (parsed.Type === 'SubscriptionConfirmation') {
+      if (!(await native.sns.confirm(parsed))) {
+        this.unverified('subscribe-url');
+      }
+      return [{ id: parsed.MessageId, type: parsed.Type }];
+    }
+    if (parsed.Type !== 'Notification') {
+      return [{ id: parsed.MessageId, type: parsed.Type }];
+    }
+    const timeoutMs = callTimeoutMs ?? PAYMENT_CALL_TIMEOUT_MS;
+    const signal = timeoutMs === 0 ? new AbortController().signal : AbortSignal.timeout(timeoutMs);
+    return [await this._eventOf(native, parsed, signal)];
+  }
+
   protected override errorReasonOf(e: unknown): string | undefined {
     if (!(e instanceof BaseError)) {
       return undefined;
@@ -498,6 +584,50 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
       throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: path });
     }
     return answer;
+  }
+
+  /**
+   * The event of an SNS notification of Amazon Pay, from the object it names, read from the API.
+   * @throws {PaymentSignatureError} `payload` for a message that names no object.
+   */
+  private async _eventOf(
+    native: PaymentAmazonpayNative,
+    message: AmazonpaySnsMessage,
+    signal: AbortSignal,
+  ): Promise<PaymentEvent> {
+    let ipn: AmazonNotification;
+    try {
+      ipn = JSON.parse(message.Message) as AmazonNotification;
+    } catch {
+      this.unverified('payload');
+    }
+    const { ObjectType: kind, ObjectId: id } = ipn;
+    if (typeof kind !== 'string' || typeof id !== 'string') {
+      this.unverified('payload');
+    }
+    const type = `${kind}.${ipn.NotificationType ?? 'STATE_CHANGE'}`;
+    const base = { id: ipn.NotificationId ?? message.MessageId, type };
+    if (kind === 'CHARGE' || kind === 'CHECKOUT_SESSION') {
+      const payment = await this.readPayment(native, id, signal);
+      return {
+        ...base,
+        paymentId: payment.id,
+        status: payment.status,
+        amount: payment.amount,
+        ...(payment.reference === undefined ? {} : { reference: payment.reference }),
+      };
+    }
+    if (kind === 'REFUND') {
+      const refund = await this._call<AmazonRefund>(native, 'GET', `refunds/${id}`, signal);
+      const amount = this._moneyOf(refund.refundAmount);
+      return {
+        ...base,
+        refundId: refund.refundId ?? id,
+        ...(refund.chargeId === undefined ? {} : { paymentId: refund.chargeId }),
+        ...(amount === undefined ? {} : { amount }),
+      };
+    }
+    return base;
   }
 
   /** A Checkout Session. */

@@ -17,8 +17,11 @@ export type {
   Payment,
   PaymentAction,
   PaymentCheckout,
+  PaymentDispute,
   PaymentEvent,
   PaymentRefund,
+  PaymentSavedCustomer,
+  PaymentSavedMethod,
 } from './answer.ts';
 export type {
   PaymentAddress,
@@ -28,8 +31,12 @@ export type {
   PaymentCheckoutRequest,
   PaymentCreateRequest,
   PaymentCustomer,
+  PaymentCustomerSaveRequest,
+  PaymentDisputeAnswerRequest,
   PaymentIdempotent,
   PaymentItem,
+  PaymentMethodDeleteRequest,
+  PaymentMethodSaveRequest,
   PaymentNotification,
   PaymentNotificationAnswer,
   PaymentOrder,
@@ -39,7 +46,11 @@ export type {
   WireCapture,
   WireCheckout,
   WireCreate,
+  WireCustomerSave,
+  WireDisputeAnswer,
   WireItem,
+  WireMethodDelete,
+  WireMethodSave,
   WireNotification,
   WireOrder,
   WireRefund,
@@ -64,6 +75,10 @@ export type { PaymentCaptureMode } from './payment-capture-mode.ts';
 export { PaymentCaptureModeItems } from './payment-capture-mode.ts';
 export type { PaymentConnectionScope } from './payment-connection-scope.ts';
 export { PaymentConnectionScopeItems } from './payment-connection-scope.ts';
+export type { PaymentDisputeAction } from './payment-dispute-action.ts';
+export { PaymentDisputeActionItems } from './payment-dispute-action.ts';
+export type { PaymentDisputeStatus } from './payment-dispute-status.ts';
+export { PaymentDisputeStatusItems } from './payment-dispute-status.ts';
 export type { PaymentFeature } from './payment-feature.ts';
 export { PaymentFeatureItems } from './payment-feature.ts';
 export type { PaymentRefundStatus } from './payment-refund-status.ts';

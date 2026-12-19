@@ -36,5 +36,11 @@ paymentSuite(1, async () => {
     },
     calls: () => api.requests().length,
     notification: () => notificationOf(COMPLETED),
+    disputeNotification: () =>
+      notificationOf({
+        event_id: 'evt_3',
+        event_type: 'adjustment.created',
+        data: { id: 'adj_2', action: 'chargeback', transaction_id: 'txn_1' },
+      }),
   };
 });

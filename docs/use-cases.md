@@ -204,7 +204,7 @@ call.
 
 **payment-u38** payment-t47, payment-t134, payment-t234, payment-t186, payment-t176
 
-**payment-e283** payment-t147, payment-t212, payment-t259
+**payment-e283** payment-t350, payment-t212, payment-t259
 
 **payment-d284** payment-t214
 
@@ -365,3 +365,173 @@ refused at attach, or at start when the options come from a config, never ignore
 **payment-e316** payment-t314 — A driver that lists `request` in its `connectionScopes` runs per
 request: a connection of that scope never opens at start (its driver's default eagerness is
 ignored), and `eager: true` or `PAYMENT_EAGER=true` with it is refused.
+
+## Webhooks of Braintree and Amazon Pay verified by the connection (2026-12-18)
+
+**Situation.** A rental takes PayPal and cards through Braintree in the US and Amazon Pay in
+Germany. Braintree posts its webhooks as a form with a base64 XML payload signed by the API key
+pair; Amazon Pay sends its notifications through Amazon SNS, signed by AWS with a certificate the
+message points to. Until now the application could only poll `get`.
+
+**In NestJS.** The Braintree SDK and its XML parser for one, an SNS message validator package and
+an Amazon Pay SDK for the other, each wired into a controller by hand; nothing stops an SNS
+message of somebody else's topic, and the event is trusted as it came.
+
+**What Leyyo offers.** `verify` of both drivers, the same call as Stripe's: Braintree's signature
+is checked offline with the connection's key pair and its XML read without a parser; Amazon Pay's
+SNS message is checked against a certificate of an SNS host only (cached), its topic against
+`snsTopicArns`, a subscription confirmed by itself, and the event built from the charge or the
+refund read from Amazon Pay's API, never from the message.
+
+```ts
+PaymentAmazonpay.configure(PAYMENT_AMAZONPAY_CONFIG); // PAYMENT_AMAZONPAY_SNS_TOPIC_ARNS=arn:aws:sns:...
+
+@PaymentWebhook('main')
+async onAmazonPay(events: readonly PaymentEvent[]): Promise<void> {
+  for (const event of events) await this.rentals.settle(event.paymentId, event.status);
+}
+```
+
+**What it brings.**
+
+- One webhook route per provider, whatever the provider's format (JSON, a form of XML, SNS).
+- A forged or foreign message never reaches the application: a certificate off SNS, another
+  topic or a changed field is `PaymentSignatureError`.
+- The amount and the status of an Amazon Pay event are Amazon Pay's own, read after the check.
+
+**payment-u375** payment-t352, payment-t353, payment-t356, payment-t357, payment-t358
+
+## The provider's own digits, baskets and partial captures (2026-12-18)
+
+**Situation.** The rental also sells in Chile and Kuwait through Checkout.com, refunds a basket of
+a bike and a helmet in part through iyzico, and captures less than it authorized on Square when a
+rider returns a bike early.
+
+**In NestJS.** Each SDK takes the provider's own minor units, so CLP must be multiplied by 100 for
+Checkout.com by the application; iyzico refunds per item, so the application spreads the amount
+itself; Square needs an `UpdatePayment` before `complete`, also written by hand.
+
+**What Leyyo offers.** Amounts stay in ISO 4217 minor units; the Checkout.com driver rescales to
+its digits (CLP times 100, three-decimal amounts ending in 0, nine digits at most) and back. The
+iyzico driver plans a refund of a basket over its items before any call and refunds each item;
+a failure after an item went through says which ones did. Square's `capture` with an amount
+lowers the payment first, then completes it.
+
+```ts
+await checkoutcom.create({ amount: { value: 15000, currency: 'CLP' }, reference, paymentMethod });
+await iyzico.refund({ paymentId, amount: { value: 700, currency: 'TRY' } }); // item by item
+await square.capture({ paymentId, amount: { value: 800, currency: 'EUR' } }); // UpdatePayment, complete
+```
+
+**What it brings.**
+
+- The same amount means the same money with every provider.
+- A partial refund of a basket is one call, and its failure halfway is never silent.
+
+**payment-u376** payment-t354, payment-t350, payment-t351, payment-t348
+
+## What the provider keeps of an order (2026-12-18)
+
+**Situation.** Klarna through Mollie needs the order lines; Paddle sells a day pass from its
+catalog to a known Paddle customer; the rental keeps a rental id on Square's payment link; a
+refund's reason should show up in Checkout.com's dashboard.
+
+**In NestJS.** Every SDK has its own shape for lines, customers and metadata, mapped by hand per
+provider.
+
+**What Leyyo offers.** The order's `items`, `customer` and `metadata` go where each provider keeps
+them: Mollie's `lines`, Paddle's `price_id` (`pri_`) and `customer_id` (`ctm_`) with a pinned
+`Paddle-Version`, the metadata of a Square link's order (refused beyond Square's 10 entries), a
+Checkout.com refund's reason in its metadata.
+
+**What it brings.**
+
+- Pay-later methods that need lines work through Mollie without extra code.
+- What cannot be kept is refused before the call, never dropped in silence.
+
+**payment-u377** payment-t345, payment-t346, payment-t347, payment-t349, payment-t355
+
+## Canceling and reversing where the provider answers later (2026-12-19)
+
+**Situation.** A rider cancels a rental paid through Adyen before the bike is handed over; the
+operator does not know whether the nightly capture ran already.
+
+**In NestJS.** Adyen's SDK answers `received` to a cancel or a reversal, without the payment; the
+application writes its own "pending" record and waits for the webhook.
+
+**What Leyyo offers.** `cancel` voids an authorization and `refund` without an amount reverses
+the whole payment, whichever state it is in; both answer `pending` without an amount, since Adyen
+tells none, and the notification names the end (`canceled`, or the refund).
+
+```ts
+await adyen.cancel({ paymentId }); // POST /payments/{id}/cancels
+await adyen.refund({ paymentId }); // POST /payments/{id}/reversals: refunds or cancels
+```
+
+**What it brings.**
+
+- `cancel` never gives back money that was taken; a reversal does what the payment's state needs.
+- No made-up amount in an answer the provider gave without one.
+
+**payment-u448** payment-t384, payment-t385
+
+## A chargeback arrives (2026-12-19)
+
+**Situation.** A customer tells the bank that a rental was never made. The provider takes the
+money back and gives the merchant some days to answer.
+
+**In NestJS.** Every provider has its own event names, statuses and evidence API; the application
+maps `needs_response`, `EVIDENCE_REQUIRED`, `evidence_required` and `OPEN` by hand, and a dispute
+event read as a payment event marks a paid order as something else.
+
+**What Leyyo offers.** A verified notification of a dispute has `disputeId` and `disputeStatus`
+and leaves the payment's `status` alone. `getDispute` answers the amount, the reason code and
+`respondBy`; `answerDispute` accepts it or contests it with a text. What a provider cannot take
+(a text above its limit, a contest that needs documents) is refused before the call.
+
+```ts
+const dispute = await payment.getDispute(event.disputeId);
+await payment.answerDispute({ disputeId: dispute.id, action: 'contest', evidence });
+```
+
+**What it brings.**
+
+- One status list for Stripe, Checkout.com, Square, Braintree, PayPal, Razorpay, Adyen and Paddle.
+- An order is never marked unpaid because a dispute was opened.
+- The deadline is in the answer, so a job can warn before it passes.
+
+**payment-u449** payment-t378, payment-t379, payment-t380, payment-t388, payment-t390,
+payment-t391, payment-t392, payment-t386, payment-t404, payment-t405, payment-t406, payment-t407,
+payment-t410, payment-t411, payment-t412, payment-t416, payment-t417, payment-t418, payment-t419,
+payment-t424, payment-t425, payment-t426, payment-t427, payment-t432, payment-t433, payment-t434,
+payment-t444
+
+## Paying again with a saved card (2026-12-19)
+
+**Situation.** A regular rider wants to pay the next rental with one tap, without typing the card
+again; on request the account and its cards must be erased.
+
+**In NestJS.** The application calls each SDK's customer and vault API, and it is easy to log or
+store more of a card than it may.
+
+**What Leyyo offers.** `saveCustomer` keeps the customer at the provider, `saveMethod` saves the
+method of a token made in the browser, `create` pays with the saved method's id, `listMethods`
+shows the brand and the last four digits only, `deleteCustomer` erases the customer and its
+methods. No card number ever reaches the platform.
+
+```ts
+const customer = await payment.saveCustomer({ customer: { id: rider.id, email: rider.email } });
+const card = await payment.saveMethod({ customerId: customer.id, paymentMethod: token });
+await payment.create({ amount, reference, customerId: customer.id, paymentMethod: card.id });
+```
+
+**What it brings.**
+
+- One flow for Stripe, Square and Braintree; PayPal's vault and Mollie's mandates fit the same calls.
+- The application stays in PCI DSS SAQ A while offering one-tap payments.
+- Erasing a customer is one call, also where the provider keeps the cards otherwise.
+
+**payment-u450** payment-t381, payment-t382, payment-t383, payment-t387, payment-t389,
+payment-t393, payment-t394, payment-t395, payment-t420, payment-t421, payment-t422, payment-t423,
+payment-t428, payment-t429, payment-t430, payment-t431, payment-t435, payment-t436, payment-t437,
+payment-t438, payment-t440, payment-t441, payment-t442

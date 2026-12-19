@@ -1,7 +1,15 @@
 import { PaymentCheckoutcom } from '@leyyo/payment-checkoutcom';
 import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment-testing';
 import { attachFetch, useFakeApi, type FakeAnswer } from './fake-api.ts';
-import { answerOf, CAPTURED, CUSTOMER, errorOf, KEYS, notificationOf } from './checkoutcom-api.ts';
+import {
+  answerOf,
+  CAPTURED,
+  CUSTOMER,
+  DISPUTED,
+  errorOf,
+  KEYS,
+  notificationOf,
+} from './checkoutcom-api.ts';
 
 /** Checkout.com's answer for each failure the suite asks for. */
 const FAILURES: Readonly<Record<PaymentSuiteFailure, FakeAnswer>> = {
@@ -39,5 +47,8 @@ paymentSuite(1, async () => {
     },
     calls: () => api.requests().length,
     notification: () => notificationOf(CAPTURED),
+    // A dispute the fake asks evidence for; text evidence is enough to contest it.
+    disputeId: 'dsp_1',
+    disputeNotification: () => notificationOf(DISPUTED),
   };
 });

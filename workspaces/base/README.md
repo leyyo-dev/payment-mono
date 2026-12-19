@@ -66,6 +66,10 @@ class OrderPayments {
 | `cancel({ paymentId })`                               | voids a payment whose money was not taken                                    | `cancel`                     |
 | `refund({ paymentId, amount?, reason?, reference? })` | gives money back, all that is left or a part; several times                  | `refund`, `partial-refund`   |
 | `verify({ headers, body })`                           | verifies a notification (webhook) and maps it into `PaymentEvent`s           | `verify`                     |
+| `getDispute(disputeId)`                               | reads a dispute (a chargeback, a claim, an inquiry)                          | `get-dispute`                |
+| `answerDispute({ disputeId, action, evidence? })`     | accepts a dispute, or contests it with a text of evidence                    | `answer-dispute`             |
+| `saveCustomer({ customer })`, `deleteCustomer(id)`    | keeps a customer at the provider, the owner of saved methods; deletes it     | `saved-customers`            |
+| `saveMethod`, `listMethods`, `deleteMethod`           | saves a payment method from the provider's token, lists and forgets them     | `saved-methods`              |
 
 `payment.features` lists what the driver can do and `payment.supports(feature)` asks it; an
 operation outside them fails with `PaymentUnsupportedError` (501) before any call. A manual
@@ -78,6 +82,50 @@ page (`checkout`) or with a token the provider's browser component made (`create
 the kind of the method where a provider wants it beside the token, Mercado Pago's `visa`). The
 platform stays in
 the scope of PCI DSS SAQ A.
+
+## Disputes
+
+A dispute comes with a notification: its `PaymentEvent` has `disputeId` and `disputeStatus`
+(`PaymentDisputeStatus`: `inquiry`, `needs-response`, `under-review`, `won`, `lost`), the
+`paymentId` and the disputed `amount` when the provider tells them, and never `status`: a dispute
+does not change where the payment stands. `getDispute(disputeId)` answers a `PaymentDispute` (the
+status, the provider's own in `providerStatus`, the amount, the provider's reason code in
+`reason`, `respondBy` while it waits for an answer). `answerDispute` takes `action: 'accept'`
+(the money goes back, the dispute is lost) or `'contest'` with `evidence`, a text of 1 to 5000
+characters (a provider with a lower limit refuses a longer one, `evidence`); `contest` without
+evidence and `accept` with it are refused before the call. An answer cannot be taken back. Files
+of evidence go through the provider's API with `native` before it. A driver whose provider takes
+no text-only contest refuses `contest` (`action`).
+
+```ts
+for (const event of await payment.verify(notification)) {
+  if (event.disputeStatus === 'needs-response' && event.disputeId !== undefined) {
+    const dispute = await payment.getDispute(event.disputeId);
+    await payment.answerDispute({ disputeId: dispute.id, action: 'contest', evidence });
+  }
+}
+```
+
+## Saved customers and methods
+
+`saveCustomer({ customer })` keeps a customer at the provider (its `id`, the application's own,
+as the provider's reference where it has a field) and answers the provider's id of it;
+`deleteCustomer(id)` deletes it with its saved methods. `saveMethod({ customerId, paymentMethod })`
+saves the method of a token the provider's browser component made and answers a
+`PaymentSavedMethod`: its `id`, its `kind` and, of a card, the `brand`, `last4`, `expiryMonth` and
+`expiryYear` only. `listMethods(customerId)` lists them, `deleteMethod({ methodId, customerId? })`
+forgets one. To pay again, `create` takes the saved method's `id` as `paymentMethod` and the
+provider's customer id as `customerId`:
+
+```ts
+const customer = await payment.saveCustomer({ customer: { id: user.id, email: user.email } });
+const card = await payment.saveMethod({ customerId: customer.id, paymentMethod: tokenOfBrowser });
+await payment.create({ amount, reference, customerId: customer.id, paymentMethod: card.id });
+```
+
+A driver with `saved-customers` needs the `customerId` of `saveMethod` (`customer-id`); one
+without it (PayPal) refuses `customerId` on `create`. The customer must have agreed to the saving;
+the platform still never sees a card number.
 
 ## Requests
 
@@ -125,13 +173,15 @@ rescaled by its driver, and an amount that does not fit is refused (`amount`).
 
 ## Idempotency
 
-Every operation that changes something (`create`, `checkout`, `capture`, `cancel`, `refund`)
+Every operation that changes something (`create`, `checkout`, `capture`, `cancel`, `refund`,
+`answerDispute`, `saveCustomer`, `saveMethod`; the deletes are safe to repeat by themselves)
 carries an idempotency key: the given `idempotencyKey`, else a new UUID. The driver sends it the
 way its provider takes it (`Idempotency-Key`, `PayPal-Request-Id`, `X-Idempotency-Key`,
 `idempotency_key` in the body); each README says how, and which providers have none.
 
-`idempotentOperations` of a connection lists the operations whose key its provider takes: all five
-by default, none for Paddle, PayTR and iyzico, refunds only for Razorpay and WeChat Pay. Only the
+`idempotentOperations` of a connection lists the operations whose key its provider takes: all of
+them by default (Checkout.com, PayPal and Braintree take none for an answer to a dispute, Braintree
+none for a customer or a saved method), none for Paddle, PayTR and iyzico, refunds only for Razorpay and WeChat Pay. Only the
 error of such an operation carries its key in `params.idempotencyKey` (payment-t295, payment-t297): after a
 `PaymentTimeoutError` or a `PaymentOutcomeUnknownError` the provider may have done the work, so
 read the payment with `get`, and repeat the call with that key, never with a new one. An error
@@ -148,7 +198,7 @@ the provider's signature (an HMAC compared in constant time with `webhookHmac.is
 timestamp within `webhookToleranceMs`, 5 minutes by default), or asks the provider where it signs
 nothing (Mollie's classic webhooks, PayPal's verification API). Nothing of a notification is
 trusted before that. A `PaymentEvent` has the `type` of the provider, the ids it carries
-(`paymentId`, `refundId`, `checkoutId`), and the `status`, `amount` and `reference` when the
+(`paymentId`, `refundId`, `checkoutId`, `disputeId` with `disputeStatus`), and the `status`, `amount` and `reference` when the
 notification tells them; read the payment with `get` for the rest. Events may come twice: drop
 one whose `id` was seen.
 
@@ -162,7 +212,9 @@ to the handler (`ctx.get(PAYMENT_EVENTS)`). A provider that takes one answer onl
 `PaymentStatus`: `requires-action`, `pending`, `authorized`, `succeeded`, `canceled`, `expired`,
 `failed`, `refunded`, `partially-refunded`. `PaymentRefundStatus`: `pending`, `succeeded`,
 `failed`, `canceled`. A payment in `requires-action` has an `action`: `redirect` to its `url`, or
-`client` with a `token` for the provider's component. Every driver maps its provider's statuses
+`client` with a `token` for the provider's component. `Payment.amount` and `PaymentRefund.amount`
+are missing only in the answer of a change the provider takes without telling the payment (Adyen's
+`cancel` and its refund of a whole payment, answered `received`); every read has them. Every driver maps its provider's statuses
 (its README has the table) and keeps the original in `providerStatus`.
 
 ## Options
@@ -338,8 +390,10 @@ wait until `complete(id)`; captures, cancels and refunds follow the state and th
 the same idempotency key answers the first result and fails with `PaymentConflictError` for
 another request; `notificationOf(id)` makes a signed notification; `failNext(e)` and `failOpen(e)`
 make failures, and `$testDrop(e)` (only for tests) cuts the open connection from its provider
-until it is given `undefined`. It reads no environment variable and is for tests, not for a running application.
+until it is given `undefined`. `dispute(paymentId)` opens a dispute, `disputeNotificationOf(id)`
+signs its notification and `resolveDispute(id, 'won' | 'lost')` ends it; customers and saved
+methods are kept in memory, and a saved method pays only for its own customer. It reads no environment variable and is for tests, not for a running application.
 
 `paymentSuite(file, factory)` is the behaviour every driver passes against a fake of its provider
-(`refuses`, `failNext`, `calls`, `notification`, `tampered`, `reference`, `explicitAmounts` of the
-target); `PaymentMemory` passes it too.
+(`refuses`, `failNext`, `calls`, `notification`, `tampered`, `reference`, `explicitAmounts`,
+`disputeId`, `disputeActions`, `disputeNotification`, `methodToken`, `methodOwner` of the target); `PaymentMemory` passes it too.

@@ -230,7 +230,7 @@ describe('status and refunds', () => {
     assert.equal(status?.path, '/odeme/durum-sorgu');
     assert.ok(request !== undefined);
     testMatch.like(formOf(request), { return_amount: '8.00', reference_no: 'order1001refund' });
-    assert.equal(refund.amount.value, 800);
+    assert.equal(refund.amount?.value, 800);
     api.next.push(statusOf(['10.50']));
     await assert.rejects(payment.refund({ paymentId: 'R1001' }), PaymentRejectedError);
   });

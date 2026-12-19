@@ -4,5 +4,6 @@ export {
   PaymentMemory,
   PaymentMemorySetup,
   type PaymentMemoryOptions,
+  type PaymentMemoryPayment,
   type PaymentMemoryRecord,
 } from './memory.ts';

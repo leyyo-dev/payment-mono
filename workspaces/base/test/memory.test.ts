@@ -23,10 +23,13 @@ paymentSuite(4, async () => {
   const payment = PaymentMemory.create('suite').configure({}).attach();
   await payment.connect();
   const made = await payment.create({ ...ORDER, paymentMethod: 'memory-card' });
+  const dispute = payment.dispute(made.id);
   return {
     payment,
     paymentMethod: 'memory-card',
     notification: () => payment.notificationOf(made.id),
+    disputeId: dispute.id,
+    disputeNotification: () => payment.disputeNotificationOf(dispute.id),
   };
 });
 
@@ -157,5 +160,94 @@ describe('memory', () => {
     const forged = String(valid.body).replace('authorized', 'succeeded');
     await assert.rejects(payment.verify({ ...valid, body: forged }), PaymentSignatureError);
     await assert.rejects(payment.verify({ headers: {}, body: '' }), PaymentInvalidError);
+  });
+
+  test('[payment-t388] a dispute is opened, told by a notification, answered once and ended', async () => {
+    const payment = await opened();
+    const waiting = await payment.create(ORDER);
+    assert.throws(() => payment.dispute(waiting.id), PaymentRejectedError);
+    const made = await payment.create({ ...ORDER, paymentMethod: 'memory-card' });
+    const part = { value: 500, currency: 'EUR' };
+    const dispute = payment.dispute(made.id, part);
+    testMatch.like(dispute, { paymentId: made.id, status: 'needs-response', amount: part });
+    assert.ok(dispute.respondBy !== undefined && dispute.respondBy.getTime() > Date.now());
+    const [event] = await payment.verify(payment.disputeNotificationOf(dispute.id));
+    testMatch.like(event, {
+      type: 'dispute.needs-response',
+      disputeId: dispute.id,
+      disputeStatus: 'needs-response',
+      paymentId: made.id,
+      amount: part,
+    });
+    assert.equal(event?.status, undefined);
+    const answer = {
+      disputeId: dispute.id,
+      action: 'contest',
+      evidence: 'The bike was handed over on the day.',
+      idempotencyKey: 'dispute-answer-1',
+    } as const;
+    const contested = await payment.answerDispute(answer);
+    testMatch.like(contested, { status: 'under-review' });
+    assert.equal(contested.respondBy, undefined);
+    // The same key answers the first result again; another answer is refused.
+    testMatch.same(await payment.answerDispute(answer), contested);
+    const again = await testTool.rejectionOf(
+      payment.answerDispute({ disputeId: dispute.id, action: 'accept', idempotencyKey: 'k-9' }),
+    );
+    assert.ok(again instanceof PaymentRejectedError);
+    assert.equal(again.params['idempotencyKey'], 'k-9');
+    testMatch.like(payment.resolveDispute(dispute.id, 'won'), { status: 'won' });
+    assert.throws(() => payment.resolveDispute(dispute.id, 'lost'), PaymentRejectedError);
+    testMatch.like(await payment.getDispute(dispute.id), { status: 'won', providerStatus: 'won' });
+    const other = payment.dispute(made.id);
+    testMatch.like(await payment.answerDispute({ disputeId: other.id, action: 'accept' }), {
+      status: 'lost',
+    });
+    await assert.rejects(payment.getDispute('memory-dispute-404'), PaymentNotFoundError);
+    payment.clear();
+    await assert.rejects(payment.getDispute(dispute.id), PaymentNotFoundError);
+  });
+
+  test('[payment-t389] a saved method pays only for its customer and goes with it', async () => {
+    const payment = await opened();
+    const rider = await payment.saveCustomer({
+      customer: { id: 'C-1', email: 'rider@velo.example' },
+      idempotencyKey: 'customer-C-1',
+    });
+    testMatch.same(rider, { id: rider.id, reference: 'C-1' });
+    // The same key answers the same customer, never a second one.
+    const same = await payment.saveCustomer({
+      customer: { id: 'C-1', email: 'rider@velo.example' },
+      idempotencyKey: 'customer-C-1',
+    });
+    assert.equal(same.id, rider.id);
+    const guest = await payment.saveCustomer({ customer: { name: 'Guest' } });
+    assert.equal(guest.reference, undefined);
+    const card = await payment.saveMethod({ customerId: rider.id, paymentMethod: 'memory-card' });
+    testMatch.like(card, { customerId: rider.id, kind: 'card', last4: '0000' });
+    testMatch.same(await payment.listMethods(rider.id), [card]);
+    testMatch.same(await payment.listMethods(guest.id), []);
+    const paid = await payment.create({ ...ORDER, customerId: rider.id, paymentMethod: card.id });
+    testMatch.like(paid, { status: 'succeeded' });
+    // Another customer's method, an unknown customer, an unknown method.
+    await assert.rejects(
+      payment.create({ ...ORDER, customerId: guest.id, paymentMethod: card.id }),
+      PaymentRejectedError,
+    );
+    await assert.rejects(
+      payment.saveMethod({ customerId: 'memory-customer-404', paymentMethod: 'memory-card' }),
+      PaymentNotFoundError,
+    );
+    await assert.rejects(
+      payment.deleteMethod({ methodId: card.id, customerId: guest.id }),
+      PaymentNotFoundError,
+    );
+    await assert.rejects(payment.listMethods('memory-customer-404'), PaymentNotFoundError);
+    await payment.deleteCustomer(rider.id);
+    await assert.rejects(payment.deleteCustomer(rider.id), PaymentNotFoundError);
+    await assert.rejects(payment.deleteMethod({ methodId: card.id }), PaymentNotFoundError);
+    const second = await payment.saveMethod({ customerId: guest.id, paymentMethod: 'memory-card' });
+    await payment.deleteMethod({ methodId: second.id });
+    testMatch.same(await payment.listMethods(guest.id), []);
   });
 });

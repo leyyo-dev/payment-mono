@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.7 (2026-12-19)
+
+payment: disputes, saved customers and methods, payments and refunds without an amount, Adyen cancel and reversal; driver fixes of 2026-12-18 (payment-9, payment-15, payment-16)
+
 ## 0.1.6 (2026-12-14)
 
 Mark the Node.js-only packages: the node-only keyword and the runtime line of the README (key.1.8)

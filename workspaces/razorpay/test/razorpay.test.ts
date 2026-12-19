@@ -23,7 +23,16 @@ import {
   type PaymentRazorpayOptions,
 } from '@leyyo/payment-razorpay';
 import { attachFetch, useFakeApi } from './fake-api.ts';
-import { answerOf, CAPTURED, errorOf, KEYS, notificationOf, paymentOf } from './razorpay-api.ts';
+import {
+  answerOf,
+  CAPTURED,
+  DISPUTED,
+  disputeOf,
+  errorOf,
+  KEYS,
+  notificationOf,
+  paymentOf,
+} from './razorpay-api.ts';
 
 const api = useFakeApi((request) => answerOf(request, api.delivered));
 
@@ -158,6 +167,157 @@ describe('requests', () => {
       assert.equal(read.id, 'pay_1');
       testMatch.like(read, expected);
     }
+  });
+});
+
+describe('disputes', () => {
+  test('[payment-t410] a Dispute is read and mapped, by its status and its phase', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const dispute = await payment.getDispute('disp_7');
+    const [request] = api.requests().slice(before);
+    assert.equal(request?.method, 'GET');
+    assert.equal(request.path, '/v1/disputes/disp_7');
+    testMatch.same(dispute, {
+      id: 'disp_7',
+      paymentId: 'pay_1',
+      status: 'needs-response',
+      providerStatus: 'open',
+      amount: { value: 1050, currency: 'INR' },
+      reason: 'goods_or_services_not_received_or_partially_received',
+      respondBy: new Date(1_800_000_000_000),
+    });
+    const cases: [string, string, string][] = [
+      ['open', 'chargeback', 'needs-response'],
+      ['open', 'fraud', 'needs-response'],
+      ['open', 'pre_arbitration', 'needs-response'],
+      ['open', 'arbitration', 'needs-response'],
+      // The bank only asks about the transaction.
+      ['open', 'retrieval', 'inquiry'],
+      ['under_review', 'chargeback', 'under-review'],
+      ['under_review', 'retrieval', 'under-review'],
+      ['won', 'chargeback', 'won'],
+      ['lost', 'chargeback', 'lost'],
+      ['closed', 'retrieval', 'won'],
+      // A status the driver does not know.
+      ['something_new', 'chargeback', 'under-review'],
+    ];
+    for (const [status, phase, expected] of cases) {
+      api.next.push(disputeOf('disp_7', status, { phase }));
+      const read = await payment.getDispute('disp_7');
+      assert.equal(read.status, expected, `${status} ${phase}`);
+      assert.equal(read.providerStatus, status);
+      // The time to answer by only while an answer is waited for.
+      assert.equal(read.respondBy !== undefined, status === 'open', `${status} ${phase}`);
+    }
+    api.next.push(errorOf(400, 'The id provided does not exist'));
+    await assert.rejects(payment.getDispute('disp_0'), PaymentNotFoundError);
+    api.next.push({ status: 200, body: { entity: 'dispute' } });
+    await assert.rejects(payment.getDispute('disp_7'), PaymentProviderError);
+  });
+
+  test('[payment-t411] an accepted Dispute: a POST without a body and without a key; a contest is refused', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const dispute = await payment.answerDispute({
+      disputeId: 'disp_7',
+      action: 'accept',
+      idempotencyKey: 'dispute-0001',
+    });
+    const calls = api.requests().slice(before);
+    testMatch.same(
+      calls.map((r) => `${r.method} ${r.path}`),
+      ['POST /v1/disputes/disp_7/accept'],
+    );
+    // Razorpay refuses an accept with anything in its body.
+    assert.equal(calls[0]?.text, '');
+    assert.equal(calls[0].headers['x-refund-idempotency'], undefined);
+    assert.equal(calls[0].headers['idempotency-key'], undefined);
+    testMatch.like(dispute, {
+      id: 'disp_7',
+      paymentId: 'pay_1',
+      status: 'lost',
+      providerStatus: 'lost',
+      amount: { value: 1050, currency: 'INR' },
+    });
+    assert.equal(dispute.respondBy, undefined);
+    // A contest needs an uploaded document: refused before the call.
+    const sent = api.requests().length;
+    const refused = await testTool.rejectionOf(
+      payment.answerDispute({
+        disputeId: 'disp_7',
+        action: 'contest',
+        evidence: 'The bike was handed over on the day.',
+      }),
+    );
+    assert.ok(refused instanceof PaymentInvalidError, String(refused));
+    assert.equal(refused.params['field'], 'action');
+    assert.equal(api.requests().length, sent);
+    // Only a refund has a key at Razorpay, so the error of an answer carries none.
+    testMatch.same(payment.idempotentOperations, ['refund']);
+    api.next.push(errorOf(400, 'Action not allowed when dispute is in lost status'));
+    const e = await testTool.rejectionOf(
+      payment.answerDispute({
+        disputeId: 'disp_7',
+        action: 'accept',
+        idempotencyKey: 'dispute-0001',
+      }),
+    );
+    assert.ok(e instanceof PaymentRejectedError, String(e));
+    assert.equal(e.params['idempotencyKey'], undefined);
+  });
+
+  test('[payment-t412] the events of a Dispute name it, its payment and where it stands, never a payment status', async () => {
+    const payment = await connected();
+    const [created] = await payment.verify(notificationOf(DISPUTED));
+    testMatch.same(created, {
+      id: 'evt_velo_1',
+      type: 'payment.dispute.created',
+      occurredAt: new Date(1_700_000_100_000),
+      paymentId: 'pay_1',
+      disputeId: 'disp_1',
+      disputeStatus: 'needs-response',
+      // The disputed amount, not the payment's.
+      amount: { value: 390, currency: 'INR' },
+      reference: 'R-1001',
+    });
+    const entity = DISPUTED.payload.dispute.entity;
+    const cases: [string, Record<string, unknown>, string][] = [
+      ['payment.dispute.created', { status: 'open' }, 'needs-response'],
+      ['payment.dispute.created', { status: 'open', phase: 'retrieval' }, 'inquiry'],
+      ['payment.dispute.action_required', { status: 'open' }, 'needs-response'],
+      ['payment.dispute.under_review', { status: 'under_review' }, 'under-review'],
+      ['payment.dispute.won', { status: 'won' }, 'won'],
+      ['payment.dispute.lost', { status: 'lost' }, 'lost'],
+      ['payment.dispute.closed', { status: 'closed' }, 'won'],
+    ];
+    for (const [type, extra, expected] of cases) {
+      const [event] = await payment.verify(
+        notificationOf({
+          ...DISPUTED,
+          event: type,
+          payload: { ...DISPUTED.payload, dispute: { entity: { ...entity, ...extra } } },
+        }),
+      );
+      assert.equal(event?.type, type);
+      assert.equal(event.disputeId, 'disp_1', type);
+      assert.equal(event.paymentId, 'pay_1', type);
+      assert.equal(event.disputeStatus, expected, type);
+      assert.equal(event.status, undefined, type);
+    }
+    // Without the payment beside it, the Dispute still names its payment.
+    const [alone] = await payment.verify(
+      notificationOf({
+        event: 'payment.dispute.lost',
+        payload: { dispute: DISPUTED.payload.dispute },
+      }),
+    );
+    testMatch.like(alone, { paymentId: 'pay_1', disputeId: 'disp_1' });
+    assert.equal(alone?.reference, undefined);
+    // An event of a payment names no dispute.
+    const [captured] = await payment.verify(notificationOf(CAPTURED));
+    assert.equal(captured?.disputeId, undefined);
+    assert.equal(captured?.status, 'succeeded');
   });
 });
 

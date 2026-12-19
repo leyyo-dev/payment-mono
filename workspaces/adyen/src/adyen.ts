@@ -11,6 +11,7 @@ import {
   type Payment,
   type PaymentAmount,
   type PaymentCheckout,
+  type PaymentDisputeStatus,
   type PaymentErrorClass,
   type PaymentEvent,
   type PaymentFeature,
@@ -20,6 +21,7 @@ import {
   type PaymentSettings,
   type PaymentStatus,
   type WireAmount,
+  type WireCancel,
   type WireCapture,
   type WireCheckout,
   type WireCreate,
@@ -60,7 +62,7 @@ interface AdyenPayment {
   readonly action?: { readonly type?: string; readonly url?: string; readonly method?: string };
 }
 
-/** The answer of a capture or a refund (`received`). */
+/** The answer of a capture, a refund, a cancel or a reversal (`received`). */
 interface AdyenModification {
   readonly pspReference?: string;
   readonly paymentPspReference?: string;
@@ -78,7 +80,10 @@ interface AdyenItem {
   readonly eventCode?: string;
   readonly eventDate?: string;
   readonly success?: string;
-  readonly additionalData?: { readonly hmacSignature?: string };
+  readonly additionalData?: {
+    readonly hmacSignature?: string;
+    readonly 'modification.action'?: string;
+  };
 }
 
 /** The body of a standard notification. */
@@ -121,6 +126,28 @@ const EVENTS: Readonly<Record<string, PaymentStatus>> = {
 };
 
 /**
+ * The events of a dispute, with where it stands after each: a request for information is an
+ * inquiry; a notification of chargeback and the chargeback itself (the money taken back) wait
+ * for a defense until Adyen's deadline; a reversed chargeback and a won pre-arbitration are won; a
+ * second chargeback and a lost pre-arbitration are lost. `DISPUTE_DEFENSE_PERIOD_ENDED` and
+ * `INFORMATION_SUPPLIED` name the dispute without a status.
+ */
+const DISPUTES: Readonly<Record<string, PaymentDisputeStatus | undefined>> = {
+  REQUEST_FOR_INFORMATION: 'inquiry',
+  NOTIFICATION_OF_CHARGEBACK: 'needs-response',
+  CHARGEBACK: 'needs-response',
+  CHARGEBACK_REVERSED: 'won',
+  SECOND_CHARGEBACK: 'lost',
+  PREARBITRATION_WON: 'won',
+  PREARBITRATION_LOST: 'lost',
+  INFORMATION_SUPPLIED: 'under-review',
+  DISPUTE_DEFENSE_PERIOD_ENDED: undefined,
+};
+
+/** The event that ends a reversal: Adyen canceled the payment or refunded it. */
+const REVERSAL = 'CANCEL_OR_REFUND';
+
+/**
  * The keys of a card that must never reach the platform unencrypted.
  * @see PCI DSS 4.0.1
  */
@@ -137,10 +164,11 @@ const MAX_SESSION_MS = 24 * 60 * 60 * 1000;
  * Adyen over its Checkout API (v72) through `HttpClient` of `@leyyo/http`, without the SDK: JSON
  * bodies, the API key in `X-API-Key`, `Idempotency-Key` on every call. `checkout` is a session of
  * Hosted Checkout (`mode: hosted`), `create` a payment with the `paymentMethod` that Adyen's
- * Drop-in or Components made (encrypted card fields, a wallet's token), captures and refunds are
- * modifications Adyen answers `received` and finishes later. The Checkout API reads no payment, so
- * there is no `get`; the outcome comes with the notification, verified by its HMAC signature.
- * Opening makes no call.
+ * Drop-in or Components made (encrypted card fields, a wallet's token), captures, cancels and
+ * refunds are modifications Adyen answers `received` and finishes later; a cancel and a refund of
+ * the whole payment (a reversal) are answered without an amount. The Checkout API reads no
+ * payment, so there is no `get`; the outcome comes with the notification, verified by its HMAC
+ * signature. Opening makes no call.
  */
 export class PaymentAdyen extends PaymentBase<HttpClient, PaymentAdyenOptions> {
   readonly features: readonly PaymentFeature[] = [
@@ -148,6 +176,7 @@ export class PaymentAdyen extends PaymentBase<HttpClient, PaymentAdyenOptions> {
     'checkout',
     'capture',
     'partial-capture',
+    'cancel',
     'refund',
     'partial-refund',
     'verify',
@@ -308,19 +337,43 @@ export class PaymentAdyen extends PaymentBase<HttpClient, PaymentAdyenOptions> {
   }
 
   /**
-   * A refund: Adyen needs its amount and answers `received`; the `REFUND` notification tells the
-   * end. The text of the reason is not sent (Adyen's `merchantRefundReason` is a fixed list).
+   * A cancel of a payment that is not captured yet (`POST /payments/{pspReference}/cancels`):
+   * Adyen answers `received` and nothing of the payment, so the answer has no amount; the
+   * `CANCELLATION` notification tells the end. A payment that may be captured already is given
+   * back with a `refund` without an amount (a reversal).
+   */
+  protected override async cancelPayment(
+    native: HttpClient,
+    wire: WireCancel,
+    signal: AbortSignal,
+  ): Promise<Payment> {
+    const path = `payments/${encodeURIComponent(wire.paymentId)}/cancels`;
+    const body = { merchantAccount: this.resolved().merchantAccount };
+    const answer = await this._post<AdyenModification>(native, path, body, signal, wire);
+    return {
+      id: answer.paymentPspReference ?? wire.paymentId,
+      status: 'pending',
+      providerStatus: answer.status ?? 'received',
+    };
+  }
+
+  /**
+   * A refund, answered `received`. With an amount it is `POST /payments/{pspReference}/refunds`,
+   * whose `REFUND` notification tells the end. Without one it is a reversal of the whole payment
+   * (`POST /payments/{pspReference}/reversals`): Adyen refunds a captured payment and cancels one
+   * that is not captured yet, answers no amount, and tells the end with `CANCEL_OR_REFUND`. The
+   * text of the reason is not sent (Adyen's `merchantRefundReason` is a fixed list).
    */
   protected override async refundPayment(
     native: HttpClient,
     wire: WireRefund,
     signal: AbortSignal,
   ): Promise<PaymentRefund> {
-    const amount = wire.amount ?? this.refuse('refund', 'amount');
-    const path = `payments/${encodeURIComponent(wire.paymentId)}/refunds`;
+    const { amount } = wire;
+    const path = `payments/${encodeURIComponent(wire.paymentId)}/${amount === undefined ? 'reversals' : 'refunds'}`;
     const body = {
       merchantAccount: this.resolved().merchantAccount,
-      amount: this._amountOf(amount, 'refund'),
+      ...(amount === undefined ? {} : { amount: this._amountOf(amount, 'refund') }),
       reference: wire.reference,
     };
     const answer = await this._post<AdyenModification>(native, path, body, signal, wire);
@@ -332,7 +385,9 @@ export class PaymentAdyen extends PaymentBase<HttpClient, PaymentAdyenOptions> {
       paymentId: answer.paymentPspReference ?? wire.paymentId,
       status: 'pending',
       providerStatus: answer.status ?? 'received',
-      amount: { value: amount.value, currency: amount.currency },
+      ...(amount === undefined
+        ? {}
+        : { amount: { value: amount.value, currency: amount.currency } }),
     };
   }
 
@@ -565,13 +620,24 @@ export class PaymentAdyen extends PaymentBase<HttpClient, PaymentAdyenOptions> {
       .join(':');
   }
 
-  /** An item of a notification as a payment event. */
+  /**
+   * An item of a notification as a payment event. The end of a reversal (`CANCEL_OR_REFUND`)
+   * carries the id `refund` answered as `refundId`, and is `canceled` when Adyen says it
+   * canceled the payment (`additionalData['modification.action']` is `cancel`).
+   */
   private _eventOf(item: AdyenItem): PaymentEvent {
     const type = item.eventCode ?? 'unknown';
+    if (type in DISPUTES) {
+      return this._disputeEventOf(type, item);
+    }
     const isSuccess = item.success === 'true';
     const isModification = item.originalReference !== undefined && item.originalReference !== '';
+    const isReversal = type === REVERSAL;
+    const isCanceled = isReversal && item.additionalData?.['modification.action'] === 'cancel';
     const status = isSuccess
-      ? EVENTS[type]
+      ? isCanceled
+        ? 'canceled'
+        : EVENTS[type]
       : type === 'AUTHORISATION' || type === 'CAPTURE'
         ? 'failed'
         : undefined;
@@ -581,10 +647,31 @@ export class PaymentAdyen extends PaymentBase<HttpClient, PaymentAdyenOptions> {
       id: `${type}:${item.pspReference ?? ''}`,
       type,
       ...(paymentId === undefined ? {} : { paymentId }),
-      ...(type === 'REFUND' && item.pspReference !== undefined
+      ...((type === 'REFUND' || isReversal) && item.pspReference !== undefined
         ? { refundId: item.pspReference }
         : {}),
       ...(status === undefined ? {} : { status }),
+      ...(amount === undefined ? {} : { amount }),
+      ...(item.merchantReference === undefined ? {} : { reference: item.merchantReference }),
+      ...(item.eventDate === undefined ? {} : { occurredAt: new Date(item.eventDate) }),
+    };
+  }
+
+  /**
+   * An item of a dispute as a payment event: the dispute is named by the `pspReference` of the
+   * item (the dispute's own reference in Adyen's Disputes API), the payment by
+   * `originalReference`; never the payment's status.
+   */
+  private _disputeEventOf(type: string, item: AdyenItem): PaymentEvent {
+    const amount = this._moneyOf(item.amount);
+    const disputeStatus = DISPUTES[type];
+    const paymentId = item.originalReference;
+    return {
+      id: `${type}:${item.pspReference ?? ''}`,
+      type,
+      ...(paymentId === undefined || paymentId === '' ? {} : { paymentId }),
+      ...(item.pspReference === undefined ? {} : { disputeId: item.pspReference }),
+      ...(disputeStatus === undefined ? {} : { disputeStatus }),
       ...(amount === undefined ? {} : { amount }),
       ...(item.merchantReference === undefined ? {} : { reference: item.merchantReference }),
       ...(item.eventDate === undefined ? {} : { occurredAt: new Date(item.eventDate) }),

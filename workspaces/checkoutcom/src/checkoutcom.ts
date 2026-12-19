@@ -8,20 +8,26 @@ import {
   PaymentProviderError,
   PaymentSetup,
   PaymentTimeoutError,
+  paymentCurrencyTool,
   type Payment,
   type PaymentAmount,
   type PaymentCheckout,
+  type PaymentDispute,
+  type PaymentDisputeStatus,
   type PaymentErrorClass,
   type PaymentEvent,
   type PaymentFeature,
   type PaymentHook,
+  type PaymentOperation,
   type PaymentRefund,
   type PaymentSettings,
   type PaymentStatus,
+  type WireAmount,
   type WireCancel,
   type WireCapture,
   type WireCheckout,
   type WireCreate,
+  type WireDisputeAnswer,
   type WireNotification,
   type WireOrder,
   type WireRefund,
@@ -72,7 +78,21 @@ interface CkoAction {
   readonly reference?: string;
 }
 
-/** An event of a webhook. */
+/** A dispute of the Disputes API (`GET /disputes/{id}`), with what the driver reads. */
+interface CkoDispute {
+  readonly id?: string;
+  readonly status?: string;
+  readonly amount?: number;
+  readonly currency?: string;
+  readonly reason_code?: string;
+  readonly evidence_required_by?: string;
+  readonly payment?: { readonly id?: string };
+}
+
+/**
+ * An event of a webhook. Of a dispute (`dispute_...`), `data.id` is the dispute's id and the
+ * payment's comes in `payment_id` and `payment_reference`.
+ */
 interface CkoEvent {
   readonly id?: string;
   readonly type?: string;
@@ -83,6 +103,8 @@ interface CkoEvent {
     readonly amount?: number;
     readonly currency?: string;
     readonly reference?: string;
+    readonly payment_id?: string;
+    readonly payment_reference?: string;
   };
 }
 
@@ -121,6 +143,54 @@ const EVENT_STATUSES: Readonly<Record<string, PaymentStatus>> = {
   payment_expired: 'expired',
 };
 
+/**
+ * The statuses of a dispute (`DisputeStatus` of Checkout.com's SDKs). `accepted` and `expired`
+ * gave the money back, so they are `lost`; `canceled` (the issuer withdrew it) and `resolved`
+ * (nothing to do: the payment was refunded before) took nothing from the merchant, so they are
+ * `won`.
+ */
+const DISPUTE_STATUSES: Readonly<Record<string, PaymentDisputeStatus>> = {
+  evidence_required: 'needs-response',
+  evidence_under_review: 'under-review',
+  arbitration_under_review: 'under-review',
+  arb_evidence_submitted: 'under-review',
+  won: 'won',
+  arbitration_won: 'won',
+  canceled: 'won',
+  resolved: 'won',
+  lost: 'lost',
+  arbitration_lost: 'lost',
+  accepted: 'lost',
+  expired: 'lost',
+};
+
+/**
+ * Where a dispute stands after each of its webhooks. `dispute_received` is not here: it only
+ * says that the scheme told Checkout.com, before it is known whether evidence is asked for
+ * (`dispute_evidence_required`) or nothing is to do (`dispute_resolved`).
+ */
+const DISPUTE_EVENT_STATUSES: Readonly<Record<string, PaymentDisputeStatus>> = {
+  dispute_evidence_required: 'needs-response',
+  dispute_evidence_submitted: 'under-review',
+  dispute_evidence_acknowledged_by_scheme: 'under-review',
+  dispute_arbitration_sent_to_scheme: 'under-review',
+  dispute_arbitration_evidence_submitted: 'under-review',
+  dispute_won: 'won',
+  dispute_arbitration_won: 'won',
+  dispute_canceled: 'won',
+  dispute_resolved: 'won',
+  dispute_lost: 'lost',
+  dispute_arbitration_lost: 'lost',
+  dispute_accepted: 'lost',
+  dispute_expired: 'lost',
+};
+
+/** The type of every webhook of a dispute starts with this. */
+const DISPUTE_EVENT = 'dispute_';
+
+/** The longest text of an evidence field (`..._text`) Checkout.com takes. */
+const MAX_EVIDENCE = 500;
+
 /** Checkout.com's error codes (`error_codes`) that say more than the status. */
 const CODES: Readonly<Partial<Record<string, PaymentErrorClass>>> = {
   payment_not_found: PaymentNotFoundError,
@@ -137,12 +207,41 @@ const SOURCE = /^(tok|src)_[A-Za-z0-9]+$/;
 const PREVIOUS_KEY = /^sk_(test_)?\w{8}-\w{4}-\w{4}-\w{4}-\w{12}$/;
 
 /**
+ * The currencies Checkout.com takes as full amounts, without decimals; every other one has two,
+ * but for `THREE_DECIMALS` (its "Calculating the amount" page, read 2026-12-18).
+ */
+const ZERO_DECIMALS = new Set([
+  'BIF',
+  'DJF',
+  'GNF',
+  'ISK',
+  'JPY',
+  'KMF',
+  'KRW',
+  'PYG',
+  'RWF',
+  'UGX',
+  'VUV',
+  'VND',
+  'XAF',
+  'XOF',
+  'XPF',
+]);
+
+/** The three-decimal currencies, whose amounts Checkout.com takes only with a last digit of 0. */
+const THREE_DECIMALS = new Set(['BHD', 'IQD', 'JOD', 'KWD', 'LYD', 'OMR', 'TND']);
+
+/** The largest amount Checkout.com takes: nine digits. */
+const MAX_AMOUNT = 999_999_999;
+
+/**
  * Checkout.com over its Unified Payments API through `HttpClient` of `@leyyo/http`, without the
- * SDK: JSON bodies, the secret key as a bearer token, `Cko-Idempotency-Key` on every call that
- * changes something. `create` is a payment with a token of Frames or Flow (`tok_...`) or a stored
- * source (`src_...`), `checkout` a Hosted Payments Page; capture, void and refund are actions that
- * Checkout.com answers with `202 Accepted`. Notifications are verified with `Cko-Signature`.
- * Opening makes no call.
+ * SDK: JSON bodies, the secret key as a bearer token, `Cko-Idempotency-Key` on every call of a
+ * payment that changes something. `create` is a payment with a token of Frames or Flow
+ * (`tok_...`) or a stored source (`src_...`), `checkout` a Hosted Payments Page; capture, void and
+ * refund are actions that Checkout.com answers with `202 Accepted`. A dispute is read, accepted
+ * and contested with text evidence through the Disputes API, which takes no idempotency key.
+ * Notifications are verified with `Cko-Signature`. Opening makes no call.
  */
 export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutcomOptions> {
   readonly features: readonly PaymentFeature[] = [
@@ -155,6 +254,19 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
     'refund',
     'partial-refund',
     'verify',
+    'get-dispute',
+    'answer-dispute',
+  ];
+  /**
+   * The Disputes API takes no `Cko-Idempotency-Key` (Checkout.com lists the endpoints that do:
+   * payments, their actions and transfers), so an answer to a dispute is not here.
+   */
+  override readonly idempotentOperations: readonly PaymentOperation[] = [
+    'create',
+    'checkout',
+    'capture',
+    'cancel',
+    'refund',
   ];
 
   /** The setup of a Checkout.com connection; `main` without a name. */
@@ -242,7 +354,7 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
       source: source.startsWith('tok_')
         ? { type: 'token', token: source }
         : { type: 'id', id: source },
-      ...this._orderOf(wire),
+      ...this._orderOf(wire, 'create'),
       capture: wire.capture === 'automatic',
       success_url: wire.returnUrl,
       failure_url: wire.cancelUrl ?? wire.returnUrl,
@@ -267,12 +379,12 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
       this.refuse('checkout', 'customer');
     }
     const body = {
-      ...this._orderOf(wire),
+      ...this._orderOf(wire, 'checkout'),
       billing: { address: { country } },
       products: wire.items.map((i) => ({
         name: i.name,
         quantity: i.quantity,
-        price: i.unitAmount.value,
+        price: this._amountOf(i.unitAmount, 'checkout', true),
       })),
       capture: wire.capture === 'automatic',
       locale: wire.locale,
@@ -303,7 +415,8 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
     signal: AbortSignal,
   ): Promise<Payment> {
     const path = `payments/${encodeURIComponent(wire.paymentId)}/captures`;
-    await this._post<CkoAction>(native, path, { amount: wire.amount?.value }, signal, wire);
+    const amount = wire.amount === undefined ? undefined : this._amountOf(wire.amount, 'capture');
+    await this._post<CkoAction>(native, path, { amount }, signal, wire);
     return this._paymentOf(await this._read(native, wire.paymentId, signal));
   }
 
@@ -327,18 +440,30 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
     wire: WireRefund,
     signal: AbortSignal,
   ): Promise<PaymentRefund> {
-    let amount: PaymentAmount | undefined = wire.amount;
-    if (amount === undefined) {
+    let amount: PaymentAmount;
+    // Checkout.com's minor units of the amount sent.
+    let sent: number;
+    if (wire.amount === undefined) {
       const payment = await this._read(native, wire.paymentId, signal);
       const left = payment.balances?.available_to_refund;
       const currency = payment.currency;
-      if (typeof left !== 'number' || typeof currency !== 'string' || left <= 0) {
+      const money = this._moneyOf(left, currency);
+      if (typeof left !== 'number' || money === undefined || left <= 0) {
         throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
       }
-      amount = { value: left, currency };
+      amount = money;
+      sent = left;
+    } else {
+      amount = wire.amount;
+      sent = this._amountOf(wire.amount, 'refund');
     }
     const path = `payments/${encodeURIComponent(wire.paymentId)}/refunds`;
-    const body = { amount: amount.value, reference: wire.reference };
+    // A refund has no reason of its own; its metadata keeps it in Checkout.com's records.
+    const body = {
+      amount: sent,
+      reference: wire.reference,
+      ...(wire.reason === undefined ? {} : { metadata: { reason: wire.reason } }),
+    };
     const action = await this._post<CkoAction>(native, path, body, signal, wire);
     if (typeof action.action_id !== 'string') {
       throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
@@ -350,6 +475,46 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
       providerStatus: 'accepted',
       amount: { value: amount.value, currency: amount.currency },
     };
+  }
+
+  protected override async readDispute(
+    native: HttpClient,
+    disputeId: string,
+    signal: AbortSignal,
+  ): Promise<PaymentDispute> {
+    return this._disputeOf(await this._readDispute(native, disputeId, signal), 'get-dispute');
+  }
+
+  /**
+   * `accept` is `POST /disputes/{id}/accept`. `contest` attaches the text as
+   * `additional_evidence_text` (`PUT /disputes/{id}/evidence`, which replaces what was attached
+   * before), then submits it (`POST /disputes/{id}/evidence`), after which it cannot be changed.
+   * The calls answer without a body, so the dispute is read after them. They take no idempotency
+   * key: a call again of an answered dispute is refused by Checkout.com
+   * (`dispute_already_accepted`, `dispute_already_under_review`).
+   * @throws {PaymentInvalidError} `evidence` for a text longer than 500 characters.
+   */
+  protected override async answerPaymentDispute(
+    native: HttpClient,
+    wire: WireDisputeAnswer,
+    signal: AbortSignal,
+  ): Promise<PaymentDispute> {
+    const path = `disputes/${encodeURIComponent(wire.disputeId)}`;
+    const options = { signal, retry: false } as const;
+    if (wire.action === 'accept') {
+      await native.post(`${path}/accept`, undefined, options);
+    } else {
+      const { evidence } = wire;
+      if (evidence === undefined || evidence.length > MAX_EVIDENCE) {
+        this.refuse('answer-dispute', 'evidence');
+      }
+      await native.put(`${path}/evidence`, { additional_evidence_text: evidence }, options);
+      await native.post(`${path}/evidence`, undefined, options);
+    }
+    return this._disputeOf(
+      await this._readDispute(native, wire.disputeId, signal),
+      'answer-dispute',
+    );
   }
 
   /**
@@ -411,11 +576,11 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
   }
 
   /** The fields of a payment and of a page that an order fills. */
-  private _orderOf(wire: WireOrder): Readonly<Record<string, unknown>> {
+  private _orderOf(wire: WireOrder, op: 'create' | 'checkout'): Readonly<Record<string, unknown>> {
     const { processingChannelId } = this.resolved();
     const { customer } = wire;
     return {
-      amount: wire.amount.value,
+      amount: this._amountOf(wire.amount, op),
       currency: wire.amount.currency,
       reference: wire.reference,
       description: wire.description,
@@ -438,6 +603,47 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
       retry: false,
     });
     return body;
+  }
+
+  /** `GET /disputes/{id}`. */
+  private async _readDispute(
+    native: HttpClient,
+    disputeId: string,
+    signal: AbortSignal,
+  ): Promise<CkoDispute> {
+    const { body } = await native.get<CkoDispute>(`disputes/${encodeURIComponent(disputeId)}`, {
+      signal,
+      retry: false,
+    });
+    return body;
+  }
+
+  /**
+   * A dispute, mapped: its amount in ISO 4217 units, the scheme's reason code, and the day the
+   * evidence is due while it is asked for. A status the driver does not know is `under-review`.
+   * @throws {PaymentProviderError} for an answer without an id or a status.
+   */
+  private _disputeOf(dispute: CkoDispute, op: PaymentOperation): PaymentDispute {
+    const { id, status } = dispute;
+    if (typeof id !== 'string' || typeof status !== 'string') {
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op });
+    }
+    const mapped = DISPUTE_STATUSES[status] ?? 'under-review';
+    const amount = this._moneyOf(dispute.amount, dispute.currency);
+    const paymentId = dispute.payment?.id;
+    const due =
+      mapped === 'needs-response' && typeof dispute.evidence_required_by === 'string'
+        ? new Date(dispute.evidence_required_by)
+        : undefined;
+    return {
+      id,
+      ...(typeof paymentId === 'string' ? { paymentId } : {}),
+      status: mapped,
+      providerStatus: status,
+      ...(amount === undefined ? {} : { amount }),
+      ...(typeof dispute.reason_code === 'string' ? { reason: dispute.reason_code } : {}),
+      ...(due === undefined || Number.isNaN(due.getTime()) ? {} : { respondBy: due }),
+    };
   }
 
   /** A `POST` of JSON with the idempotency key of the call. */
@@ -475,19 +681,19 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
       status === 'Pending' && redirect !== undefined
         ? 'requires-action'
         : (STATUSES[status] ?? 'pending');
-    const captured = payment.balances?.total_captured;
-    const refunded = payment.balances?.total_refunded;
+    const money = this._moneyOf(amount, currency);
+    if (money === undefined) {
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'read' });
+    }
+    const captured = this._moneyOf(payment.balances?.total_captured, currency);
+    const refunded = this._moneyOf(payment.balances?.total_refunded, currency);
     return {
       id,
       status: mapped,
       providerStatus: status,
-      amount: { value: amount, currency },
-      ...(captured === undefined || captured === 0
-        ? {}
-        : { capturedAmount: { value: captured, currency } }),
-      ...(refunded === undefined || refunded === 0
-        ? {}
-        : { refundedAmount: { value: refunded, currency } }),
+      amount: money,
+      ...(captured === undefined || captured.value === 0 ? {} : { capturedAmount: captured }),
+      ...(refunded === undefined || refunded.value === 0 ? {} : { refundedAmount: refunded }),
       ...(payment.reference === undefined ? {} : { reference: payment.reference }),
       ...(mapped === 'failed' && payment.response_code !== undefined
         ? { failure: payment.response_code }
@@ -498,10 +704,78 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
     };
   }
 
-  /** An event of a webhook as a payment event. */
+  /**
+   * An amount in Checkout.com's minor units: two digits but for its full-amount and three-decimal
+   * currencies, so CLP (none in ISO 4217) is sent times 100 and CLF (four in ISO) in cents.
+   * @throws {PaymentInvalidError} `amount` (or `items` for the price of an item) for an amount it
+   * cannot take: a fraction it has no digits for, a last digit other than 0 of a three-decimal
+   * currency, more than nine digits.
+   */
+  private _amountOf(amount: WireAmount, op: PaymentOperation, isItem = false): number {
+    const value = paymentCurrencyTool.rescale(
+      amount.value,
+      amount.exponent,
+      this._exponentOf(amount.currency),
+    );
+    if (
+      value === undefined ||
+      value > MAX_AMOUNT ||
+      (THREE_DECIMALS.has(amount.currency) && value % 10 !== 0)
+    ) {
+      this.refuse(op, isItem ? 'items' : 'amount');
+    }
+    return value;
+  }
+
+  /** An amount of Checkout.com in ISO 4217 minor units; `undefined` when it cannot be read. */
+  private _moneyOf(value: unknown, currency: unknown): PaymentAmount | undefined {
+    if (typeof value !== 'number' || typeof currency !== 'string') {
+      return undefined;
+    }
+    const iso = paymentCurrencyTool.findExponent(currency);
+    const scaled =
+      iso === undefined
+        ? value
+        : paymentCurrencyTool.rescale(value, this._exponentOf(currency), iso);
+    return scaled === undefined ? undefined : { value: scaled, currency };
+  }
+
+  /** The digits Checkout.com takes for a currency. */
+  private _exponentOf(currency: string): number {
+    return ZERO_DECIMALS.has(currency) ? 0 : THREE_DECIMALS.has(currency) ? 3 : 2;
+  }
+
+  /**
+   * An event of a dispute: the dispute (`data.id`), where it stands, its payment and the disputed
+   * amount; never a status of the payment.
+   */
+  private _disputeEventOf(
+    type: string,
+    event: CkoEvent,
+    amount: PaymentAmount | undefined,
+  ): PaymentEvent {
+    const { data } = event;
+    const disputeStatus = DISPUTE_EVENT_STATUSES[type];
+    return {
+      ...(event.id === undefined ? {} : { id: event.id }),
+      type,
+      ...(data?.payment_id === undefined ? {} : { paymentId: data.payment_id }),
+      ...(data?.id === undefined ? {} : { disputeId: data.id }),
+      ...(disputeStatus === undefined ? {} : { disputeStatus }),
+      ...(amount === undefined ? {} : { amount }),
+      ...(data?.payment_reference === undefined ? {} : { reference: data.payment_reference }),
+      ...(event.created_on === undefined ? {} : { occurredAt: new Date(event.created_on) }),
+    };
+  }
+
+  /** An event of a webhook as a payment event; one of a dispute through `_disputeEventOf`. */
   private _eventOf(event: CkoEvent): PaymentEvent {
     const type = event.type ?? 'unknown';
     const { data } = event;
+    const amount = this._moneyOf(data?.amount, data?.currency);
+    if (type.startsWith(DISPUTE_EVENT)) {
+      return this._disputeEventOf(type, event, amount);
+    }
     const status = EVENT_STATUSES[type];
     const isRefund = type === 'payment_refunded' || type === 'payment_refund_pending';
     return {
@@ -510,9 +784,7 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
       ...(data?.id === undefined ? {} : { paymentId: data.id }),
       ...(isRefund && data?.action_id !== undefined ? { refundId: data.action_id } : {}),
       ...(status === undefined ? {} : { status }),
-      ...(typeof data?.amount === 'number' && typeof data.currency === 'string'
-        ? { amount: { value: data.amount, currency: data.currency } }
-        : {}),
+      ...(amount === undefined ? {} : { amount }),
       ...(data?.reference === undefined ? {} : { reference: data.reference }),
       ...(event.created_on === undefined ? {} : { occurredAt: new Date(event.created_on) }),
     };

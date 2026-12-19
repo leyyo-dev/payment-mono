@@ -14,6 +14,8 @@ import {
   type Payment,
   type PaymentAmount,
   type PaymentCheckout,
+  type PaymentDispute,
+  type PaymentDisputeStatus,
   type PaymentErrorClass,
   type PaymentEvent,
   type PaymentFeature,
@@ -21,12 +23,18 @@ import {
   type PaymentOperation,
   type PaymentRefund,
   type PaymentRefundStatus,
+  type PaymentSavedCustomer,
+  type PaymentSavedMethod,
   type PaymentSettings,
   type PaymentStatus,
   type WireCancel,
   type WireCapture,
   type WireCheckout,
   type WireCreate,
+  type WireCustomerSave,
+  type WireDisputeAnswer,
+  type WireMethodDelete,
+  type WireMethodSave,
   type WireNotification,
   type WireRefund,
   type PaymentTransport,
@@ -73,6 +81,32 @@ interface SquareRefund {
   readonly payment_id?: string;
 }
 
+/** A Dispute, with what the driver reads. */
+interface SquareDispute {
+  readonly id?: string;
+  readonly state?: string;
+  readonly reason?: string;
+  readonly amount_money?: SquareMoney;
+  readonly due_at?: string;
+  readonly disputed_payment?: { readonly payment_id?: string };
+}
+
+/** A Card on file, with what the driver reads: never more than a receipt shows. */
+interface SquareCard {
+  readonly id?: string;
+  readonly customer_id?: string;
+  readonly card_brand?: string;
+  readonly last_4?: string;
+  readonly exp_month?: number;
+  readonly exp_year?: number;
+}
+
+/** A Customer, with what the driver reads. */
+interface SquareCustomer {
+  readonly id?: string;
+  readonly reference_id?: string;
+}
+
 /** An event of a webhook. */
 interface SquareEvent {
   readonly event_id?: string;
@@ -80,7 +114,11 @@ interface SquareEvent {
   readonly created_at?: string;
   readonly data?: {
     readonly id?: string;
-    readonly object?: { readonly payment?: SquarePayment; readonly refund?: SquareRefund };
+    readonly object?: {
+      readonly payment?: SquarePayment;
+      readonly refund?: SquareRefund;
+      readonly dispute?: SquareDispute;
+    };
   };
 }
 
@@ -106,6 +144,21 @@ const REFUND_STATUSES: Readonly<Record<string, PaymentRefundStatus>> = {
   FAILED: 'failed',
 };
 
+/**
+ * The states of a Dispute (`DisputeState`). An inquiry that is closed never became a chargeback,
+ * so the money stayed; an accepted dispute is lost.
+ */
+const DISPUTE_STATUSES: Readonly<Partial<Record<string, PaymentDisputeStatus>>> = {
+  INQUIRY_EVIDENCE_REQUIRED: 'inquiry',
+  INQUIRY_PROCESSING: 'under-review',
+  INQUIRY_CLOSED: 'won',
+  EVIDENCE_REQUIRED: 'needs-response',
+  PROCESSING: 'under-review',
+  WON: 'won',
+  LOST: 'lost',
+  ACCEPTED: 'lost',
+};
+
 /** Square's error codes (`errors[].code`) that say more than the status. */
 const CODES: Readonly<Partial<Record<string, PaymentErrorClass>>> = {
   NOT_FOUND: PaymentNotFoundError,
@@ -125,10 +178,23 @@ const CATEGORIES: Readonly<Partial<Record<string, PaymentErrorClass>>> = {
   PAYMENT_METHOD_ERROR: PaymentDeclinedError,
 };
 
-/** The longest idempotency key of `CreatePayment` and `RefundPayment`. */
+/**
+ * The longest idempotency key of `CreatePayment`, `UpdatePayment`, `RefundPayment`, `CreateCard`
+ * and `CreateDisputeEvidenceText`.
+ */
 const MAX_KEY = 45;
+/** The longest `evidence_text` of `CreateDisputeEvidenceText`. */
+const MAX_EVIDENCE_TEXT = 500;
+/** The most pages of `ListCards` (25 cards each) the driver reads for one customer. */
+const MAX_CARD_PAGES = 10;
+/** The start of the id of a card on file, which Square charges only with its customer. */
+const CARD_ON_FILE = 'ccof:';
 /** The longest `reference_id` of a payment and an order. */
 const MAX_REFERENCE = 40;
+/** The most entries of the `metadata` of an order. */
+const MAX_ORDER_METADATA = 10;
+/** A key of the `metadata` of an order. */
+const ORDER_METADATA_KEY = /^[A-Za-z0-9_-]{1,60}$/;
 /** A source id of the Web Payments SDK (`cnon:...`) or a card on file (`ccof:...`). */
 const SOURCE = /^[A-Za-z0-9][A-Za-z0-9:_-]*$/;
 /** A card number, which must never be a source. */
@@ -139,8 +205,10 @@ const CARD_NUMBER = /^\d{12,19}$/;
  * access token as a bearer token, `Square-Version`, `idempotency_key` in the bodies. `create` is a
  * payment of a source id that the Web Payments SDK made (`cnon:...`, never a card number),
  * `checkout` a payment link of Square Checkout, `capture` completes a delayed payment, `refund`
- * refunds it. Notifications are verified with `x-square-hmacsha256-signature`. Opening makes no
- * call.
+ * refunds it. A dispute is read, accepted or contested with a text (the Disputes API); a customer
+ * (the Customers API) owns the cards on file (the Cards API), and `create` charges one (`ccof:...`)
+ * with its `customerId`. Notifications are verified with `x-square-hmacsha256-signature`. Opening
+ * makes no call.
  */
 export class PaymentSquare extends PaymentBase<HttpClient, PaymentSquareOptions> {
   readonly features: readonly PaymentFeature[] = [
@@ -148,10 +216,15 @@ export class PaymentSquare extends PaymentBase<HttpClient, PaymentSquareOptions>
     'checkout',
     'get',
     'capture',
+    'partial-capture',
     'cancel',
     'refund',
     'partial-refund',
     'verify',
+    'get-dispute',
+    'answer-dispute',
+    'saved-customers',
+    'saved-methods',
   ];
 
   /** The setup of a Square connection; `main` without a name. */
@@ -221,6 +294,12 @@ export class PaymentSquare extends PaymentBase<HttpClient, PaymentSquareOptions>
     return Promise.resolve();
   }
 
+  /**
+   * A payment of a source id; a card on file (`ccof:...`) is charged with the `customerId` it
+   * belongs to, which Square requires.
+   * @throws {PaymentInvalidError} `payment-method`, `customer-id`, `metadata`, `idempotency-key`,
+   * `reference`.
+   */
   protected override async createPayment(
     native: HttpClient,
     wire: WireCreate,
@@ -229,6 +308,9 @@ export class PaymentSquare extends PaymentBase<HttpClient, PaymentSquareOptions>
     const source = wire.paymentMethod;
     if (source === undefined || !SOURCE.test(source) || CARD_NUMBER.test(source)) {
       this.refuse('create', 'payment-method');
+    }
+    if (source.startsWith(CARD_ON_FILE) && wire.customerId === undefined) {
+      this.refuse('create', 'customer-id');
     }
     if (wire.metadata !== undefined) {
       this.refuse('create', 'metadata');
@@ -244,6 +326,7 @@ export class PaymentSquare extends PaymentBase<HttpClient, PaymentSquareOptions>
       reference_id: wire.reference,
       note: wire.description,
       buyer_email_address: wire.customer?.email,
+      customer_id: wire.customerId,
     };
     const { body: answer } = await native.post<{ payment?: SquarePayment }>('v2/payments', body, {
       signal,
@@ -259,7 +342,7 @@ export class PaymentSquare extends PaymentBase<HttpClient, PaymentSquareOptions>
   ): Promise<PaymentCheckout> {
     const fields: readonly [boolean, string][] = [
       [wire.capture === 'manual', 'capture'],
-      [wire.metadata !== undefined, 'metadata'],
+      [wire.metadata !== undefined && !this._fitsOrder(wire.metadata), 'metadata'],
       [wire.cancelUrl !== undefined, 'cancel-url'],
       [wire.expiresAt !== undefined, 'expires-at'],
       [wire.locale !== undefined, 'locale'],
@@ -282,6 +365,7 @@ export class PaymentSquare extends PaymentBase<HttpClient, PaymentSquareOptions>
           quantity: String(i.quantity),
           base_price_money: { amount: i.unitAmount.value, currency },
         })),
+        ...(wire.metadata === undefined ? {} : { metadata: wire.metadata }),
       },
       checkout_options: { redirect_url: wire.returnUrl },
       ...(wire.customer?.email === undefined
@@ -308,13 +392,32 @@ export class PaymentSquare extends PaymentBase<HttpClient, PaymentSquareOptions>
     return this._paymentOf(await this._read(native, paymentId, signal));
   }
 
-  /** Completes a payment made with `autocomplete=false`; Square captures it in full. */
+  /**
+   * Completes a payment made with `autocomplete=false`. A partial capture lowers the payment's
+   * `amount_money` first (`UpdatePayment`, with the call's idempotency key), since `complete` takes
+   * no amount; Square captures what the payment then holds.
+   * @throws {PaymentInvalidError} `idempotency-key` above Square's 45 characters.
+   */
   protected override async capturePayment(
     native: HttpClient,
     wire: WireCapture,
     signal: AbortSignal,
   ): Promise<Payment> {
-    return this._action(native, `${encodeURIComponent(wire.paymentId)}/complete`, signal);
+    const id = encodeURIComponent(wire.paymentId);
+    if (wire.amount !== undefined) {
+      this._checkKey(wire.idempotencyKey, 'capture');
+      await native.put(
+        `v2/payments/${id}`,
+        {
+          idempotency_key: wire.idempotencyKey,
+          payment: {
+            amount_money: { amount: wire.amount.value, currency: wire.amount.currency },
+          },
+        },
+        { signal, retry: false },
+      );
+    }
+    return this._action(native, `${id}/complete`, signal);
   }
 
   protected override async cancelPayment(
@@ -370,6 +473,174 @@ export class PaymentSquare extends PaymentBase<HttpClient, PaymentSquareOptions>
       providerStatus: refund.status,
       amount: money,
     };
+  }
+
+  protected override async readDispute(
+    native: HttpClient,
+    disputeId: string,
+    signal: AbortSignal,
+  ): Promise<PaymentDispute> {
+    const { body } = await native.get<{ dispute?: SquareDispute }>(
+      `v2/disputes/${encodeURIComponent(disputeId)}`,
+      { signal, retry: false },
+    );
+    return this._disputeOf(body.dispute, 'get-dispute');
+  }
+
+  /**
+   * `accept` is `AcceptDispute`, which takes no idempotency key (a dispute is accepted once).
+   * `contest` uploads the evidence as one text (`CreateDisputeEvidenceText`, `GENERIC_EVIDENCE`,
+   * with the call's idempotency key), then sends it to the bank (`SubmitEvidence`), after which
+   * nothing can be added or removed. Both answer the dispute as it stands.
+   * @throws {PaymentInvalidError} `evidence` above Square's 500 characters, `idempotency-key` above
+   * its 45.
+   */
+  protected override async answerPaymentDispute(
+    native: HttpClient,
+    wire: WireDisputeAnswer,
+    signal: AbortSignal,
+  ): Promise<PaymentDispute> {
+    const id = encodeURIComponent(wire.disputeId);
+    if (wire.action === 'accept') {
+      return this._disputeAction(native, `${id}/accept`, signal);
+    }
+    const evidence = wire.evidence ?? '';
+    if (evidence.length > MAX_EVIDENCE_TEXT) {
+      this.refuse('answer-dispute', 'evidence');
+    }
+    this._checkKey(wire.idempotencyKey, 'answer-dispute');
+    await native.post(
+      `v2/disputes/${id}/evidence-text`,
+      {
+        idempotency_key: wire.idempotencyKey,
+        evidence_type: 'GENERIC_EVIDENCE',
+        evidence_text: evidence,
+      },
+      { signal, retry: false },
+    );
+    return this._disputeAction(native, `${id}/submit-evidence`, signal);
+  }
+
+  /**
+   * `CreateCustomer` with the application's id as `reference_id`, the e-mail address, the phone,
+   * the address and the full name as `given_name` (a full name is not split). Square needs one of
+   * the name, the e-mail address and the phone.
+   * @throws {PaymentInvalidError} `customer` without any of them.
+   */
+  protected override async saveProviderCustomer(
+    native: HttpClient,
+    wire: WireCustomerSave,
+    signal: AbortSignal,
+  ): Promise<PaymentSavedCustomer> {
+    const { id, email, name, phone, address } = wire.customer;
+    if (email === undefined && name === undefined && phone === undefined) {
+      this.refuse('save-customer', 'customer');
+    }
+    const body = {
+      idempotency_key: wire.idempotencyKey,
+      reference_id: id,
+      given_name: name,
+      email_address: email,
+      phone_number: phone,
+      ...(address === undefined
+        ? {}
+        : {
+            address: {
+              address_line_1: address.line,
+              locality: address.city,
+              postal_code: address.postalCode,
+              country: address.country,
+            },
+          }),
+    };
+    const { body: answer } = await native.post<{ customer?: SquareCustomer }>(
+      'v2/customers',
+      body,
+      { signal, retry: false },
+    );
+    const customer = answer.customer;
+    if (typeof customer?.id !== 'string') {
+      throw this._broken('save-customer');
+    }
+    return {
+      id: customer.id,
+      ...(customer.reference_id === undefined ? {} : { reference: customer.reference_id }),
+    };
+  }
+
+  /**
+   * Disables the customer's cards on file first (`DeleteCustomer` leaves them as they are), then
+   * deletes the profile. A call again after a failure in between goes on where it stopped.
+   */
+  protected override async deleteProviderCustomer(
+    native: HttpClient,
+    customerId: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    for (const card of await this._cardsOf(native, customerId, signal)) {
+      if (typeof card.id === 'string') {
+        await this._disable(native, card.id, signal);
+      }
+    }
+    await native.delete(`v2/customers/${encodeURIComponent(customerId)}`, {
+      signal,
+      retry: false,
+    });
+  }
+
+  /**
+   * `CreateCard`: a card on file of the customer, from the token of the Web Payments SDK
+   * (`cnon:...`) or the id of a payment made with the card in the last 24 hours. Square verifies
+   * the card with a charge of nothing.
+   * @throws {PaymentInvalidError} `payment-method` for what is no source id (a card number),
+   * `idempotency-key` above Square's 45 characters.
+   */
+  protected override async savePaymentMethod(
+    native: HttpClient,
+    wire: WireMethodSave,
+    signal: AbortSignal,
+  ): Promise<PaymentSavedMethod> {
+    const source = wire.paymentMethod;
+    if (!SOURCE.test(source) || CARD_NUMBER.test(source)) {
+      this.refuse('save-method', 'payment-method');
+    }
+    this._checkKey(wire.idempotencyKey, 'save-method');
+    const body = {
+      idempotency_key: wire.idempotencyKey,
+      source_id: source,
+      card: { customer_id: wire.customerId },
+    };
+    const { body: answer } = await native.post<{ card?: SquareCard }>('v2/cards', body, {
+      signal,
+      retry: false,
+    });
+    const method = this._methodOf(answer.card);
+    if (method === undefined) {
+      throw this._broken('save-method');
+    }
+    return method;
+  }
+
+  /** `ListCards` of the customer: the enabled cards, every page (at most 250 cards). */
+  protected override async listPaymentMethods(
+    native: HttpClient,
+    customerId: string,
+    signal: AbortSignal,
+  ): Promise<readonly PaymentSavedMethod[]> {
+    const cards = await this._cardsOf(native, customerId, signal);
+    return cards.map((i) => this._methodOf(i)).filter((i) => i !== undefined);
+  }
+
+  /**
+   * `DisableCard`: Square deletes no card on file, a disabled one can no longer be charged or
+   * listed. The customer id is not needed.
+   */
+  protected override async deletePaymentMethod(
+    native: HttpClient,
+    wire: WireMethodDelete,
+    signal: AbortSignal,
+  ): Promise<void> {
+    await this._disable(native, wire.methodId, signal);
   }
 
   /**
@@ -443,6 +714,18 @@ export class PaymentSquare extends PaymentBase<HttpClient, PaymentSquareOptions>
   }
 
   /**
+   * Whether metadata fits the `metadata` of a Square order: at most 10 entries, keys of 1 to 60
+   * letters, digits, `_` and `-`, values of at most 255 characters.
+   */
+  private _fitsOrder(metadata: Readonly<Record<string, string>>): boolean {
+    const entries = Object.entries(metadata);
+    return (
+      entries.length <= MAX_ORDER_METADATA &&
+      entries.every(([key, value]) => ORDER_METADATA_KEY.test(key) && value.length <= 255)
+    );
+  }
+
+  /**
    * @throws {PaymentInvalidError} `reference` above Square's 40 characters.
    */
   private _checkReference(reference: string, op: PaymentOperation): void {
@@ -472,6 +755,99 @@ export class PaymentSquare extends PaymentBase<HttpClient, PaymentSquareOptions>
       { signal, retry: false },
     );
     return this._paymentOf(body.payment);
+  }
+
+  /** A broken answer of Square: without what the driver needs of it. */
+  private _broken(op: PaymentOperation): PaymentProviderError {
+    return new PaymentProviderError({ connection: this.name, driver: this.tech, op });
+  }
+
+  /** `POST /v2/disputes/{id}/accept` or `/submit-evidence`, answered with the dispute. */
+  private async _disputeAction(
+    native: HttpClient,
+    path: string,
+    signal: AbortSignal,
+  ): Promise<PaymentDispute> {
+    const { body } = await native.post<{ dispute?: SquareDispute }>(
+      `v2/disputes/${path}`,
+      {},
+      { signal, retry: false },
+    );
+    return this._disputeOf(body.dispute, 'answer-dispute');
+  }
+
+  /** `GET /v2/cards?customer_id=`: the enabled cards of a customer, page by page. */
+  private async _cardsOf(
+    native: HttpClient,
+    customerId: string,
+    signal: AbortSignal,
+  ): Promise<readonly SquareCard[]> {
+    const cards: SquareCard[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < MAX_CARD_PAGES; page++) {
+      const { body } = await native.get<{ cards?: readonly SquareCard[]; cursor?: string }>(
+        'v2/cards',
+        { query: { customer_id: customerId, cursor }, signal, retry: false },
+      );
+      cards.push(...(body.cards ?? []));
+      cursor = body.cursor === '' ? undefined : body.cursor;
+      if (cursor === undefined) {
+        break;
+      }
+    }
+    return cards;
+  }
+
+  /** `POST /v2/cards/{id}/disable`; disabling a disabled card changes nothing. */
+  private async _disable(native: HttpClient, cardId: string, signal: AbortSignal): Promise<void> {
+    await native.post(
+      `v2/cards/${encodeURIComponent(cardId)}/disable`,
+      {},
+      { signal, retry: false },
+    );
+  }
+
+  /**
+   * A Dispute, mapped; a state the driver does not know is `under-review`. `respondBy` (`due_at`)
+   * is told only while the merchant may still answer.
+   * @throws {PaymentProviderError} for an answer without an id or a state.
+   */
+  private _disputeOf(dispute: SquareDispute | undefined, op: PaymentOperation): PaymentDispute {
+    const state = dispute?.state;
+    if (typeof dispute?.id !== 'string' || typeof state !== 'string') {
+      throw this._broken(op);
+    }
+    const status = DISPUTE_STATUSES[state] ?? 'under-review';
+    const amount = this._moneyOf(dispute.amount_money);
+    const paymentId = dispute.disputed_payment?.payment_id;
+    const due = dispute.due_at === undefined ? undefined : new Date(dispute.due_at);
+    const isOpen = status === 'inquiry' || status === 'needs-response';
+    return {
+      id: dispute.id,
+      ...(paymentId === undefined ? {} : { paymentId }),
+      status,
+      providerStatus: state,
+      ...(amount === undefined ? {} : { amount }),
+      ...(dispute.reason === undefined ? {} : { reason: dispute.reason }),
+      ...(isOpen && due !== undefined && !Number.isNaN(due.getTime()) ? { respondBy: due } : {}),
+    };
+  }
+
+  /** A Card on file as a saved method; `undefined` without an id. */
+  private _methodOf(card: SquareCard | undefined): PaymentSavedMethod | undefined {
+    if (typeof card?.id !== 'string') {
+      return undefined;
+    }
+    const { exp_month: month, exp_year: year } = card;
+    return {
+      id: card.id,
+      ...(card.customer_id === undefined ? {} : { customerId: card.customer_id }),
+      kind: 'card',
+      ...(card.card_brand === undefined ? {} : { brand: card.card_brand }),
+      ...(card.last_4 === undefined ? {} : { last4: card.last_4 }),
+      ...(typeof month === 'number' ? { expiryMonth: month } : {}),
+      ...(typeof year === 'number' ? { expiryYear: year } : {}),
+    };
   }
 
   /** Money of Square; `undefined` when it cannot be read. */
@@ -510,6 +886,24 @@ export class PaymentSquare extends PaymentBase<HttpClient, PaymentSquareOptions>
     };
   }
 
+  /**
+   * What an event of a dispute tells: the dispute (by the id of the event's data when it has
+   * none), its state when the driver knows it, the payment and the amount; nothing of the
+   * payment's status.
+   */
+  private _disputeEventOf(dispute: SquareDispute, event: SquareEvent): Omit<PaymentEvent, 'type'> {
+    const disputeId = dispute.id ?? event.data?.id;
+    const disputeStatus = dispute.state === undefined ? undefined : DISPUTE_STATUSES[dispute.state];
+    const amount = this._moneyOf(dispute.amount_money);
+    const paymentId = dispute.disputed_payment?.payment_id;
+    return {
+      ...(disputeId === undefined ? {} : { disputeId }),
+      ...(disputeStatus === undefined ? {} : { disputeStatus }),
+      ...(paymentId === undefined ? {} : { paymentId }),
+      ...(amount === undefined ? {} : { amount }),
+    };
+  }
+
   /** An event of a webhook as a payment event. */
   private _eventOf(event: SquareEvent): PaymentEvent {
     const type = event.type ?? 'unknown';
@@ -528,6 +922,9 @@ export class PaymentSquare extends PaymentBase<HttpClient, PaymentSquareOptions>
         amount: payment.amount,
         ...(payment.reference === undefined ? {} : { reference: payment.reference }),
       };
+    }
+    if (object?.dispute !== undefined) {
+      return { ...base, ...this._disputeEventOf(object.dispute, event) };
     }
     if (object?.refund !== undefined) {
       const { refund } = object;

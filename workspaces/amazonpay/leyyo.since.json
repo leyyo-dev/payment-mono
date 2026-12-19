@@ -7,5 +7,7 @@
   "leyyo.payment.amazonpay.PaymentAmazonpayConfig.isSandbox": "2.0.0",
   "leyyo.payment.amazonpay.PaymentAmazonpayConfig.privateKey": "2.0.0",
   "leyyo.payment.amazonpay.PaymentAmazonpayConfig.publicKeyId": "2.0.0",
-  "leyyo.payment.amazonpay.PaymentAmazonpayConfig.region": "2.0.0"
+  "leyyo.payment.amazonpay.PaymentAmazonpayConfig.region": "2.0.0",
+  "leyyo.payment.amazonpay.PaymentAmazonpayConfig.snsBaseUrl": "2.0.0",
+  "leyyo.payment.amazonpay.PaymentAmazonpayConfig.snsTopicArns": "2.0.0"
 }

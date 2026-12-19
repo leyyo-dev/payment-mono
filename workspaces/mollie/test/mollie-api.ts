@@ -40,11 +40,42 @@ export function errorOf(status: number, title: string): TestHttpReply {
   return { status, body: { status, title, detail: 'fake' } };
 }
 
+/** The customers of the fake: a new one echoes what it was given, a delete answers nothing. */
+function customerOf(request: TestHttpRequest, count: number): TestHttpReply {
+  if (request.method === 'DELETE') {
+    return { status: 204 };
+  }
+  const body = request.body as Readonly<Record<string, unknown>>;
+  return {
+    status: 201,
+    body: {
+      resource: 'customer',
+      id: `cst_new${String(count)}`,
+      mode: 'test',
+      name: body['name'] ?? null,
+      email: body['email'] ?? null,
+      locale: null,
+      metadata: body['metadata'] ?? null,
+      createdAt: '2026-11-21T10:00:00+00:00',
+    },
+  };
+}
+
 /** How the fake answers every request: by the path and the method. */
 export function answerOf(request: TestHttpRequest, count: number): TestHttpReply {
   const { path, method } = request;
   if (path === '/v2/payments' && method === 'POST') {
-    return { ...paymentOf(`tr_new${String(count)}`, 'open'), status: 201 };
+    const { sequenceType } = request.body as { sequenceType?: string };
+    // A charged mandate is made without the customer: no checkout page, pending at once.
+    return sequenceType === 'recurring'
+      ? {
+          ...paymentOf(`tr_new${String(count)}`, 'pending', { sequenceType, _links: {} }),
+          status: 201,
+        }
+      : { ...paymentOf(`tr_new${String(count)}`, 'open'), status: 201 };
+  }
+  if (path.startsWith('/v2/customers')) {
+    return customerOf(request, count);
   }
   const id = /^\/v2\/payments\/([^/]+)/.exec(path)?.[1] ?? 'tr_x';
   if (path.endsWith('/refunds')) {

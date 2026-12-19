@@ -26,13 +26,20 @@ import {
 import { attachFetch, useFakeApi } from './fake-api.ts';
 import {
   answerOf,
+  CAPTURE_ID,
   CAPTURED,
+  DISPUTE_ID,
+  DISPUTED,
+  disputeOf,
   errorOf,
   KEYS,
   notificationOf,
   ORDER_ID,
   orderOf,
   PAYMENTS,
+  SETUP_CARD,
+  SETUP_WALLET,
+  VAULT_CUSTOMER,
 } from './paypal-api.ts';
 
 const api = useFakeApi((request) => answerOf(request, api.delivered));
@@ -381,6 +388,433 @@ describe('notifications', () => {
     assert.equal(
       await testTool.rejectionCodeOf(none.verify(valid)),
       'leyyo.payment.paypal.missing-webhook-id',
+    );
+  });
+});
+
+describe('disputes', () => {
+  test('[payment-t432] a dispute event names the dispute and where it stands, never the payment', async () => {
+    const payment = await connected();
+    const [event] = await payment.verify(notificationOf(DISPUTED));
+    testMatch.same(event, {
+      id: DISPUTED.id,
+      type: 'CUSTOMER.DISPUTE.CREATED',
+      occurredAt: new Date('2026-11-21T09:00:00Z'),
+      disputeId: DISPUTE_ID,
+      disputeStatus: 'needs-response',
+      amount: { value: 1050, currency: 'EUR' },
+      reference: 'R-1001',
+    });
+    const cases: readonly (readonly [string, Record<string, unknown>, string | undefined])[] = [
+      ['CUSTOMER.DISPUTE.CREATED', { dispute_life_cycle_stage: 'INQUIRY' }, 'inquiry'],
+      [
+        'CUSTOMER.DISPUTE.CREATED',
+        { dispute_life_cycle_stage: 'INQUIRY', status: 'OPEN' },
+        'inquiry',
+      ],
+      ['CUSTOMER.DISPUTE.UPDATED', { status: 'OPEN' }, 'needs-response'],
+      ['CUSTOMER.DISPUTE.UPDATED', { status: 'WAITING_FOR_BUYER_RESPONSE' }, 'under-review'],
+      ['CUSTOMER.DISPUTE.UPDATED', { status: 'UNDER_REVIEW' }, 'under-review'],
+      ['CUSTOMER.DISPUTE.UPDATED', { status: 'OTHER' }, 'under-review'],
+      ['CUSTOMER.DISPUTE.UPDATED', { status: 'LATER' }, undefined],
+      ['CUSTOMER.DISPUTE.RESOLVED', { status: 'RESOLVED' }, undefined],
+      ...(
+        [
+          ['RESOLVED_BUYER_FAVOUR', 'lost'],
+          ['ACCEPTED', 'lost'],
+          ['RESOLVED_SELLER_FAVOUR', 'won'],
+          ['RESOLVED_WITH_PAYOUT', 'won'],
+          ['CANCELED_BY_BUYER', 'won'],
+          ['DENIED', 'won'],
+          ['NONE', 'won'],
+        ] as const
+      ).map(
+        ([code, status]) =>
+          [
+            'CUSTOMER.DISPUTE.RESOLVED',
+            // A resolved inquiry is resolved, not an inquiry.
+            {
+              status: 'RESOLVED',
+              dispute_life_cycle_stage: 'INQUIRY',
+              dispute_outcome: { outcome_code: code },
+            },
+            status,
+          ] as const,
+      ),
+    ];
+    for (const [type, extra, status] of cases) {
+      const [mapped] = await payment.verify(
+        notificationOf({ id: 'WH-D', event_type: type, resource: disputeOf(DISPUTE_ID, extra) }),
+      );
+      assert.equal(mapped?.disputeStatus, status, JSON.stringify(extra));
+      assert.equal(mapped?.disputeId, DISPUTE_ID);
+      assert.equal(mapped.status, undefined);
+      assert.equal(mapped.paymentId, undefined);
+    }
+  });
+
+  test('[payment-t433] getDispute reads the dispute, then the capture for its order', async () => {
+    const payment = await connected();
+    await payment.get(ORDER_ID);
+    let before = api.requests().length;
+    const dispute = await payment.getDispute(DISPUTE_ID);
+    testMatch.same(
+      since(before).map((r) => `${r.method} ${r.path}`),
+      [`GET /v1/customer/disputes/${DISPUTE_ID}`, `GET /v2/payments/captures/${CAPTURE_ID}`],
+    );
+    testMatch.same(dispute, {
+      id: DISPUTE_ID,
+      paymentId: ORDER_ID,
+      status: 'needs-response',
+      providerStatus: 'WAITING_FOR_SELLER_RESPONSE',
+      amount: { value: 1050, currency: 'EUR' },
+      reason: 'MERCHANDISE_OR_SERVICE_NOT_RECEIVED',
+      respondBy: new Date('2026-12-01T09:00:00.000Z'),
+    });
+    // A transaction PayPal has no capture of: the dispute without the payment.
+    api.next.push({ status: 200, body: disputeOf(DISPUTE_ID, { status: 'UNDER_REVIEW' }) });
+    api.next.push(errorOf(404, 'RESOURCE_NOT_FOUND', 'INVALID_RESOURCE_ID'));
+    testMatch.same(await payment.getDispute(DISPUTE_ID), {
+      id: DISPUTE_ID,
+      status: 'under-review',
+      providerStatus: 'UNDER_REVIEW',
+      amount: { value: 1050, currency: 'EUR' },
+      reason: 'MERCHANDISE_OR_SERVICE_NOT_RECEIVED',
+    });
+    // Any other failure of the capture's read is the call's failure.
+    api.next.push({ status: 200, body: disputeOf(DISPUTE_ID) });
+    api.next.push(errorOf(429, 'RATE_LIMIT_REACHED'));
+    await assert.rejects(payment.getDispute(DISPUTE_ID), PaymentQuotaError);
+    // No disputed transaction: one call; a resolved dispute without an outcome stays under review.
+    api.next.push({
+      status: 200,
+      body: disputeOf(DISPUTE_ID, { status: 'RESOLVED', disputed_transactions: [] }),
+    });
+    before = api.requests().length;
+    testMatch.like(await payment.getDispute(DISPUTE_ID), {
+      status: 'under-review',
+      providerStatus: 'RESOLVED',
+    });
+    assert.equal(since(before).length, 1);
+    api.next.push({ status: 200, body: { links: [] } });
+    await assert.rejects(payment.getDispute(DISPUTE_ID), PaymentProviderError);
+    api.next.push(errorOf(404, 'RESOURCE_NOT_FOUND', 'INVALID_RESOURCE_ID'));
+    await assert.rejects(payment.getDispute('PP-D-1'), PaymentNotFoundError);
+  });
+
+  test('[payment-t434] accept accepts the claim with a note and no key; contest is refused before the call', async () => {
+    const payment = await connected();
+    await payment.get(ORDER_ID);
+    const before = api.requests().length;
+    const e = await testTool.rejectionOf(
+      payment.answerDispute({
+        disputeId: 'PP-D-4012',
+        action: 'contest',
+        evidence: 'The bike was handed over on the day.',
+      }),
+    );
+    assert.ok(e instanceof PaymentInvalidError);
+    assert.equal(e.params['field'], 'action');
+    assert.equal(since(before).length, 0);
+    const answered = await payment.answerDispute({
+      disputeId: 'PP-D-4012',
+      action: 'accept',
+      idempotencyKey: 'dispute-4012',
+    });
+    const [accept, read, capture] = since(before);
+    assert.equal(accept?.method, 'POST');
+    assert.equal(accept.path, '/v1/customer/disputes/PP-D-4012/accept-claim');
+    testMatch.same(accept.body, { note: 'The merchant accepts the claim.' });
+    // The Disputes API lists no PayPal-Request-Id.
+    assert.equal(accept.headers['paypal-request-id'], undefined);
+    assert.equal(
+      `${String(read?.method)} ${String(read?.path)}`,
+      'GET /v1/customer/disputes/PP-D-4012',
+    );
+    assert.equal(capture?.path, `/v2/payments/captures/${CAPTURE_ID}`);
+    testMatch.like(answered, {
+      id: 'PP-D-4012',
+      paymentId: ORDER_ID,
+      status: 'lost',
+      providerStatus: 'RESOLVED',
+    });
+    assert.equal(answered.respondBy, undefined);
+    assert.equal(payment.idempotentOperations.includes('answer-dispute'), false);
+    // A dispute that takes no answer any more.
+    api.next.push(errorOf(422, 'UNPROCESSABLE_ENTITY', 'INVALID_DISPUTE_STATE'));
+    await assert.rejects(
+      payment.answerDispute({ disputeId: 'PP-D-4012', action: 'accept' }),
+      PaymentRejectedError,
+    );
+  });
+});
+
+describe('saved methods', () => {
+  test('[payment-t435] saveMethod vaults an approved setup token; only what a receipt shows comes back', async () => {
+    const payment = await connected();
+    await payment.get(ORDER_ID);
+    const before = api.requests().length;
+    const card = await payment.saveMethod({
+      paymentMethod: SETUP_CARD,
+      customerId: 'customer-42',
+      idempotencyKey: 'vault-1',
+    });
+    const wallet = await payment.saveMethod({ paymentMethod: SETUP_WALLET });
+    const [first, second] = since(before);
+    assert.equal(
+      `${String(first?.method)} ${String(first?.path)}`,
+      'POST /v3/vault/payment-tokens',
+    );
+    assert.equal(first?.headers['paypal-request-id'], 'vault-1');
+    testMatch.same(first.body, {
+      payment_source: { token: { id: SETUP_CARD, type: 'SETUP_TOKEN' } },
+      customer: { id: 'customer-42' },
+    });
+    testMatch.same(second?.body, {
+      payment_source: { token: { id: SETUP_WALLET, type: 'SETUP_TOKEN' } },
+    });
+    testMatch.same(card, {
+      id: card.id,
+      customerId: 'customer-42',
+      kind: 'card',
+      brand: 'VISA',
+      last4: '1111',
+      expiryMonth: 4,
+      expiryYear: 2029,
+    });
+    // The customer of the setup token, as PayPal answers it.
+    testMatch.same(wallet, { id: wallet.id, customerId: VAULT_CUSTOMER, kind: 'paypal' });
+    // A card PayPal answers more of, or oddly: nothing that is no last digits or no month.
+    api.next.push({
+      status: 201,
+      body: {
+        id: 'token-odd-1',
+        payment_source: { card: { last_digits: '4111111111111111', expiry: '2029-13' } },
+      },
+    });
+    testMatch.same(await payment.saveMethod({ paymentMethod: SETUP_CARD }), {
+      id: 'token-odd-1',
+      kind: 'card',
+    });
+    api.next.push({ status: 201, body: { payment_source: {} } });
+    await assert.rejects(payment.saveMethod({ paymentMethod: SETUP_CARD }), PaymentProviderError);
+    const calls = api.requests().length;
+    for (const sending of [
+      payment.saveMethod({ paymentMethod: SETUP_CARD, customerId: 'c-1' }),
+      payment.listMethods('c-1'),
+      payment.listMethods('x'.repeat(37)),
+    ]) {
+      const e = await testTool.rejectionOf(sending);
+      assert.ok(e instanceof PaymentInvalidError);
+      assert.equal(e.params['field'], 'customer-id');
+    }
+    assert.equal(api.requests().length, calls);
+  });
+
+  test('[payment-t436] listMethods reads every page of five; deleteMethod deletes the token', async () => {
+    const payment = await connected();
+    await payment.get(ORDER_ID);
+    const owner = 'customer-pages';
+    const saved: string[] = [];
+    for (let index = 0; index < 6; index++) {
+      saved.push((await payment.saveMethod({ paymentMethod: SETUP_CARD, customerId: owner })).id);
+    }
+    let before = api.requests().length;
+    const listed = await payment.listMethods(owner);
+    const pages = since(before);
+    testMatch.same(
+      pages.map((r) => `${r.method} ${r.path}?${r.query.toString()}`),
+      [1, 2].map(
+        (page) =>
+          `GET /v3/vault/payment-tokens?customer_id=${owner}&page_size=5&page=${String(page)}&total_required=true`,
+      ),
+    );
+    testMatch.same(
+      listed.map((i) => i.id),
+      saved,
+    );
+    testMatch.same(listed[0], {
+      id: saved[0],
+      customerId: owner,
+      kind: 'card',
+      brand: 'VISA',
+      last4: '1111',
+      expiryMonth: 4,
+      expiryYear: 2029,
+    });
+    // Ten pages at most, whatever PayPal says.
+    api.next.push({ status: 200, body: { total_pages: 99, payment_tokens: [] } });
+    before = api.requests().length;
+    await payment.listMethods(owner);
+    assert.equal(since(before).length, 10);
+    before = api.requests().length;
+    await payment.deleteMethod({ methodId: saved[0] ?? '', customerId: owner });
+    const [deleted] = since(before);
+    assert.equal(
+      `${String(deleted?.method)} ${String(deleted?.path)}`,
+      `DELETE /v3/vault/payment-tokens/${String(saved[0])}`,
+    );
+    assert.equal((await payment.listMethods(owner)).length, 5);
+    await assert.rejects(payment.deleteMethod({ methodId: saved[0] ?? '' }), PaymentNotFoundError);
+    assert.equal((await payment.listMethods('customer-none')).length, 0);
+  });
+
+  test('[payment-t437] create pays an order with a saved method: its kind given, or read from the token', async () => {
+    const payment = await connected();
+    await payment.get(ORDER_ID);
+    const wallet = await payment.saveMethod({ paymentMethod: SETUP_WALLET });
+    const order = {
+      amount: { value: 1050, currency: 'EUR' },
+      reference: 'R-1001',
+      description: 'Bike rental',
+      returnUrl: 'https://velo.example/done',
+      cancelUrl: 'https://velo.example/cancel',
+      customer: { id: 'C-1', email: 'rider@velo.example' },
+      locale: 'en-US',
+    };
+    let before = api.requests().length;
+    const paid = await payment.create({
+      ...order,
+      paymentMethod: 'vault-card-1',
+      paymentMethodType: 'card',
+      idempotencyKey: 'order-1001',
+      items: [{ id: 'bike', name: 'City bike', quantity: 1, unitAmount: 1050 }],
+    });
+    // The kind was given: one call.
+    const [request, ...rest] = since(before);
+    assert.equal(rest.length, 0);
+    assert.equal(`${String(request?.method)} ${String(request?.path)}`, 'POST /v2/checkout/orders');
+    assert.equal(request?.headers['paypal-request-id'], 'order-1001');
+    testMatch.same(request.body, {
+      intent: 'CAPTURE',
+      purchase_units: [
+        {
+          custom_id: 'R-1001',
+          description: 'Bike rental',
+          amount: {
+            currency_code: 'EUR',
+            value: '10.50',
+            breakdown: { item_total: { currency_code: 'EUR', value: '10.50' } },
+          },
+          items: [
+            {
+              name: 'City bike',
+              quantity: '1',
+              unit_amount: { currency_code: 'EUR', value: '10.50' },
+              sku: 'bike',
+            },
+          ],
+        },
+      ],
+      payment_source: {
+        card: {
+          vault_id: 'vault-card-1',
+          // A card's context has no locale.
+          experience_context: {
+            return_url: 'https://velo.example/done',
+            cancel_url: 'https://velo.example/cancel',
+          },
+        },
+      },
+    });
+    testMatch.like(paid, {
+      status: 'succeeded',
+      amount: { value: 1050, currency: 'EUR' },
+      capturedAmount: { value: 1050 },
+      reference: 'R-1001',
+    });
+    // Without the kind the token is read first; a manual capture is an order of intent AUTHORIZE.
+    before = api.requests().length;
+    const held = await payment.create({ ...order, paymentMethod: wallet.id, capture: 'manual' });
+    const [token, authorized] = since(before);
+    assert.equal(
+      `${String(token?.method)} ${String(token?.path)}`,
+      `GET /v3/vault/payment-tokens/${wallet.id}`,
+    );
+    testMatch.like(authorized?.body, {
+      intent: 'AUTHORIZE',
+      purchase_units: [{ custom_id: 'R-1001', amount: { currency_code: 'EUR', value: '10.50' } }],
+      payment_source: {
+        paypal: {
+          vault_id: wallet.id,
+          experience_context: {
+            return_url: 'https://velo.example/done',
+            cancel_url: 'https://velo.example/cancel',
+            locale: 'en-US',
+          },
+        },
+      },
+    });
+    assert.equal(held.status, 'authorized');
+    // Venmo takes none of the context; no pages, no context at all.
+    before = api.requests().length;
+    await payment.create({ ...order, paymentMethod: 'vault-venmo-1', paymentMethodType: 'venmo' });
+    await payment.create({
+      amount: order.amount,
+      reference: 'R-1002',
+      paymentMethod: 'vault-apple-1',
+      paymentMethodType: 'apple_pay',
+    });
+    const [venmo, apple] = since(before);
+    testMatch.same((venmo?.body as { payment_source: unknown }).payment_source, {
+      venmo: { vault_id: 'vault-venmo-1' },
+    });
+    testMatch.same((apple?.body as { payment_source: unknown }).payment_source, {
+      apple_pay: { vault_id: 'vault-apple-1' },
+    });
+    // The bank wants the customer: the order waits with PayPal's page.
+    api.next.push(orderOf('ORDER-3DS', 'PAYER_ACTION_REQUIRED', { intent: 'CAPTURE' }));
+    testMatch.like(
+      await payment.create({ ...order, paymentMethod: 'vault-card-1', paymentMethodType: 'card' }),
+      { status: 'requires-action', action: { kind: 'redirect' } },
+    );
+  });
+
+  test('[payment-t438] create is refused before the call without a saved method, with metadata, an unknown kind or a customer id', async () => {
+    const payment = await connected();
+    await payment.get(ORDER_ID);
+    const order = { amount: { value: 1050, currency: 'EUR' }, reference: 'R-1001' };
+    const before = api.requests().length;
+    const cases = [
+      ['payment-method', order],
+      ['metadata', { ...order, paymentMethod: 'vault-card-1', metadata: { channel: 'web' } }],
+      [
+        'payment-method-type',
+        { ...order, paymentMethod: 'vault-card-1', paymentMethodType: 'ideal' },
+      ],
+      [
+        'payment-method-type',
+        { ...order, paymentMethod: 'vault-card-1', paymentMethodType: 'constructor' },
+      ],
+      ['customer-id', { ...order, paymentMethod: 'vault-card-1', customerId: 'customer-42' }],
+      [
+        'currency',
+        {
+          amount: { value: 1050, currency: 'TRY' },
+          reference: 'R-1',
+          paymentMethod: 'vault-card-1',
+        },
+      ],
+    ] as const;
+    for (const [field, request] of cases) {
+      const e = await testTool.rejectionOf(payment.create(request));
+      assert.ok(e instanceof PaymentInvalidError, field);
+      assert.equal(e.params['field'], field);
+    }
+    assert.equal(since(before).length, 0);
+    // A token the vault does not know, or of a kind an order takes no vault id for.
+    await assert.rejects(
+      payment.create({ ...order, paymentMethod: 'vault-gone-1' }),
+      PaymentNotFoundError,
+    );
+    api.next.push({ status: 200, body: { id: 'vault-bank-1', payment_source: { bank: {} } } });
+    await assert.rejects(
+      payment.create({ ...order, paymentMethod: 'vault-bank-1' }),
+      PaymentProviderError,
+    );
+    assert.equal(
+      since(before).some((r) => r.method === 'POST'),
+      false,
     );
   });
 });

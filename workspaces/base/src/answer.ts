@@ -1,4 +1,5 @@
 import type { PaymentActionKind } from './payment-action-kind.ts';
+import type { PaymentDisputeStatus } from './payment-dispute-status.ts';
 import type { PaymentRefundStatus } from './payment-refund-status.ts';
 import type { PaymentStatus } from './payment-status.ts';
 import type { PaymentAmount } from './request.ts';
@@ -24,8 +25,12 @@ export interface Payment {
   readonly status: PaymentStatus;
   /** The provider's own status, as it answered it, for logs and support. */
   readonly providerStatus: string;
-  /** The amount of the payment. */
-  readonly amount: PaymentAmount;
+  /**
+   * The amount of the payment. Missing only in the answer of a change the provider takes without
+   * telling the payment (an asynchronous modification: Adyen's `cancel` answers `received` and
+   * nothing of the payment); every read and every `create` has it.
+   */
+  readonly amount?: PaymentAmount | undefined;
   /** How much of it was taken, when the provider tells. */
   readonly capturedAmount?: PaymentAmount | undefined;
   /** How much of it was given back, when the provider tells. */
@@ -63,8 +68,63 @@ export interface PaymentRefund {
   readonly status: PaymentRefundStatus;
   /** The provider's own status, as it answered it. */
   readonly providerStatus: string;
-  /** How much is given back. */
-  readonly amount: PaymentAmount;
+  /**
+   * How much is given back. Missing only for a full refund the provider takes without an amount
+   * and answers without one (Adyen's reversal); the notification of the refund tells it.
+   */
+  readonly amount?: PaymentAmount | undefined;
+}
+
+/**
+ * A dispute of a payment (a chargeback, a claim, an inquiry of the bank), as the provider answers
+ * it, mapped. Only what the provider tells is set.
+ */
+export interface PaymentDispute {
+  /** The provider's id of the dispute; `getDispute` and `answerDispute` take it. */
+  readonly id: string;
+  /** The provider's id of the disputed payment, when the provider tells. */
+  readonly paymentId?: string | undefined;
+  /** Where it stands. */
+  readonly status: PaymentDisputeStatus;
+  /** The provider's own status, as it answered it, for logs and support. */
+  readonly providerStatus: string;
+  /** How much is disputed. */
+  readonly amount?: PaymentAmount | undefined;
+  /** The provider's or the card scheme's reason code (`fraudulent`, `10.4`), never a text. */
+  readonly reason?: string | undefined;
+  /** Until when the merchant may answer, for `needs-response` and `inquiry`. */
+  readonly respondBy?: Date | undefined;
+}
+
+/** A customer kept at the provider (`saveCustomer`), the owner of saved payment methods. */
+export interface PaymentSavedCustomer {
+  /** The provider's id of the customer; `create`, `saveMethod` and `listMethods` take it. */
+  readonly id: string;
+  /** The application's own id of the customer, when the provider keeps it. */
+  readonly reference?: string | undefined;
+}
+
+/**
+ * A payment method saved at the provider (a card in its vault, a mandate), to pay again without
+ * the customer typing it: `create` takes its `id` as `paymentMethod`. Never a card number: only
+ * what a receipt may show (the brand, the last four digits, the expiry).
+ * @see PCI DSS 4.0.1
+ */
+export interface PaymentSavedMethod {
+  /** The provider's id of the saved method; `create` takes it as `paymentMethod`. */
+  readonly id: string;
+  /** The provider's id of the customer it belongs to, when the provider tells. */
+  readonly customerId?: string | undefined;
+  /** The provider's own kind of the method (`card`, `paypal`, `sepa_debit`, `directdebit`). */
+  readonly kind: string;
+  /** The brand of a card, as the provider names it (`visa`). */
+  readonly brand?: string | undefined;
+  /** The last four digits of a card or an account. */
+  readonly last4?: string | undefined;
+  /** The month a card expires in, 1 to 12. */
+  readonly expiryMonth?: number | undefined;
+  /** The year a card expires in, four digits. */
+  readonly expiryYear?: number | undefined;
 }
 
 /**
@@ -82,6 +142,10 @@ export interface PaymentEvent {
   readonly refundId?: string | undefined;
   /** The provider's id of the hosted page, for an event of one. */
   readonly checkoutId?: string | undefined;
+  /** The provider's id of the dispute, for an event of one (a chargeback, a claim, an inquiry). */
+  readonly disputeId?: string | undefined;
+  /** Where the dispute stands after the event, when it can be told from it. */
+  readonly disputeStatus?: PaymentDisputeStatus | undefined;
   /** Where the payment stands after the event, when it can be told from it. */
   readonly status?: PaymentStatus | undefined;
   /** The amount the event is about. */

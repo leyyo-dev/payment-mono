@@ -8,6 +8,8 @@ import {
   PaymentConflictError,
   PaymentCurrencyMismatchError,
   PaymentDeclinedError,
+  PaymentDisputeActionItems,
+  PaymentDisputeStatusItems,
   PaymentFeatureItems,
   PaymentInvalidError,
   PaymentNotFoundError,
@@ -81,6 +83,8 @@ describe('en texts', () => {
       ['leyyo.payment.PaymentFeature', PaymentFeatureItems],
       ['leyyo.payment.PaymentCaptureMode', PaymentCaptureModeItems],
       ['leyyo.payment.PaymentActionKind', PaymentActionKindItems],
+      ['leyyo.payment.PaymentDisputeStatus', PaymentDisputeStatusItems],
+      ['leyyo.payment.PaymentDisputeAction', PaymentDisputeActionItems],
     ] as const) {
       assert.ok(texts[fqn] !== undefined, fqn);
       testMatch.same(Object.keys(texts[fqn]).sort(), [...items].sort());

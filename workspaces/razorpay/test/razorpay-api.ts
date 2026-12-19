@@ -42,9 +42,39 @@ export function errorOf(status: number, description = 'fake'): TestHttpReply {
   };
 }
 
+/** A Dispute as Razorpay answers it. */
+export function disputeOf(
+  id: string,
+  status: string,
+  extra: Readonly<Record<string, unknown>> = {},
+): TestHttpReply {
+  return {
+    status: 200,
+    body: {
+      id,
+      entity: 'dispute',
+      payment_id: 'pay_1',
+      amount: 1050,
+      currency: 'INR',
+      amount_deducted: status === 'lost' ? 1050 : 0,
+      reason_code: 'goods_or_services_not_received_or_partially_received',
+      respond_by: 1_800_000_000,
+      status,
+      phase: 'chargeback',
+      created_at: 1_700_000_000,
+      ...extra,
+    },
+  };
+}
+
 /** How the fake answers every request: by the path. */
 export function answerOf(request: TestHttpRequest, count: number): TestHttpReply {
   const { path } = request;
+  const dispute = /^\/v1\/disputes\/([^/]+)(\/accept)?$/.exec(path);
+  if (dispute !== null) {
+    // An accepted Dispute is lost at once.
+    return disputeOf(dispute[1] ?? 'disp_0', dispute[2] === undefined ? 'open' : 'lost');
+  }
   if (path === '/v1/payment_links') {
     return {
       status: 200,
@@ -111,4 +141,31 @@ export const CAPTURED = {
     },
   },
   created_at: 1_700_000_000,
+};
+
+/** An event of a Dispute raised against a captured payment. */
+export const DISPUTED = {
+  entity: 'event',
+  account_id: 'acc_velo',
+  event: 'payment.dispute.created',
+  contains: ['payment', 'dispute'],
+  payload: {
+    payment: CAPTURED.payload.payment,
+    dispute: {
+      entity: {
+        id: 'disp_1',
+        entity: 'dispute',
+        payment_id: 'pay_1',
+        amount: 390,
+        currency: 'INR',
+        amount_deducted: 0,
+        reason_code: 'goods_or_services_not_received_or_partially_received',
+        respond_by: 1_800_000_000,
+        status: 'open',
+        phase: 'chargeback',
+        created_at: 1_700_000_100,
+      },
+    },
+  },
+  created_at: 1_700_000_100,
 };

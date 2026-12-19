@@ -1,7 +1,15 @@
 import { PaymentBraintree } from '@leyyo/payment-braintree';
 import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment-testing';
 import { attachFetch, useFakeApi, type FakeAnswer } from './fake-api.ts';
-import { answerOf, errorOf, KEYS, TRANSACTION_ID } from './braintree-api.ts';
+import {
+  answerOf,
+  DISPUTE_ID,
+  disputeXmlOf,
+  errorOf,
+  KEYS,
+  notificationOf,
+  TRANSACTION_ID,
+} from './braintree-api.ts';
 
 /** Braintree's answer for each failure the suite asks for. */
 const FAILURES: Readonly<Record<PaymentSuiteFailure, FakeAnswer>> = {
@@ -38,5 +46,10 @@ paymentSuite(1, async () => {
       return true;
     },
     calls: () => api.requests().length,
+    notification: () => notificationOf(),
+    disputeId: DISPUTE_ID,
+    disputeNotification: () => notificationOf(disputeXmlOf('dispute_opened', 'open')),
+    // A nonce of Braintree's sandbox; the fake answers a vaulted card for it.
+    methodToken: 'fake-valid-nonce',
   };
 });

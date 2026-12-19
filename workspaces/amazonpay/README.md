@@ -53,16 +53,18 @@ FetchProvider.create().client({ timeoutMs: 30_000 }).attach();
 PaymentAmazonpay.configure(PAYMENT_AMAZONPAY_CONFIG); // `main`, PAYMENT_AMAZONPAY_*
 ```
 
-| Option          | `PAYMENT_AMAZONPAY_*` | Default       | What it is                                                                                                   |
-| --------------- | --------------------- | ------------- | ------------------------------------------------------------------------------------------------------------ |
-| `publicKeyId`   | `PUBLIC_KEY_ID`       | required      | the public key id of a key pair of Integration Central (`SANDBOX-...`, `LIVE-...`)                           |
-| `privateKey`    | `PRIVATE_KEY`         | required      | the private key of the pair, PEM; it signs every request                                                     |
-| `region`        | `REGION`              | required      | `na` (US), `eu` (EU and UK) or `jp`: the host and `x-amz-pay-region`                                         |
-| `isSandbox`     | `IS_SANDBOX`          | the live one  | the sandbox, for a key id without an environment prefix                                                      |
-| `baseUrl`       | `BASE_URL`            | by the region | the address of the API (a proxy, a test server)                                                              |
-| `insecure`      | `INSECURE_REASON`     | none          | `{ reason }`: the exception from the transport policy of `@leyyo/core` for an `http://` baseUrl off loopback |
-| `callTimeoutMs` | `CALL_TIMEOUT_MS`     | 1 minute      | one call; also the client's limit; `0` for none                                                              |
-| `eager`         | `EAGER`               | off           | open the connection at start, not on its first operation; `PAYMENT_EAGER` wins over it                       |
+| Option          | `PAYMENT_AMAZONPAY_*` | Default       | What it is                                                                                                          |
+| --------------- | --------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `publicKeyId`   | `PUBLIC_KEY_ID`       | required      | the public key id of a key pair of Integration Central (`SANDBOX-...`, `LIVE-...`)                                  |
+| `privateKey`    | `PRIVATE_KEY`         | required      | the private key of the pair, PEM; it signs every request                                                            |
+| `region`        | `REGION`              | required      | `na` (US), `eu` (EU and UK) or `jp`: the host and `x-amz-pay-region`                                                |
+| `isSandbox`     | `IS_SANDBOX`          | the live one  | the sandbox, for a key id without an environment prefix                                                             |
+| `baseUrl`       | `BASE_URL`            | by the region | the address of the API (a proxy, a test server)                                                                     |
+| `insecure`      | `INSECURE_REASON`     | none          | `{ reason }`: the exception from the transport policy of `@leyyo/core` for an `http://` baseUrl off loopback        |
+| `snsTopicArns`  | `SNS_TOPIC_ARNS`      | any topic     | the SNS topics whose notifications `verify` takes, separated by commas                                              |
+| `snsBaseUrl`    | `SNS_BASE_URL`        | the SNS host  | where SNS certificates and subscription URLs are fetched from (a proxy, a test server); their host is still checked |
+| `callTimeoutMs` | `CALL_TIMEOUT_MS`     | 1 minute      | one call; also the client's limit; `0` for none                                                                     |
+| `eager`         | `EAGER`               | off           | open the connection at start, not on its first operation; `PAYMENT_EAGER` wins over it                              |
 
 Since 2026-12-02 (common-1660) an `http://` `baseUrl` off loopback is refused when the connection is attached, or at start for a config (`leyyo.core.transport.refused`), not on its first call; `insecure: { reason }` (`PAYMENT_AMAZONPAY_INSECURE_REASON`) or the trusted network of the deployment (`TRANSPORT_TRUSTED_HOSTS`) lets it through; loopback needs neither.
 
@@ -107,6 +109,7 @@ through the session (one read more). A charge's id (`S01-...-C...`) works as wel
 | `capture`, partial | `POST /checkoutSessions/{id}/complete`; `POST /charges/{id}/capture`                |
 | `cancel`           | `DELETE /charges/{id}/cancel` (`cancellationReason`)                                |
 | `refund`, partial  | `POST /refunds` (`chargeId`, `refundAmount`)                                        |
+| `verify`           | an instant payment notification in an Amazon SNS message (below)                    |
 
 - **The signature**: the signer signs, per try, `accept` and `content-type`
   (`application/json`, on every request, also a `GET`), `x-amz-pay-date` (now, as
@@ -142,9 +145,34 @@ through the session (one read more). A charge's id (`S01-...-C...`) works as wel
   than 4096 characters as JSON (`metadata`), an id that is neither a session's nor a charge's
   (`payment-id`). A `cancel` or `refund` of a session without a charge yet is
   `PaymentRejectedError` (`reason: no-charge`).
-- **verify** is not built: Amazon Pay's notifications (IPN) come through Amazon SNS, whose
-  signature is checked with a certificate downloaded from the URL the message names; see
-  `docs/todo.md` of leyyo/common-mono. Read the payment with `get` meanwhile.
+- **verify** (2026-12-18, payment-29): Amazon Pay's instant payment notifications come through
+  Amazon SNS, posted to an HTTPS subscription as JSON (`text/plain`) with
+  `x-amz-sns-message-type`. `verify` takes the raw body and the headers and checks them as
+  Amazon's validators do:
+  - the type header matches the body's `Type` (`Notification`, `SubscriptionConfirmation`,
+    `UnsubscribeConfirmation`);
+  - with `snsTopicArns`, the `TopicArn` is one of them: AWS signs every SNS message, whoever owns
+    its topic, so give the ARN of Amazon Pay's topic to keep other topics out;
+  - the certificate comes only from an `https` URL of an SNS host
+    (`sns.<region>.amazonaws.com`, `.com.cn` in China) ending in `.pem`, and is cached by its URL
+    (16 at most); it must be within its validity;
+  - the signature (`SignatureVersion` 1 SHA1withRSA, 2 SHA256withRSA, base64) covers the
+    documented fields of the type in their order (`Message`, `MessageId`, `Subject` when given,
+    `Timestamp`, `TopicArn`, `Type`; a confirmation `SubscribeURL` and `Token` instead of
+    `Subject`), each as its name and its value on lines of their own.
+
+  SNS keeps the time of its first try when it retries, so `webhookToleranceMs` is not used. A
+  `SubscriptionConfirmation` is confirmed by fetching its `SubscribeURL`, which must be an SNS
+  host too, and answers an event of that type; an `UnsubscribeConfirmation` is only reported. A
+  `Notification` names an object of Amazon Pay (`ObjectType`, `ObjectId`); the event comes from
+  the object read from the API, never from the message: a `CHARGE` or a `CHECKOUT_SESSION` is
+  read with `get` (`paymentId`, `status`, `amount`, `reference`), a `REFUND` with
+  `GET /refunds/{id}` (`refundId`, its charge as `paymentId`, `amount`); any other
+  (`CHARGE_PERMISSION`) gives its type only. The event's `type` is `<ObjectType>.<NotificationType>`
+  (`CHARGE.STATE_CHANGE`), its `id` the `NotificationId`. Refused with `PaymentSignatureError`
+  (`reason`): `payload`, `type`, `message-type`, `topic`, `signature-version`, `certificate-url`,
+  `certificate`, `signature`, `subscribe-url` (payment-t356, payment-t357, payment-t358).
+
 - No retries (`docs/design.md`).
 
 ## Statuses

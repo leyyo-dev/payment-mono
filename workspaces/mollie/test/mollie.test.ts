@@ -101,6 +101,150 @@ describe('requests', () => {
     testMatch.like(made, { status: 'requires-action', action: { kind: 'redirect' } });
   });
 
+  test('[payment-t440] saveCustomer keeps the name, the e-mail and the own id; deleteCustomer deletes it', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const saved = await payment.saveCustomer({
+      customer: {
+        id: 'C-1',
+        name: 'Deniz Rider',
+        email: 'rider@velo.example',
+        phone: '+12025550142',
+        ip: '203.0.113.7',
+      },
+      idempotencyKey: 'customer-1',
+    });
+    const bare = await payment.saveCustomer({ customer: {} });
+    await payment.deleteCustomer(saved.id);
+    const [create, empty, remove] = since(before);
+    assert.equal(`${String(create?.method)} ${String(create?.path)}`, 'POST /v2/customers');
+    assert.equal(create?.headers['idempotency-key'], 'customer-1');
+    // The phone and the IP address stay with the application.
+    testMatch.same(create.body, {
+      name: 'Deniz Rider',
+      email: 'rider@velo.example',
+      metadata: { reference: 'C-1' },
+    });
+    testMatch.same(empty?.body, {});
+    testMatch.same(saved, { id: saved.id, reference: 'C-1' });
+    assert.ok(saved.id.startsWith('cst_'));
+    testMatch.same(bare, { id: bare.id });
+    assert.equal(
+      `${String(remove?.method)} ${String(remove?.path)}`,
+      `DELETE /v2/customers/${saved.id}`,
+    );
+    assert.equal(remove?.headers['idempotency-key'], undefined);
+    api.next.push({ status: 201, body: { resource: 'customer' } });
+    await assert.rejects(payment.saveCustomer({ customer: { id: 'C-2' } }), PaymentProviderError);
+    api.next.push(errorOf(404, 'Not Found'));
+    await assert.rejects(payment.deleteCustomer('cst_gone'), PaymentNotFoundError);
+    // Mandates are read and revoked through native: no half of saved-methods.
+    assert.equal(payment.supports('saved-methods'), false);
+  });
+
+  test('[payment-t441] create with a customer: a mandate is charged as recurring, anything else is the first payment', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const charged = await payment.create({
+      amount: ORDER.amount,
+      reference: 'R-1001',
+      customerId: 'cst_8wmqcHMN4U',
+      paymentMethod: 'mdt_h3gAaD5zP',
+      idempotencyKey: 'renewal-7',
+    });
+    await payment.create({ ...ORDER, customerId: 'cst_8wmqcHMN4U', paymentMethod: 'tkn_velo' });
+    await payment.create({ ...ORDER, customerId: 'cst_8wmqcHMN4U' });
+    const [recurring, token, page] = since(before);
+    assert.equal(recurring?.headers['idempotency-key'], 'renewal-7');
+    // No page to return to: nobody is there.
+    testMatch.same(recurring.body, {
+      amount: { currency: 'EUR', value: '10.50' },
+      description: 'R-1001',
+      metadata: { reference: 'R-1001' },
+      mandateId: 'mdt_h3gAaD5zP',
+      customerId: 'cst_8wmqcHMN4U',
+      sequenceType: 'recurring',
+    });
+    testMatch.like(charged, { status: 'pending', amount: { value: 1050, currency: 'EUR' } });
+    assert.equal(charged.action, undefined);
+    testMatch.like(token?.body, {
+      redirectUrl: 'https://velo.example/done',
+      method: 'creditcard',
+      cardToken: 'tkn_velo',
+      customerId: 'cst_8wmqcHMN4U',
+      sequenceType: 'first',
+    });
+    const first = page?.body as Readonly<Record<string, unknown>>;
+    testMatch.like(first, { customerId: 'cst_8wmqcHMN4U', sequenceType: 'first' });
+    assert.equal('method' in first || 'cardToken' in first || 'mandateId' in first, false);
+    // Without a customer nothing of a sequence is sent.
+    await payment.create({ ...ORDER, paymentMethod: 'tkn_velo' });
+    const plain = since(before).at(-1)?.body as Readonly<Record<string, unknown>>;
+    assert.equal('customerId' in plain || 'sequenceType' in plain, false);
+  });
+
+  test('[payment-t442] refused before the call: a mandate without its customer, a first payment without a return page', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const order = { amount: ORDER.amount, reference: 'R-1001' };
+    const cases = [
+      ['customer-id', { ...ORDER, paymentMethod: 'mdt_h3gAaD5zP' }],
+      ['return-url', { ...order, customerId: 'cst_8wmqcHMN4U' }],
+      ['return-url', { ...order, customerId: 'cst_8wmqcHMN4U', paymentMethod: 'tkn_velo' }],
+      ['customer-id', { ...ORDER, customerId: 'cst 1', paymentMethod: 'mdt_h3gAaD5zP' }],
+    ] as const;
+    for (const [field, request] of cases) {
+      const e = await testTool.rejectionOf(payment.create(request));
+      assert.ok(e instanceof PaymentInvalidError, field);
+      assert.equal(e.params['field'], field);
+    }
+    assert.equal(since(before).length, 0);
+    // A mandate Mollie no longer takes (revoked, of another customer) is its refusal.
+    api.next.push(errorOf(422, 'Unprocessable Entity'));
+    await assert.rejects(
+      payment.create({ ...order, customerId: 'cst_8wmqcHMN4U', paymentMethod: 'mdt_gone' }),
+      PaymentRejectedError,
+    );
+  });
+
+  test('[payment-t345] the items go as order lines; without items no lines are sent', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    await payment.checkout({
+      ...ORDER,
+      items: [
+        { id: 'helmet-m', name: 'Helmet', quantity: 2, unitAmount: 225 },
+        { name: 'Bike rental', quantity: 1, unitAmount: 600 },
+      ],
+    });
+    await payment.checkout(ORDER);
+    const [withItems, without] = since(before);
+    testMatch.same((withItems?.body as { lines?: unknown }).lines, [
+      {
+        description: 'Helmet',
+        quantity: 2,
+        unitPrice: { currency: 'EUR', value: '2.25' },
+        totalAmount: { currency: 'EUR', value: '4.50' },
+        sku: 'helmet-m',
+      },
+      {
+        description: 'Bike rental',
+        quantity: 1,
+        unitPrice: { currency: 'EUR', value: '6.00' },
+        totalAmount: { currency: 'EUR', value: '6.00' },
+      },
+    ]);
+    assert.equal((without?.body as { lines?: unknown }).lines, undefined);
+    const e = await testTool.rejectionOf(
+      payment.checkout({
+        ...ORDER,
+        items: [{ name: 'x'.repeat(256), quantity: 1, unitAmount: 1050 }],
+      }),
+    );
+    assert.ok(e instanceof PaymentInvalidError);
+    assert.equal(e.params['field'], 'items');
+  });
+
   test('[payment-t175] refused before the call: no return page, a long text, a locale, an expiry', async () => {
     const payment = await connected();
     const before = api.requests().length;

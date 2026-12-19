@@ -26,6 +26,8 @@ import {
   answerOf,
   CAPTURED,
   CUSTOMER,
+  DISPUTED,
+  disputeOf,
   errorOf,
   KEYS,
   notificationOf,
@@ -194,6 +196,85 @@ describe('requests', () => {
     }
   });
 
+  test("[payment-t354] Checkout.com's digits: CLP times 100, KWD with a last 0, JPY as is, nine digits at most", async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    // CLP has no decimals in ISO 4217; Checkout.com wants two, ending in 00.
+    api.next.push(paymentOf('pay_clp', 'Authorized', { amount: 150000, currency: 'CLP' }));
+    const clp = await payment.create({
+      amount: { value: 1500, currency: 'CLP' },
+      reference: 'R-1',
+      paymentMethod: 'tok_velo',
+    });
+    await payment.create({
+      amount: { value: 1050, currency: 'KWD' },
+      reference: 'R-2',
+      paymentMethod: 'tok_velo',
+    });
+    await payment.create({
+      amount: { value: 1050, currency: 'JPY' },
+      reference: 'R-3',
+      paymentMethod: 'tok_velo',
+    });
+    testMatch.same(
+      api
+        .requests()
+        .slice(before)
+        .map((r) => (r.body as { amount: number }).amount),
+      [150000, 1050, 1050],
+    );
+    // The answer is read back in ISO 4217 units.
+    testMatch.like(clp, { amount: { value: 1500, currency: 'CLP' } });
+    api.next.push(
+      paymentOf('pay_clp', 'Captured', {
+        amount: 150000,
+        currency: 'CLP',
+        balances: { total_captured: 150000, total_refunded: 50000, available_to_refund: 100000 },
+      }),
+    );
+    testMatch.like(await payment.get('pay_clp'), {
+      amount: { value: 1500 },
+      capturedAmount: { value: 1500 },
+      refundedAmount: { value: 500, currency: 'CLP' },
+    });
+    const sent = api.requests().length;
+    for (const amount of [
+      { value: 1051, currency: 'KWD' },
+      { value: 1_000_000_000, currency: 'EUR' },
+      { value: 10_000_000, currency: 'CLP' },
+    ]) {
+      const e = await testTool.rejectionOf(
+        payment.create({ amount, reference: 'R-4', paymentMethod: 'tok_velo' }),
+      );
+      assert.ok(e instanceof PaymentInvalidError, String(e));
+      assert.equal(e.params['field'], 'amount');
+    }
+    assert.equal(api.requests().length, sent);
+  });
+
+  test('[payment-t355] the reason of a refund goes into its metadata', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    await payment.refund({
+      paymentId: 'pay_7',
+      amount: { value: 300, currency: 'EUR' },
+      reason: 'damaged bike',
+      reference: 'RF-2',
+    });
+    await payment.refund({ paymentId: 'pay_7', amount: { value: 300, currency: 'EUR' } });
+    const refunds = api
+      .requests()
+      .slice(before)
+      .filter((r) => r.path.endsWith('/refunds'));
+    testMatch.same(refunds[0]?.body, {
+      amount: 300,
+      reference: 'RF-2',
+      metadata: { reason: 'damaged bike' },
+    });
+    testMatch.same(refunds[1]?.body, { amount: 300 });
+    assert.equal(refunds.length, 2);
+  });
+
   test('[payment-t123] refused before the call: a raw value as the source, a page without a country', async () => {
     const payment = await connected();
     const before = api.requests().length;
@@ -208,6 +289,193 @@ describe('requests', () => {
       assert.equal(e.params['field'], field);
     }
     assert.equal(api.requests().length, before);
+  });
+});
+
+describe('disputes', () => {
+  test('[payment-t404] a dispute is read from the Disputes API and mapped, status by status', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    api.next.push(disputeOf('dsp_7', 'evidence_required', { amount: 150000, currency: 'CLP' }));
+    const dispute = await payment.getDispute('dsp_7');
+    const [request] = api.requests().slice(before);
+    assert.equal(request?.method, 'GET');
+    assert.equal(request.path, '/disputes/dsp_7');
+    assert.equal(request.headers['cko-idempotency-key'], undefined);
+    testMatch.same(dispute, {
+      id: 'dsp_7',
+      paymentId: 'pay_1',
+      status: 'needs-response',
+      providerStatus: 'evidence_required',
+      // Checkout.com's two digits of CLP, read back into ISO 4217 units.
+      amount: { value: 1500, currency: 'CLP' },
+      reason: '10.4',
+      respondBy: new Date('2026-12-31T18:00:00Z'),
+    });
+    const cases: [string, string][] = [
+      ['evidence_required', 'needs-response'],
+      ['evidence_under_review', 'under-review'],
+      ['arbitration_under_review', 'under-review'],
+      ['arb_evidence_submitted', 'under-review'],
+      ['won', 'won'],
+      ['arbitration_won', 'won'],
+      ['canceled', 'won'],
+      ['resolved', 'won'],
+      ['lost', 'lost'],
+      ['arbitration_lost', 'lost'],
+      ['accepted', 'lost'],
+      ['expired', 'lost'],
+      // A status the driver does not know.
+      ['something_new', 'under-review'],
+    ];
+    for (const [status, expected] of cases) {
+      api.next.push(disputeOf('dsp_7', status));
+      const read = await payment.getDispute('dsp_7');
+      assert.equal(read.status, expected, status);
+      assert.equal(read.providerStatus, status);
+      // The day the evidence is due only while it is asked for.
+      assert.equal(read.respondBy !== undefined, expected === 'needs-response', status);
+    }
+    api.next.push(errorOf(404));
+    await assert.rejects(payment.getDispute('dsp_0'), PaymentNotFoundError);
+    api.next.push({ status: 200, body: { id: 'dsp_7' } });
+    await assert.rejects(payment.getDispute('dsp_7'), PaymentProviderError);
+  });
+
+  test('[payment-t405] an accepted dispute: a POST without a body and without a key, then the dispute read', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const dispute = await payment.answerDispute({
+      disputeId: 'dsp_accept',
+      action: 'accept',
+      idempotencyKey: 'dispute-0001',
+    });
+    const calls = api.requests().slice(before);
+    testMatch.same(
+      calls.map((r) => `${r.method} ${r.path}`),
+      ['POST /disputes/dsp_accept/accept', 'GET /disputes/dsp_accept'],
+    );
+    assert.equal(calls[0]?.text, '');
+    // The Disputes API takes no idempotency key.
+    assert.equal(calls[0].headers['cko-idempotency-key'], undefined);
+    testMatch.like(dispute, { id: 'dsp_accept', status: 'lost', providerStatus: 'accepted' });
+    assert.equal(dispute.respondBy, undefined);
+    assert.ok(!payment.idempotentOperations.includes('answer-dispute'));
+    assert.ok(payment.idempotentOperations.includes('refund'));
+    // So the error of an answer carries no key to call again with.
+    api.next.push(errorOf(409, ['dispute_already_accepted']));
+    const e = await testTool.rejectionOf(
+      payment.answerDispute({
+        disputeId: 'dsp_accept',
+        action: 'accept',
+        idempotencyKey: 'dispute-0001',
+      }),
+    );
+    assert.ok(e instanceof BaseError, String(e));
+    assert.equal(e.params['idempotencyKey'], undefined);
+    assert.equal(e.toPublicJSON().params['reason'], 'dispute_already_accepted');
+  });
+
+  test('[payment-t406] a contested dispute: the text attached, then submitted, then the dispute read', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const evidence = 'The bike was handed over on 2026-12-01; the rider signed for it.';
+    const dispute = await payment.answerDispute({
+      disputeId: 'dsp_contest',
+      action: 'contest',
+      evidence,
+    });
+    const calls = api.requests().slice(before);
+    testMatch.same(
+      calls.map((r) => `${r.method} ${r.path}`),
+      [
+        'PUT /disputes/dsp_contest/evidence',
+        'POST /disputes/dsp_contest/evidence',
+        'GET /disputes/dsp_contest',
+      ],
+    );
+    testMatch.same(calls[0]?.body, { additional_evidence_text: evidence });
+    assert.equal(calls[1]?.text, '');
+    for (const call of calls) {
+      assert.equal(call.headers['cko-idempotency-key'], undefined);
+    }
+    testMatch.like(dispute, {
+      id: 'dsp_contest',
+      status: 'under-review',
+      providerStatus: 'evidence_under_review',
+    });
+    // An evidence text field takes 500 characters at most.
+    const sent = api.requests().length;
+    const fits = await payment.answerDispute({
+      disputeId: 'dsp_fits',
+      action: 'contest',
+      evidence: 'x'.repeat(500),
+    });
+    assert.equal(fits.status, 'under-review');
+    assert.equal(api.requests().length, sent + 3);
+    const e = await testTool.rejectionOf(
+      payment.answerDispute({
+        disputeId: 'dsp_long',
+        action: 'contest',
+        evidence: 'x'.repeat(501),
+      }),
+    );
+    assert.ok(e instanceof PaymentInvalidError, String(e));
+    assert.equal(e.params['field'], 'evidence');
+    assert.equal(api.requests().length, sent + 3);
+    // Nothing is submitted when attaching the evidence fails.
+    api.next.push(errorOf(422, ['dispute_already_under_review']));
+    await assert.rejects(
+      payment.answerDispute({ disputeId: 'dsp_contest', action: 'contest', evidence }),
+      PaymentRejectedError,
+    );
+    assert.equal(api.requests().length, sent + 4);
+  });
+
+  test('[payment-t407] the events of a dispute name it, its payment and where it stands, never a payment status', async () => {
+    const payment = await connected();
+    const [required] = await payment.verify(notificationOf(DISPUTED));
+    testMatch.same(required, {
+      id: 'evt_2',
+      type: 'dispute_evidence_required',
+      paymentId: 'pay_1',
+      disputeId: 'dsp_1',
+      disputeStatus: 'needs-response',
+      amount: { value: 1050, currency: 'EUR' },
+      reference: 'R-1001',
+      occurredAt: new Date('2026-12-15T15:20:32Z'),
+    });
+    const cases: [string, string | undefined][] = [
+      // Not yet known whether evidence is asked for.
+      ['dispute_received', undefined],
+      ['dispute_evidence_required', 'needs-response'],
+      ['dispute_evidence_submitted', 'under-review'],
+      ['dispute_evidence_acknowledged_by_scheme', 'under-review'],
+      ['dispute_arbitration_sent_to_scheme', 'under-review'],
+      ['dispute_arbitration_evidence_submitted', 'under-review'],
+      ['dispute_won', 'won'],
+      ['dispute_arbitration_won', 'won'],
+      ['dispute_canceled', 'won'],
+      ['dispute_resolved', 'won'],
+      ['dispute_lost', 'lost'],
+      ['dispute_arbitration_lost', 'lost'],
+      ['dispute_accepted', 'lost'],
+      ['dispute_expired', 'lost'],
+    ];
+    for (const [type, expected] of cases) {
+      const [event] = await payment.verify(notificationOf({ ...DISPUTED, type }));
+      assert.equal(event?.type, type);
+      assert.equal(event.disputeId, 'dsp_1', type);
+      assert.equal(event.paymentId, 'pay_1', type);
+      assert.equal(event.disputeStatus, expected, type);
+      assert.equal(event.status, undefined, type);
+      assert.equal(event.refundId, undefined, type);
+    }
+    // An event of a payment names no dispute.
+    const [captured] = await payment.verify(notificationOf(CAPTURED));
+    assert.equal(captured?.disputeId, undefined);
+    assert.equal(captured?.disputeStatus, undefined);
+    assert.equal(captured?.status, 'succeeded');
   });
 });
 

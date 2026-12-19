@@ -3,6 +3,7 @@ import { isIP } from 'node:net';
 import { PaymentInvalidError } from './payment-invalid.error.ts';
 import { paymentCurrencyTool } from './payment-currency.tool.ts';
 import { PaymentCaptureModeItems } from './payment-capture-mode.ts';
+import { PaymentDisputeActionItems } from './payment-dispute-action.ts';
 import type {
   PaymentAmount,
   PaymentCancelRequest,
@@ -10,7 +11,11 @@ import type {
   PaymentCheckoutRequest,
   PaymentCreateRequest,
   PaymentCustomer,
+  PaymentCustomerSaveRequest,
+  PaymentDisputeAnswerRequest,
   PaymentItem,
+  PaymentMethodDeleteRequest,
+  PaymentMethodSaveRequest,
   PaymentNotification,
   PaymentOrder,
   PaymentRefundRequest,
@@ -19,7 +24,11 @@ import type {
   WireCapture,
   WireCheckout,
   WireCreate,
+  WireCustomerSave,
+  WireDisputeAnswer,
   WireItem,
+  WireMethodDelete,
+  WireMethodSave,
   WireNotification,
   WireOrder,
   WireRefund,
@@ -39,6 +48,8 @@ const COUNTRY = /^[A-Z]{2}$/;
 const MAX_METADATA = 50;
 const MAX_TEXT = 500;
 const MAX_REFERENCE = 64;
+/** The longest evidence text of a dispute. */
+const MAX_EVIDENCE = 5000;
 const MAX_ITEMS = 100;
 /** The largest notification body the base reads: 1 MiB. */
 const MAX_NOTIFICATION_BYTES = 1024 * 1024;
@@ -59,7 +70,14 @@ interface WireBuilder {
   capture(request: PaymentCaptureRequest, connection: WireConnection): WireCapture;
   cancel(request: PaymentCancelRequest, connection: WireConnection): WireCancel;
   refund(request: PaymentRefundRequest, connection: WireConnection): WireRefund;
-  paymentId(id: unknown, connection: WireConnection, op: string): string;
+  paymentId(id: unknown, connection: WireConnection, op: string, field?: string): string;
+  disputeAnswer(
+    request: PaymentDisputeAnswerRequest,
+    connection: WireConnection,
+  ): WireDisputeAnswer;
+  customerSave(request: PaymentCustomerSaveRequest, connection: WireConnection): WireCustomerSave;
+  methodSave(request: PaymentMethodSaveRequest, connection: WireConnection): WireMethodSave;
+  methodDelete(request: PaymentMethodDeleteRequest, connection: WireConnection): WireMethodDelete;
   notification(notification: PaymentNotification, connection: WireConnection): WireNotification;
   amount(amount: PaymentAmount, connection: WireConnection, op: string, field?: string): WireAmount;
 }
@@ -67,7 +85,10 @@ interface WireBuilder {
 class WireBuilderImpl implements WireBuilder {
   create(request: PaymentCreateRequest, connection: WireConnection): WireCreate {
     const order = this._order(request, connection, 'create');
-    const { paymentMethod, paymentMethodType } = request;
+    const { paymentMethod, paymentMethodType, customerId } = request;
+    if (customerId !== undefined) {
+      this.paymentId(customerId, connection, 'create', 'customer-id');
+    }
     if (paymentMethod !== undefined && !this._isText(paymentMethod, 255)) {
       this._refuse(connection, 'create', 'payment-method');
     }
@@ -78,6 +99,7 @@ class WireBuilderImpl implements WireBuilder {
       ...order,
       ...(paymentMethod === undefined ? {} : { paymentMethod }),
       ...(paymentMethodType === undefined ? {} : { paymentMethodType }),
+      ...(customerId === undefined ? {} : { customerId }),
     };
   }
 
@@ -136,11 +158,75 @@ class WireBuilderImpl implements WireBuilder {
     };
   }
 
-  paymentId(id: unknown, connection: WireConnection, op: string): string {
+  paymentId(id: unknown, connection: WireConnection, op: string, field = 'payment-id'): string {
     if (typeof id !== 'string' || !PAYMENT_ID.test(id)) {
-      this._refuse(connection, op, 'payment-id');
+      this._refuse(connection, op, field);
     }
     return id;
+  }
+
+  disputeAnswer(
+    request: PaymentDisputeAnswerRequest,
+    connection: WireConnection,
+  ): WireDisputeAnswer {
+    const op = 'answer-dispute';
+    const { action, evidence } = request as Partial<PaymentDisputeAnswerRequest>;
+    const disputeId = this.paymentId(request.disputeId, connection, op, 'dispute-id');
+    if (
+      action === undefined ||
+      !(PaymentDisputeActionItems as readonly string[]).includes(action)
+    ) {
+      this._refuse(connection, op, 'action');
+    }
+    // An accepted dispute takes no evidence; a contested one is nothing without it.
+    const isValid =
+      action === 'accept' ? evidence === undefined : this._isText(evidence, MAX_EVIDENCE);
+    if (!isValid) {
+      this._refuse(connection, op, 'evidence');
+    }
+    return {
+      idempotencyKey: this._key(request.idempotencyKey, connection, op),
+      disputeId,
+      action,
+      ...(evidence === undefined ? {} : { evidence }),
+    };
+  }
+
+  customerSave(request: PaymentCustomerSaveRequest, connection: WireConnection): WireCustomerSave {
+    const op = 'save-customer';
+    // A caller without types may give anything, also `null`.
+    const { customer } = request as { readonly customer?: PaymentCustomer | null };
+    if (typeof customer !== 'object' || customer === null) {
+      this._refuse(connection, op, 'customer');
+    }
+    this._checkCustomer(customer, connection, op);
+    return { idempotencyKey: this._key(request.idempotencyKey, connection, op), customer };
+  }
+
+  methodSave(request: PaymentMethodSaveRequest, connection: WireConnection): WireMethodSave {
+    const op = 'save-method';
+    const { customerId, paymentMethod } = request as Partial<PaymentMethodSaveRequest>;
+    if (customerId !== undefined) {
+      this.paymentId(customerId, connection, op, 'customer-id');
+    }
+    if (!this._isText(paymentMethod, 255)) {
+      this._refuse(connection, op, 'payment-method');
+    }
+    return {
+      idempotencyKey: this._key(request.idempotencyKey, connection, op),
+      ...(customerId === undefined ? {} : { customerId }),
+      paymentMethod,
+    };
+  }
+
+  methodDelete(request: PaymentMethodDeleteRequest, connection: WireConnection): WireMethodDelete {
+    const op = 'delete-method';
+    const { customerId } = request as Partial<PaymentMethodDeleteRequest>;
+    const methodId = this.paymentId(request.methodId, connection, op, 'method-id');
+    if (customerId !== undefined) {
+      this.paymentId(customerId, connection, op, 'customer-id');
+    }
+    return { methodId, ...(customerId === undefined ? {} : { customerId }) };
   }
 
   notification(notification: PaymentNotification, connection: WireConnection): WireNotification {

@@ -12,6 +12,7 @@ import {
   PaymentProviderError,
   PaymentQuotaError,
   PaymentRejectedError,
+  PaymentSignatureError,
   PaymentUnavailableError,
   PaymentUnsupportedError,
   payments,
@@ -37,6 +38,7 @@ import {
   SESSION,
   sessionOf,
 } from './amazonpay-api.ts';
+import { CERT_URL, ipnOf, postOf, snsOf, SUBSCRIBE_URL, TOPIC } from './sns.ts';
 
 const api = useFakeApi(answerOf);
 
@@ -245,7 +247,6 @@ describe('requests', () => {
       assert.equal(e.params['field'], field);
     }
     await assert.rejects(payment.checkout({ ...ORDER }), PaymentUnsupportedError);
-    await assert.rejects(payment.verify({ headers: {}, body: '{}' }), PaymentUnsupportedError);
     assert.equal(api.requests().length, before);
     api.next.push(sessionOf('Open'));
     const e = await testTool.rejectionOf(payment.cancel({ paymentId: SESSION }));
@@ -334,6 +335,109 @@ describe('errors', () => {
     const e = await testTool.rejectionOf(payment.get(CHARGE));
     assert.ok(e instanceof BaseError, String(e));
     assert.equal(e.toPublicJSON().params['reason'], 'HardDeclined');
+  });
+});
+
+describe('notifications', () => {
+  test('[payment-t356] an SNS notification of a charge: certificate fetched once, the charge read', async () => {
+    const payment = await connected({ snsBaseUrl: api.url() });
+    const before = api.requests().length;
+    const [event] = await payment.verify(ipnOf('CHARGE', CHARGE));
+    testMatch.like(event, {
+      id: 'n-1',
+      type: 'CHARGE.STATE_CHANGE',
+      paymentId: CHARGE,
+      status: 'succeeded',
+      amount: { currency: 'USD' },
+    });
+    const [refund] = await payment.verify(ipnOf('REFUND', 'S01-5105180-3221187-R022311'));
+    testMatch.like(refund, {
+      type: 'REFUND.STATE_CHANGE',
+      refundId: 'S01-5105180-3221187-R022311',
+      paymentId: CHARGE,
+      amount: { value: 300, currency: 'USD' },
+    });
+    assert.equal(event?.paymentId, CHARGE);
+    const [permission] = await payment.verify(ipnOf('CHARGE_PERMISSION', 'S01-5105180-3221187'));
+    testMatch.same(permission, { id: 'n-1', type: 'CHARGE_PERMISSION.STATE_CHANGE' });
+    // SignatureVersion 1 (SHA1withRSA) too.
+    const v1 = snsOf(
+      { Type: 'Notification', Message: '{"ObjectType":"OTHER","ObjectId":"x"}' },
+      '1',
+    );
+    testMatch.like((await payment.verify(postOf(v1)))[0], { type: 'OTHER.STATE_CHANGE' });
+    testMatch.same(
+      since(before).map((r) => `${r.method} ${r.path}`),
+      [
+        // The certificate once, then cached.
+        'GET /SimpleNotificationService-velo.pem',
+        `GET /v2/charges/${CHARGE}`,
+        'GET /v2/refunds/S01-5105180-3221187-R022311',
+      ],
+    );
+  });
+
+  test('[payment-t357] a subscription is confirmed by its SubscribeURL on an SNS host', async () => {
+    const payment = await connected({ snsBaseUrl: api.url() });
+    const before = api.requests().length;
+    const confirmation = snsOf({
+      Type: 'SubscriptionConfirmation',
+      Message: 'You have chosen to subscribe to the topic.',
+      SubscribeURL: SUBSCRIBE_URL,
+      Token: 't-1',
+    });
+    testMatch.same(await payment.verify(postOf(confirmation)), [
+      { id: 'm-1', type: 'SubscriptionConfirmation' },
+    ]);
+    const [request] = since(before).filter((r) => r.path === '/');
+    assert.equal(request?.method, 'GET');
+    const elsewhere = snsOf({
+      Type: 'SubscriptionConfirmation',
+      Message: 'x',
+      SubscribeURL: 'https://evil.example/?Action=ConfirmSubscription',
+      Token: 't-1',
+    });
+    const e = await testTool.rejectionOf(payment.verify(postOf(elsewhere)));
+    assert.ok(e instanceof PaymentSignatureError);
+    assert.equal(e.params['reason'], 'subscribe-url');
+  });
+
+  test('[payment-t358] refused: a changed field, a certificate off SNS, another topic, no type header', async () => {
+    const payment = await connected({ snsBaseUrl: api.url(), snsTopicArns: `${TOPIC}, arn:x` });
+    const signed = snsOf({ Type: 'Notification', Message: '{"ObjectType":"CHARGE"}' });
+    const cases: [string, Parameters<PaymentAmazonpay['verify']>[0]][] = [
+      ['signature', postOf({ ...signed, Message: '{"ObjectType":"REFUND"}' })],
+      [
+        'certificate-url',
+        postOf(
+          snsOf({
+            Type: 'Notification',
+            Message: '{}',
+            SigningCertURL: 'https://evil.example/SimpleNotificationService-velo.pem',
+          }),
+        ),
+      ],
+      [
+        'certificate-url',
+        postOf(
+          snsOf({
+            Type: 'Notification',
+            Message: '{}',
+            SigningCertURL: CERT_URL.replace('https', 'http'),
+          }),
+        ),
+      ],
+      ['topic', postOf(snsOf({ Type: 'Notification', Message: '{}', TopicArn: 'arn:other' }))],
+      ['signature-version', postOf({ ...signed, SignatureVersion: '3' })],
+      ['message-type', { headers: {}, body: JSON.stringify(signed) }],
+      ['payload', { headers: { 'x-amz-sns-message-type': 'Notification' }, body: 'not json' }],
+      ['type', postOf({ ...signed, Type: 'Other' })],
+    ];
+    for (const [reason, notification] of cases) {
+      const e = await testTool.rejectionOf(payment.verify(notification));
+      assert.ok(e instanceof PaymentSignatureError, `${reason}: ${String(e)}`);
+      assert.equal(e.params['reason'], reason);
+    }
   });
 });
 

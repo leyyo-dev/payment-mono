@@ -60,25 +60,41 @@ README says why).
 | Driver       | create | checkout | get | capture | partial capture | cancel | refund | partial refund | verify |
 | ------------ | :----: | :------: | :-: | :-----: | :-------------: | :----: | :----: | :------------: | :----: |
 | Stripe       |   ✓    |    ✓     |  ✓  |    ✓    |        ✓        |   ✓    |   ✓    |       ✓        |   ✓    |
-| Adyen        |   ✓    |    ✓     |  ·  |    ✓    |        ✓        |   ·    |   ✓    |       ✓        |   ✓    |
-| PayPal       |   ·    |    ✓     |  ✓  |    ✓    |        ✓        |   ✓    |   ✓    |       ✓        |   ✓    |
+| Adyen        |   ✓    |    ✓     |  ·  |    ✓    |        ✓        |   ✓    |   ✓    |       ✓        |   ✓    |
+| PayPal       |   ✓    |    ✓     |  ✓  |    ✓    |        ✓        |   ✓    |   ✓    |       ✓        |   ✓    |
 | Checkout.com |   ✓    |    ✓     |  ✓  |    ✓    |        ✓        |   ✓    |   ✓    |       ✓        |   ✓    |
 | Mollie       |   ✓    |    ✓     |  ✓  |    ✓    |        ✓        |   ✓    |   ✓    |       ✓        |   ✓    |
 | Square       |   ✓    |    ✓     |  ✓  |    ✓    |        ·        |   ✓    |   ✓    |       ✓        |   ✓    |
-| Braintree    |   ✓    |    ·     |  ✓  |    ✓    |        ✓        |   ✓    |   ✓    |       ✓        |   ·    |
+| Braintree    |   ✓    |    ·     |  ✓  |    ✓    |        ✓        |   ✓    |   ✓    |       ✓        |   ✓    |
 | Razorpay     |   ·    |    ✓     |  ✓  |    ✓    |        ·        |   ·    |   ✓    |       ✓        |   ✓    |
 | Mercado Pago |   ✓    |    ✓     |  ✓  |    ✓    |        ✓        |   ✓    |   ✓    |       ✓        |   ✓    |
 | PayTR        |   ·    |    ✓     |  ✓  |    ·    |        ·        |   ·    |   ✓    |       ✓        |   ✓    |
 | Craftgate    |   ✓    |    ✓     |  ✓  |    ✓    |        ✓        |   ✓    |   ✓    |       ✓        |   ✓    |
 | Paddle       |   ·    |    ✓     |  ✓  |    ·    |        ·        |   ✓    |   ✓    |       ✓        |   ✓    |
 | iyzico       |   ·    |    ✓     |  ✓  |    ·    |        ·        |   ✓    |   ✓    |       ✓        |   ✓    |
-| Amazon Pay   |   ✓    |    ·     |  ✓  |    ✓    |        ✓        |   ✓    |   ✓    |       ✓        |   ·    |
+| Amazon Pay   |   ✓    |    ·     |  ✓  |    ✓    |        ✓        |   ✓    |   ✓    |       ✓        |   ✓    |
 | WeChat Pay   |   ·    |    ✓     |  ✓  |    ·    |        ·        |   ✓    |   ✓    |       ✓        |   ✓    |
 
-The decisions of the base and of each driver are in `docs/design.md`; the providers without a
-driver (Alipay+, the Turkish banks' virtual POS), the later phases
-(subscriptions, payouts, marketplaces, disputes, saved cards) and the open work are in
-`docs/todo.md` of leyyo/common-mono.
+PayPal's `create` pays with a saved method only. Disputes and what is kept at the provider
+(2026-12-19; `event` means the driver's `verify` names a dispute in its events, `accept` that
+`answerDispute` takes only that action):
+
+| Driver       | dispute events | get-dispute | answer-dispute | saved-customers | saved-methods |
+| ------------ | :------------: | :---------: | :------------: | :-------------: | :-----------: |
+| Stripe       |       ✓        |      ✓      |       ✓        |        ✓        |       ✓       |
+| Adyen        |       ✓        |      ·      |       ·        |        ·        |       ·       |
+| PayPal       |       ✓        |      ✓      |     accept     |        ·        |       ✓       |
+| Checkout.com |       ✓        |      ✓      |       ✓        |        ·        |       ·       |
+| Mollie       |       ·        |      ·      |       ·        |        ✓        |       ·       |
+| Square       |       ✓        |      ✓      |       ✓        |        ✓        |       ✓       |
+| Braintree    |       ✓        |      ✓      |       ✓        |        ✓        |       ✓       |
+| Razorpay     |       ✓        |      ✓      |     accept     |        ·        |       ·       |
+| Paddle       |       ✓        |      ·      |       ·        |        ·        |       ·       |
+
+The other drivers have none of them yet. The decisions of the base and of each driver are in
+`docs/design.md`; the providers without a driver (Alipay+, the Turkish banks' virtual POS), the
+later phases (subscriptions, payouts, marketplaces) and the open work are in `docs/todo.md` of
+leyyo/common-mono.
 
 ## Apple Pay and Google Pay
 

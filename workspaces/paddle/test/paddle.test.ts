@@ -16,6 +16,7 @@ import {
   type PaymentErrorClass,
 } from '@leyyo/payment';
 import {
+  PAYMENT_PADDLE_API_VERSION,
   PAYMENT_PADDLE_BASE_URL,
   PAYMENT_PADDLE_CONFIG,
   PAYMENT_PADDLE_SANDBOX_URL,
@@ -99,6 +100,38 @@ describe('requests', () => {
     });
     testMatch.like(checkout, { id: 'txn_1', paymentId: 'txn_1' });
     assert.ok(checkout.url.includes('_ptxn=txn_1'));
+  });
+
+  test('[payment-t346] Paddle-Version pinned on every request, or the one of the options', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    await payment.checkout(ORDER);
+    assert.equal(api.requests()[before]?.headers['paddle-version'], PAYMENT_PADDLE_API_VERSION);
+    assert.equal(PAYMENT_PADDLE_API_VERSION, '1');
+    payments.$testReset();
+    const other = await connected({ apiVersion: '2' });
+    await other.checkout(ORDER);
+    assert.equal(api.requests().at(-1)?.headers['paddle-version'], '2');
+  });
+
+  test('[payment-t347] a catalog price (pri_) goes as price_id, a Paddle customer (ctm_) as customer_id', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    await payment.checkout({
+      ...ORDER,
+      customer: { id: 'ctm_01hv8wt8nffez4p2t6typn4a5j', email: 'rider@velo.example' },
+      items: [
+        { id: 'pri_01gsz8x8sawmvhz1pv30nge1ke', name: 'Day pass', quantity: 1, unitAmount: 750 },
+        { name: 'Helmet', quantity: 1, unitAmount: 300 },
+      ],
+    });
+    await payment.checkout({ ...ORDER, customer: { id: 'customer-42' } });
+    const [catalog, own] = api.requests().slice(before);
+    const body = catalog?.body as { items: unknown[]; customer_id?: string };
+    testMatch.same(body.items[0], { quantity: 1, price_id: 'pri_01gsz8x8sawmvhz1pv30nge1ke' });
+    testMatch.like(body.items[1], { quantity: 1, price: { name: 'Helmet' } });
+    assert.equal(body.customer_id, 'ctm_01hv8wt8nffez4p2t6typn4a5j');
+    assert.equal((own?.body as { customer_id?: string }).customer_id, undefined);
   });
 
   test('[payment-t185] refused before the call: a cancel page, an expiry, a reference in the metadata', async () => {
@@ -218,6 +251,50 @@ describe('notifications', () => {
       }),
     );
     testMatch.like(adjusted, { refundId: 'adj_1', paymentId: 'txn_1', amount: { value: 50 } });
+  });
+
+  test('[payment-t444] a chargeback adjustment is a dispute Paddle answers itself, never a refund', async () => {
+    const payment = await connected();
+    const actions = [
+      ['chargeback_warning', 'inquiry'],
+      ['chargeback_warning_reverse', 'won'],
+      ['chargeback', 'under-review'],
+      ['chargeback_reverse', 'won'],
+    ] as const;
+    for (const [action, disputeStatus] of actions) {
+      const [event] = await payment.verify(
+        notificationOf({
+          event_id: 'evt_3',
+          event_type: 'adjustment.created',
+          data: {
+            id: 'adj_2',
+            action,
+            status: 'approved',
+            transaction_id: 'txn_1',
+            currency_code: 'EUR',
+            totals: { total: '1050' },
+          },
+        }),
+      );
+      testMatch.like(event, {
+        disputeId: 'adj_2',
+        disputeStatus,
+        paymentId: 'txn_1',
+        amount: { value: 1050, currency: 'EUR' },
+      });
+      assert.equal(event?.refundId, undefined, action);
+      assert.equal(event?.status, undefined, action);
+    }
+    // A credit is neither a refund nor a dispute.
+    const [credit] = await payment.verify(
+      notificationOf({
+        event_id: 'evt_4',
+        event_type: 'adjustment.created',
+        data: { id: 'adj_3', action: 'credit', transaction_id: 'txn_1' },
+      }),
+    );
+    assert.equal(credit?.disputeId, undefined);
+    assert.equal(credit?.refundId, undefined);
   });
 
   test('[payment-t189] a wrong secret, an old timestamp, a missing header, a rotated secret', async () => {

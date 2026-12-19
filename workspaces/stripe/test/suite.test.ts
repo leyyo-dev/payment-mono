@@ -1,7 +1,7 @@
 import { PaymentStripe } from '@leyyo/payment-stripe';
 import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment-testing';
 import { attachFetch, useFakeApi, type FakeAnswer } from './fake-api.ts';
-import { answerOf, errorOf, KEYS, notificationOf, SUCCEEDED } from './stripe-api.ts';
+import { answerOf, DISPUTED, errorOf, KEYS, notificationOf, SUCCEEDED } from './stripe-api.ts';
 
 /** Stripe's answer for each failure the suite asks for. */
 const FAILURES: Readonly<Record<PaymentSuiteFailure, FakeAnswer>> = {
@@ -35,5 +35,7 @@ paymentSuite(1, async () => {
     },
     calls: () => api.requests().length,
     notification: () => notificationOf(SUCCEEDED),
+    disputeId: 'dp_1',
+    disputeNotification: () => notificationOf(DISPUTED),
   };
 });

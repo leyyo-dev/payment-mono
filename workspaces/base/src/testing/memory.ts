@@ -10,6 +10,8 @@ import {
   type Payment,
   type PaymentAmount,
   type PaymentCheckout,
+  type PaymentDispute,
+  type PaymentDisputeStatus,
   type PaymentErrorClass,
   type PaymentEvent,
   type PaymentFeature,
@@ -17,11 +19,17 @@ import {
   type PaymentNotification,
   type PaymentOptions,
   type PaymentRefund,
+  type PaymentSavedCustomer,
+  type PaymentSavedMethod,
   type PaymentSettings,
   type WireCancel,
   type WireCapture,
   type WireCheckout,
   type WireCreate,
+  type WireCustomerSave,
+  type WireDisputeAnswer,
+  type WireMethodDelete,
+  type WireMethodSave,
   type WireNotification,
   type WireOrder,
   type WireRefund,
@@ -30,10 +38,13 @@ import {
 /** The options of a memory connection: only those every driver shares (the limits). */
 export type PaymentMemoryOptions = PaymentOptions;
 
+/** A payment as `PaymentMemory` keeps it: always with its amount. */
+export type PaymentMemoryPayment = Payment & { readonly amount: PaymentAmount };
+
 /** A payment `PaymentMemory` keeps, with the order it was made from. */
 export interface PaymentMemoryRecord {
   /** The payment as `get` answers it. */
-  readonly payment: Payment;
+  readonly payment: PaymentMemoryPayment;
   /** The order as the driver got it (checked, the items always there). */
   readonly order: WireOrder;
   /** The refunds of the payment, oldest first. */
@@ -73,8 +84,15 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
     'refund',
     'partial-refund',
     'verify',
+    'get-dispute',
+    'answer-dispute',
+    'saved-customers',
+    'saved-methods',
   ];
 
+  private readonly _disputes = new Map<string, PaymentDispute>();
+  private readonly _customers = new Map<string, PaymentSavedCustomer>();
+  private readonly _methods = new Map<string, PaymentSavedMethod>();
   private readonly _records = new Map<string, PaymentMemoryRecord>();
   /** The answer of each idempotency key, with the request it came with. */
   private readonly _keys = new Map<
@@ -116,10 +134,68 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
     return this.records.at(-1);
   }
 
-  /** Forgets the payments and the idempotency keys; the ids go on counting. */
+  /**
+   * Forgets the payments, the disputes, the customers, the saved methods and the idempotency
+   * keys; the ids go on counting.
+   */
   clear(): void {
     this._records.clear();
     this._keys.clear();
+    this._disputes.clear();
+    this._customers.clear();
+    this._methods.clear();
+  }
+
+  /**
+   * Opens a dispute of a payment whose money was taken, as if its customer asked the bank for the
+   * money back: `needs-response`, to answer within a week, for all of the payment or `amount`.
+   * @throws {PaymentNotFoundError} for an unknown id; {PaymentRejectedError} for a payment whose
+   * money was not taken.
+   */
+  dispute(paymentId: string, amount?: PaymentAmount): PaymentDispute {
+    const { payment } = this._get(paymentId, 'dispute');
+    if (payment.status !== 'succeeded' && payment.status !== 'partially-refunded') {
+      this._reject('dispute');
+    }
+    this._count++;
+    const dispute: PaymentDispute = {
+      id: `memory-dispute-${String(this._count)}`,
+      paymentId,
+      status: 'needs-response',
+      providerStatus: 'needs-response',
+      amount: amount ?? payment.amount,
+      reason: 'general',
+      respondBy: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    };
+    this._disputes.set(dispute.id, dispute);
+    return dispute;
+  }
+
+  /**
+   * Ends a dispute as the bank would: `won` or `lost`.
+   * @throws {PaymentNotFoundError} for an unknown id; {PaymentRejectedError} for one that ended.
+   */
+  resolveDispute(disputeId: string, status: 'won' | 'lost'): PaymentDispute {
+    return this._moveDispute(disputeId, status, 'resolve-dispute');
+  }
+
+  /**
+   * A notification of the dispute's current state, signed as `verify` takes it; its event has
+   * `disputeId` and `disputeStatus`.
+   * @throws {PaymentNotFoundError} for an unknown id.
+   */
+  disputeNotificationOf(disputeId: string): PaymentNotification {
+    const dispute = this._getDispute(disputeId, 'notify');
+    this._count++;
+    return this._signed({
+      id: `memory-event-${String(this._count)}`,
+      type: `dispute.${dispute.status}`,
+      paymentId: dispute.paymentId,
+      disputeId: dispute.id,
+      disputeStatus: dispute.status,
+      amount: dispute.amount,
+      occurredAt: new Date().toISOString(),
+    });
   }
 
   /**
@@ -145,7 +221,7 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
   notificationOf(paymentId: string): PaymentNotification {
     const { payment } = this._get(paymentId, 'notify');
     this._count++;
-    const body = JSON.stringify({
+    return this._signed({
       id: `memory-event-${String(this._count)}`,
       type: `payment.${payment.status}`,
       paymentId: payment.id,
@@ -154,8 +230,6 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
       reference: payment.reference,
       occurredAt: new Date().toISOString(),
     });
-    const signature = webhookHmac.hmac('sha256', this._secret, body, 'hex');
-    return { headers: { 'content-type': 'application/json', [SIGNATURE_HEADER]: signature }, body };
   }
 
   /**
@@ -212,6 +286,13 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
     wire: WireCreate,
   ): Promise<Payment> {
     return this._once(wire.idempotencyKey, wire, () => {
+      if (wire.customerId !== undefined) {
+        // A saved method pays only for the customer it was saved for.
+        this._getCustomer(wire.customerId, 'create');
+        if (this._methods.get(wire.paymentMethod ?? '')?.customerId !== wire.customerId) {
+          this._reject('create');
+        }
+      }
       const payment = this._new(wire, 'requires-action');
       const done =
         wire.paymentMethod === undefined
@@ -231,7 +312,7 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
     return this._once(wire.idempotencyKey, wire, () => {
       const payment = this._new(wire, 'requires-action');
       const url = `https://payment.memory.invalid/checkout/${payment.id}`;
-      const waiting: Payment = { ...payment, action: { kind: 'redirect', url } };
+      const waiting: PaymentMemoryPayment = { ...payment, action: { kind: 'redirect', url } };
       this._put({ payment: waiting, order: wire, refunds: [] }, waiting);
       return {
         id: `${payment.id}-checkout`,
@@ -260,7 +341,7 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
       if (payment.status !== 'authorized') {
         this._reject('capture');
       }
-      const captured: Payment = {
+      const captured: PaymentMemoryPayment = {
         ...payment,
         status: 'succeeded',
         providerStatus: 'succeeded',
@@ -335,9 +416,11 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
       const body = JSON.parse(wire.text) as {
         id: string;
         type: string;
-        paymentId: string;
-        status: Payment['status'];
-        amount: PaymentAmount;
+        paymentId?: string;
+        status?: Payment['status'];
+        disputeId?: string;
+        disputeStatus?: PaymentDisputeStatus;
+        amount?: PaymentAmount;
         reference?: string;
         occurredAt: string;
       };
@@ -345,9 +428,11 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
         {
           id: body.id,
           type: body.type,
-          paymentId: body.paymentId,
-          status: body.status,
-          amount: body.amount,
+          ...(body.paymentId === undefined ? {} : { paymentId: body.paymentId }),
+          ...(body.status === undefined ? {} : { status: body.status }),
+          ...(body.disputeId === undefined ? {} : { disputeId: body.disputeId }),
+          ...(body.disputeStatus === undefined ? {} : { disputeStatus: body.disputeStatus }),
+          ...(body.amount === undefined ? {} : { amount: body.amount }),
           ...(body.reference === undefined ? {} : { reference: body.reference }),
           occurredAt: new Date(body.occurredAt),
         },
@@ -355,8 +440,167 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
     });
   }
 
+  protected override readDispute(
+    _native: Map<string, PaymentMemoryRecord>,
+    disputeId: string,
+  ): Promise<PaymentDispute> {
+    return this._failing(() => this._getDispute(disputeId, 'get-dispute'));
+  }
+
+  /** `accept` loses the dispute at once; `contest` leaves it `under-review` until `resolveDispute`. */
+  protected override answerPaymentDispute(
+    _native: Map<string, PaymentMemoryRecord>,
+    wire: WireDisputeAnswer,
+  ): Promise<PaymentDispute> {
+    return this._once(wire.idempotencyKey, wire, () => {
+      const { status } = this._getDispute(wire.disputeId, 'answer-dispute');
+      if (status !== 'needs-response' && status !== 'inquiry') {
+        this._reject('answer-dispute');
+      }
+      return this._moveDispute(
+        wire.disputeId,
+        wire.action === 'accept' ? 'lost' : 'under-review',
+        'answer-dispute',
+      );
+    });
+  }
+
+  protected override saveProviderCustomer(
+    _native: Map<string, PaymentMemoryRecord>,
+    wire: WireCustomerSave,
+  ): Promise<PaymentSavedCustomer> {
+    return this._once(wire.idempotencyKey, wire, () => {
+      this._count++;
+      const customer: PaymentSavedCustomer = {
+        id: `memory-customer-${String(this._count)}`,
+        ...(wire.customer.id === undefined ? {} : { reference: wire.customer.id }),
+      };
+      this._customers.set(customer.id, customer);
+      return customer;
+    });
+  }
+
+  protected override deleteProviderCustomer(
+    _native: Map<string, PaymentMemoryRecord>,
+    customerId: string,
+  ): Promise<void> {
+    return this._failing(() => {
+      this._getCustomer(customerId, 'delete-customer');
+      this._customers.delete(customerId);
+      for (const method of [...this._methods.values()]) {
+        if (method.customerId === customerId) {
+          this._methods.delete(method.id);
+        }
+      }
+    });
+  }
+
+  protected override savePaymentMethod(
+    _native: Map<string, PaymentMemoryRecord>,
+    wire: WireMethodSave,
+  ): Promise<PaymentSavedMethod> {
+    return this._once(wire.idempotencyKey, wire, () => {
+      // The base refused a save without a customer: the driver has `saved-customers`.
+      const { id: customerId } = this._getCustomer(wire.customerId ?? '', 'save-method');
+      this._count++;
+      const method: PaymentSavedMethod = {
+        id: `memory-method-${String(this._count)}`,
+        customerId,
+        kind: 'card',
+        brand: 'memory',
+        last4: '0000',
+        expiryMonth: 12,
+        expiryYear: new Date().getUTCFullYear() + 2,
+      };
+      this._methods.set(method.id, method);
+      return method;
+    });
+  }
+
+  protected override listPaymentMethods(
+    _native: Map<string, PaymentMemoryRecord>,
+    customerId: string,
+  ): Promise<readonly PaymentSavedMethod[]> {
+    return this._failing(() => {
+      this._getCustomer(customerId, 'list-methods');
+      return [...this._methods.values()].filter((m) => m.customerId === customerId);
+    });
+  }
+
+  protected override deletePaymentMethod(
+    _native: Map<string, PaymentMemoryRecord>,
+    wire: WireMethodDelete,
+  ): Promise<void> {
+    return this._failing(() => {
+      const method = this._methods.get(wire.methodId);
+      if (
+        method === undefined ||
+        (wire.customerId !== undefined && method.customerId !== wire.customerId)
+      ) {
+        throw new PaymentNotFoundError({
+          connection: this.name,
+          driver: this.tech,
+          op: 'delete-method',
+        });
+      }
+      this._methods.delete(method.id);
+    });
+  }
+
+  /** A notification of `event`, signed with the connection's key. */
+  private _signed(event: Readonly<Record<string, unknown>>): PaymentNotification {
+    const body = JSON.stringify(event);
+    const signature = webhookHmac.hmac('sha256', this._secret, body, 'hex');
+    return { headers: { 'content-type': 'application/json', [SIGNATURE_HEADER]: signature }, body };
+  }
+
+  /**
+   * @throws {PaymentNotFoundError} for an unknown id.
+   */
+  private _getDispute(disputeId: string, op: string): PaymentDispute {
+    const dispute = this._disputes.get(disputeId);
+    if (dispute === undefined) {
+      throw new PaymentNotFoundError({ connection: this.name, driver: this.tech, op });
+    }
+    return dispute;
+  }
+
+  /**
+   * @throws {PaymentNotFoundError} for an unknown id.
+   */
+  private _getCustomer(customerId: string, op: string): PaymentSavedCustomer {
+    const customer = this._customers.get(customerId);
+    if (customer === undefined) {
+      throw new PaymentNotFoundError({ connection: this.name, driver: this.tech, op });
+    }
+    return customer;
+  }
+
+  /**
+   * The dispute in `status`, without its deadline once it needs no answer.
+   * @throws {PaymentRejectedError} for a dispute that ended.
+   */
+  private _moveDispute(
+    disputeId: string,
+    status: PaymentDisputeStatus,
+    op: string,
+  ): PaymentDispute {
+    const { respondBy, ...dispute } = this._getDispute(disputeId, op);
+    if (dispute.status === 'won' || dispute.status === 'lost') {
+      this._reject(op);
+    }
+    const moved: PaymentDispute = {
+      ...dispute,
+      status,
+      providerStatus: status,
+      ...(status === 'needs-response' && respondBy !== undefined ? { respondBy } : {}),
+    };
+    this._disputes.set(disputeId, moved);
+    return moved;
+  }
+
   /** A new payment of an order, in `status`. */
-  private _new(order: WireOrder, status: Payment['status']): Payment {
+  private _new(order: WireOrder, status: Payment['status']): PaymentMemoryPayment {
     this._count++;
     return {
       id: `memory-${String(this._count)}`,
@@ -368,14 +612,14 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
   }
 
   /** The payment once the customer paid: `succeeded`, or `authorized` for a manual capture. */
-  private _paid(payment: Payment, order: WireOrder): Payment {
+  private _paid(payment: PaymentMemoryPayment, order: WireOrder): PaymentMemoryPayment {
     return order.capture === 'manual'
       ? this._settled(payment, 'authorized')
       : { ...this._settled(payment, 'succeeded'), capturedAmount: payment.amount };
   }
 
   /** The payment in `status`, without the action it waited for. */
-  private _settled(payment: Payment, status: Payment['status']): Payment {
+  private _settled(payment: PaymentMemoryPayment, status: Payment['status']): PaymentMemoryPayment {
     return {
       id: payment.id,
       status,
@@ -385,7 +629,7 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
     };
   }
 
-  private _put(record: PaymentMemoryRecord, payment: Payment): PaymentMemoryRecord {
+  private _put(record: PaymentMemoryRecord, payment: PaymentMemoryPayment): PaymentMemoryRecord {
     const next = { ...record, payment };
     this._records.set(payment.id, next);
     return next;

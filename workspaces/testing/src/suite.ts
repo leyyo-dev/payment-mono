@@ -5,6 +5,7 @@ import {
   PaymentAuthenticationError,
   PaymentConflictError,
   PaymentDeclinedError,
+  PaymentDisputeStatusItems,
   PaymentFeatureItems,
   PaymentInvalidError,
   PaymentNotFoundError,
@@ -22,6 +23,7 @@ import {
   type PaymentBase,
   type PaymentCheckoutRequest,
   type PaymentCustomer,
+  type PaymentDisputeAction,
   type PaymentErrorClass,
   type PaymentFeature,
   type PaymentNotification,
@@ -88,6 +90,12 @@ export interface PaymentSuiteTarget {
    */
   readonly refuses?: readonly PaymentSuiteRefusal[];
   /**
+   * The fields only `create` refuses, while `checkout` takes them (Square keeps metadata on the
+   * order of a payment link, not on a payment): `create` leaves them out, and the suite checks that
+   * `create` refuses each one. None when missing.
+   */
+  readonly createRefuses?: readonly PaymentSuiteRefusal[];
+  /**
    * Makes the references of the suite's orders, for a provider that takes only some characters
    * (PayTR: letters and digits); `R-<time>` when missing.
    */
@@ -101,6 +109,25 @@ export interface PaymentSuiteTarget {
   readonly notification?: () => PaymentNotification;
   /** The same notification changed so it no longer verifies; its body with a space added when missing. */
   readonly tampered?: () => PaymentNotification;
+  /**
+   * The id of a dispute the fake knows that still takes an answer, for `getDispute` and
+   * `answerDispute`; their tests are skipped without it.
+   */
+  readonly disputeId?: string;
+  /**
+   * The answers to a dispute the driver gives; both when missing. A driver whose provider takes
+   * no text evidence leaves `contest` out, and the suite checks that it is refused (`action`).
+   */
+  readonly disputeActions?: readonly PaymentDisputeAction[];
+  /** A signed notification of a dispute; its event has `disputeId` and `disputeStatus`. */
+  readonly disputeNotification?: () => PaymentNotification;
+  /** A token the fake takes for `saveMethod`; `paymentMethod` when missing. */
+  readonly methodToken?: string;
+  /**
+   * The id the saved methods are listed under, for a driver with `saved-methods` and without
+   * `saved-customers` (PayPal: the merchant's own customer id).
+   */
+  readonly methodOwner?: string;
   /** Removes what the suite left behind, after the connection was closed. */
   readonly dispose?: () => Promise<void>;
 }
@@ -136,8 +163,9 @@ const HOUR_MS = 60 * 60 * 1000;
  * It runs every operation the driver lists in `features` with every field it takes; refuses an
  * invalid request before the driver; refuses the operations the driver lacks; maps the library's
  * errors (with `failNext`); verifies a notification (also with its body as a plain `Uint8Array`)
- * and refuses a tampered one; and fails an
- * operation after `close`.
+ * and refuses a tampered one; reads and answers a dispute (`disputeId`) and reads its notification
+ * (`disputeNotification`); keeps a customer and a saved payment method and pays with it; and
+ * fails an operation after `close`.
  */
 export function paymentSuite(_file: number, create: PaymentSuiteFactory): void {
   let target: PaymentSuiteTarget | undefined;
@@ -154,7 +182,11 @@ export function paymentSuite(_file: number, create: PaymentSuiteFactory): void {
   const value = (): number => opened().amount ?? 1050;
 
   /** The full request: every field, the refused ones left out. */
-  const request = (extra: Partial<PaymentCheckoutRequest> = {}): PaymentCheckoutRequest => {
+  const request = (
+    extra: Partial<PaymentCheckoutRequest> = {},
+    op: 'create' | 'checkout' = 'checkout',
+  ): PaymentCheckoutRequest => {
+    const left = op === 'create' ? [...refused(), ...(opened().createRefuses ?? [])] : refused();
     const total = value();
     const all: PaymentCheckoutRequest = {
       amount: { value: total, currency: currency() },
@@ -187,7 +219,7 @@ export function paymentSuite(_file: number, create: PaymentSuiteFactory): void {
       reason: undefined,
     };
     const kept = Object.fromEntries(
-      Object.entries(all).filter(([key]) => refused().every((field) => keys[field] !== key)),
+      Object.entries(all).filter(([key]) => left.every((field) => keys[field] !== key)),
     ) as unknown as PaymentCheckoutRequest;
     return { ...kept, ...extra };
   };
@@ -200,7 +232,7 @@ export function paymentSuite(_file: number, create: PaymentSuiteFactory): void {
       return paymentId;
     }
     const made = await payment.create({
-      ...request(),
+      ...request({}, 'create'),
       capture: has('capture') ? capture : 'automatic',
       ...(paymentMethod === undefined ? {} : { paymentMethod }),
     });
@@ -212,7 +244,10 @@ export function paymentSuite(_file: number, create: PaymentSuiteFactory): void {
     assert.notEqual(payment.id, '');
     assert.ok(PaymentStatusItems.includes(payment.status), payment.status);
     assert.equal(typeof payment.providerStatus, 'string');
-    assert.equal(payment.amount.currency, currency());
+    // Only a change the provider answers without the payment has no amount.
+    if (payment.amount !== undefined) {
+      assert.equal(payment.amount.currency, currency());
+    }
   };
 
   beforeAll(async () => {
@@ -234,11 +269,11 @@ export function paymentSuite(_file: number, create: PaymentSuiteFactory): void {
       }
       const { payment, paymentMethod } = opened();
       const made = await payment.create({
-        ...request(),
+        ...request({}, 'create'),
         ...(paymentMethod === undefined ? {} : { paymentMethod }),
       });
       assertPayment(made);
-      assert.equal(made.amount.value, value());
+      assert.equal(made.amount?.value, value());
     });
 
     test(`[payment-t73] opens a hosted checkout`, async (context) => {
@@ -307,7 +342,9 @@ export function paymentSuite(_file: number, create: PaymentSuiteFactory): void {
         });
         assert.notEqual(refund.id, '');
         assert.ok(PaymentRefundStatusItems.includes(refund.status), refund.status);
-        assert.equal(refund.amount.currency, currency());
+        if (refund.amount !== undefined) {
+          assert.equal(refund.amount.currency, currency());
+        }
       }
     });
 
@@ -339,8 +376,19 @@ export function paymentSuite(_file: number, create: PaymentSuiteFactory): void {
         const sending =
           op === 'checkout'
             ? payment.checkout(request(extra[field]))
-            : payment.create(request(extra[field]));
+            : payment.create(request(extra[field], 'create'));
         const e = await testTool.rejectionOf(sending);
+        assert.ok(e instanceof PaymentInvalidError, `${field}: ${String(e)}`);
+        assert.equal(e.params['field'], field);
+      }
+      for (const field of has('create') ? (opened().createRefuses ?? []) : []) {
+        const { paymentMethod } = opened();
+        const e = await testTool.rejectionOf(
+          payment.create({
+            ...request(extra[field], 'create'),
+            ...(paymentMethod === undefined ? {} : { paymentMethod }),
+          }),
+        );
         assert.ok(e instanceof PaymentInvalidError, `${field}: ${String(e)}`);
         assert.equal(e.params['field'], field);
       }
@@ -394,7 +442,7 @@ export function paymentSuite(_file: number, create: PaymentSuiteFactory): void {
       for (const feature of missing) {
         const amount = { value: 100, currency: currency() };
         const running: Partial<Record<PaymentFeature, () => Promise<unknown>>> = {
-          create: () => payment.create(request()),
+          create: () => payment.create(request({}, 'create')),
           checkout: () => payment.checkout(request()),
           get: () => payment.get(id),
           capture: () => payment.capture({ paymentId: id }),
@@ -403,6 +451,10 @@ export function paymentSuite(_file: number, create: PaymentSuiteFactory): void {
           refund: () => payment.refund({ paymentId: id }),
           'partial-refund': () => payment.refund({ paymentId: id, amount }),
           verify: () => payment.verify({ headers: {}, body: '{}' }),
+          'get-dispute': () => payment.getDispute('dp-1'),
+          'answer-dispute': () => payment.answerDispute({ disputeId: 'dp-1', action: 'accept' }),
+          'saved-customers': () => payment.saveCustomer({ customer: CUSTOMER }),
+          'saved-methods': () => payment.listMethods('cus-1'),
         };
         const run = running[feature];
         if (run === undefined || (feature === 'partial-capture' && !has('capture'))) {
@@ -432,7 +484,7 @@ export function paymentSuite(_file: number, create: PaymentSuiteFactory): void {
           ? payment.get(id)
           : has('checkout')
             ? payment.checkout(request())
-            : payment.create(request());
+            : payment.create(request({}, 'create'));
         const e = await testTool.rejectionOf(running);
         // A change the provider failed on its side (500, 502, 503) may have been made: its
         // outcome is unknown; a read keeps the class.
@@ -491,6 +543,173 @@ export function paymentSuite(_file: number, create: PaymentSuiteFactory): void {
     });
   });
 
+  describe(`disputes`, () => {
+    test(`[payment-t378] reads a dispute`, async (context) => {
+      const { payment, disputeId } = opened();
+      if (!has('get-dispute') || disputeId === undefined) {
+        context.skip();
+        return;
+      }
+      const dispute = await payment.getDispute(disputeId);
+      assert.equal(dispute.id, disputeId);
+      assert.ok(PaymentDisputeStatusItems.includes(dispute.status), dispute.status);
+      assert.equal(typeof dispute.providerStatus, 'string');
+      if (dispute.respondBy !== undefined) {
+        assert.ok(!Number.isNaN(dispute.respondBy.getTime()));
+      }
+    });
+
+    test(`[payment-t379] refuses a wrong answer to a dispute before the call, then answers it`, async (context) => {
+      const { payment, disputeId, calls } = opened();
+      if (!has('answer-dispute') || disputeId === undefined) {
+        context.skip();
+        return;
+      }
+      const actions = opened().disputeActions ?? ['accept', 'contest'];
+      const before = calls?.();
+      const cases: readonly (readonly [string, Parameters<typeof payment.answerDispute>[0]])[] = [
+        ['dispute-id', { disputeId: 'a b', action: 'accept' }],
+        ['action', { disputeId, action: 'ignore' as 'accept' }],
+        ['evidence', { disputeId, action: 'contest' }],
+        ['evidence', { disputeId, action: 'contest', evidence: ' ' }],
+        ['evidence', { disputeId, action: 'accept', evidence: 'The bike was returned late.' }],
+        ['idempotency-key', { disputeId, action: 'accept', idempotencyKey: 'a b' }],
+        ...(actions.includes('contest')
+          ? []
+          : [
+              [
+                'action',
+                { disputeId, action: 'contest', evidence: 'The bike was returned late.' },
+              ] as const,
+            ]),
+      ];
+      for (const [field, invalid] of cases) {
+        const e = await testTool.rejectionOf(payment.answerDispute(invalid));
+        assert.ok(e instanceof PaymentInvalidError, `${field}: ${String(e)}`);
+        assert.equal(e.params['field'], field);
+      }
+      assert.equal(calls?.(), before);
+      const answered = await payment.answerDispute(
+        actions.includes('contest')
+          ? {
+              disputeId,
+              action: 'contest',
+              evidence: 'The bike was handed over on the day; the signed form is attached.',
+            }
+          : { disputeId, action: 'accept' },
+      );
+      assert.equal(answered.id, disputeId);
+      assert.ok(PaymentDisputeStatusItems.includes(answered.status), answered.status);
+    });
+
+    test(`[payment-t380] a verified notification of a dispute names it and where it stands`, async (context) => {
+      const { payment, disputeNotification } = opened();
+      if (!has('verify') || disputeNotification === undefined) {
+        context.skip();
+        return;
+      }
+      const events = await payment.verify(disputeNotification());
+      const event = events.find((i) => i.disputeId !== undefined);
+      assert.ok(event !== undefined, 'no event of a dispute');
+      assert.notEqual(event.disputeId, '');
+      assert.ok(
+        event.disputeStatus !== undefined &&
+          PaymentDisputeStatusItems.includes(event.disputeStatus),
+        String(event.disputeStatus),
+      );
+      // The payment is not told to have changed by a dispute.
+      assert.equal(event.status, undefined);
+    });
+  });
+
+  describe(`saved customers and methods`, () => {
+    test(`[payment-t381] keeps a customer at the provider and deletes it`, async (context) => {
+      if (!has('saved-customers')) {
+        context.skip();
+      }
+      const { payment, calls } = opened();
+      const before = calls?.();
+      const e = await testTool.rejectionOf(
+        payment.saveCustomer({ customer: { email: 'not-an-address' } }),
+      );
+      assert.ok(e instanceof PaymentInvalidError, String(e));
+      assert.equal(e.params['field'], 'customer');
+      for (const id of ['', 'a b', '../x']) {
+        await assert.rejects(payment.deleteCustomer(id), PaymentInvalidError);
+      }
+      assert.equal(calls?.(), before);
+      const saved = await payment.saveCustomer({ customer: opened().customer ?? CUSTOMER });
+      assert.notEqual(saved.id, '');
+      await payment.deleteCustomer(saved.id);
+    });
+
+    test(`[payment-t382] saves a payment method, lists it, pays with it and forgets it`, async (context) => {
+      if (!has('saved-methods')) {
+        context.skip();
+      }
+      const { payment, paymentMethod, methodToken, methodOwner } = opened();
+      const token = methodToken ?? paymentMethod;
+      assert.ok(token !== undefined, 'a driver with saved-methods gives a methodToken');
+      const customerId = has('saved-customers')
+        ? (await payment.saveCustomer({ customer: opened().customer ?? CUSTOMER })).id
+        : undefined;
+      const owned = customerId === undefined ? {} : { customerId };
+      const saved = await payment.saveMethod({ ...owned, paymentMethod: token });
+      assert.notEqual(saved.id, '');
+      assert.equal(typeof saved.kind, 'string');
+      // Never more of a card than a receipt shows.
+      assert.ok(saved.last4 === undefined || /^[0-9]{2,4}$/.test(saved.last4), 'last4');
+      const owner = customerId ?? methodOwner;
+      if (owner !== undefined) {
+        const listed = await payment.listMethods(owner);
+        assert.ok(
+          listed.some((i) => i.id === saved.id),
+          'the saved method is not listed',
+        );
+      }
+      if (has('create')) {
+        const paid = await payment.create({
+          ...request({}, 'create'),
+          ...owned,
+          paymentMethod: saved.id,
+        });
+        assertPayment(paid);
+      }
+      await payment.deleteMethod({ ...owned, methodId: saved.id });
+    });
+
+    test(`[payment-t383] refuses a customer id it cannot use, before the call`, async (context) => {
+      const { payment, calls, paymentMethod, methodToken } = opened();
+      const before = calls?.();
+      if (has('saved-customers')) {
+        if (!has('saved-methods')) {
+          context.skip();
+          return;
+        }
+        // A driver that keeps customers saves a method below one of them.
+        const e = await testTool.rejectionOf(
+          payment.saveMethod({ paymentMethod: methodToken ?? paymentMethod ?? 'token' }),
+        );
+        assert.ok(e instanceof PaymentInvalidError, String(e));
+        assert.equal(e.params['field'], 'customer-id');
+      } else if (has('create')) {
+        const e = await testTool.rejectionOf(
+          payment.create({
+            ...request({}, 'create'),
+            customerId: 'cus-1',
+            ...(paymentMethod === undefined ? {} : { paymentMethod }),
+          }),
+        );
+        assert.ok(e instanceof PaymentInvalidError, String(e));
+        assert.equal(e.params['field'], 'customer-id');
+      } else {
+        context.skip();
+        return;
+      }
+      assert.equal(calls?.(), before);
+    });
+  });
+
   describe(`closed`, () => {
     test(`[payment-t83] an operation after close fails as unavailable`, async () => {
       const { payment } = opened();
@@ -501,7 +720,7 @@ export function paymentSuite(_file: number, create: PaymentSuiteFactory): void {
         ? payment.get(id)
         : has('checkout')
           ? payment.checkout(request())
-          : payment.create(request());
+          : payment.create(request({}, 'create'));
       await assert.rejects(running, PaymentUnavailableError);
     });
   });

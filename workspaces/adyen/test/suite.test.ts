@@ -1,7 +1,7 @@
 import { PaymentAdyen } from '@leyyo/payment-adyen';
 import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment-testing';
 import { attachFetch, useFakeApi, type FakeAnswer } from './fake-api.ts';
-import { answerOf, CARD, errorOf, KEYS, notificationOf } from './adyen-api.ts';
+import { answerOf, CARD, errorOf, itemOf, KEYS, notificationOf } from './adyen-api.ts';
 
 /** Adyen's answer for each failure the suite asks for. */
 const FAILURES: Readonly<Record<PaymentSuiteFailure, FakeAnswer>> = {
@@ -38,6 +38,10 @@ paymentSuite(1, async () => {
     },
     calls: () => api.requests().length,
     notification: () => notificationOf(),
+    disputeNotification: () =>
+      notificationOf([
+        itemOf({ eventCode: 'CHARGEBACK', pspReference: 'DSP1', originalReference: 'PSP1' }),
+      ]),
     // Adyen signs fields of the items, not the body: a changed amount breaks the signature.
     tampered: () => {
       const valid = notificationOf();

@@ -70,7 +70,13 @@ interface IyzicoPayment extends IyzicoAnswer {
   readonly basketId?: string | null;
   readonly conversationId?: string | null;
   readonly token?: string;
-  readonly itemTransactions?: readonly { readonly paymentTransactionId?: string | number }[];
+  readonly itemTransactions?: readonly IyzicoItemTransaction[];
+}
+
+/** An item of a payment: its transaction, refunded by its id, and what was paid for it. */
+interface IyzicoItemTransaction {
+  readonly paymentTransactionId?: string | number;
+  readonly paidPrice?: number;
 }
 
 /** The answer of `checkoutform/initialize`. */
@@ -326,8 +332,8 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
   /**
    * A refund by the payment's id (`v2/payment/refund`), all of it or a part. iyzico refunds per
    * basket item: v2 picks the item, which it does not recommend for a basket of several, so a
-   * payment of several items is refused (`PaymentRejectedError`). Without an amount, the payment's
-   * `paidPrice` is refunded, read first.
+   * payment of several items is refunded item by item (`payment/refund` by `paymentTransactionId`,
+   * see `_refundItems`). Without an amount, the payment's `paidPrice` is refunded, read first.
    */
   protected override async refundPayment(
     native: PaymentIyzicoNative,
@@ -337,12 +343,7 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
     const id = this._numberOf(wire.paymentId, 'refund');
     const payment = await this._detailOf(native, id, signal);
     if ((payment.itemTransactions?.length ?? 0) > 1) {
-      throw new PaymentRejectedError({
-        connection: this.name,
-        driver: this.tech,
-        op: 'refund',
-        reason: 'several-items',
-      });
+      return this._refundItems(native, wire, id, payment, signal);
     }
     let price: string;
     let currency: string;
@@ -383,6 +384,94 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
       status: 'succeeded',
       providerStatus: answer.status ?? 'success',
       amount,
+    };
+  }
+
+  /**
+   * A refund of a payment of several items: the amount (all of what was paid without one) is spread
+   * over the items in their order, each taking up to its `paidPrice`, and each share is a refund v1
+   * of its `paymentTransactionId`. The plan is made before any call, so an amount above what the
+   * items were paid is `PaymentRejectedError` (`reason: 'above-items'`) with nothing sent. iyzico
+   * refunds each item on its own: when a call fails after others went through, the error is
+   * `PaymentProviderError` (`reason: 'partly-refunded'`) with the refunded transactions and amount,
+   * so the caller refunds the rest instead of repeating the whole.
+   * @throws {PaymentProviderError} for a payment whose items or currency cannot be read.
+   */
+  private async _refundItems(
+    native: PaymentIyzicoNative,
+    wire: WireRefund,
+    id: string,
+    payment: IyzicoPayment,
+    signal: AbortSignal,
+  ): Promise<PaymentRefund> {
+    const currency = payment.currency;
+    const paid = this._moneyOf(payment.paidPrice, currency);
+    if (typeof currency !== 'string' || paid === undefined) {
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
+    }
+    let left = wire.amount?.value ?? paid.value;
+    const plan: { readonly transaction: string; readonly value: number }[] = [];
+    for (const item of payment.itemTransactions ?? []) {
+      const share = this._moneyOf(item.paidPrice, currency);
+      if (item.paymentTransactionId === undefined || share === undefined) {
+        throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
+      }
+      const value = Math.min(left, share.value);
+      if (value > 0) {
+        plan.push({ transaction: String(item.paymentTransactionId), value });
+        left -= value;
+      }
+    }
+    if (left > 0) {
+      throw new PaymentRejectedError({
+        connection: this.name,
+        driver: this.tech,
+        op: 'refund',
+        reason: 'above-items',
+      });
+    }
+    const conversationId = wire.reference ?? wire.idempotencyKey;
+    const refunded: string[] = [];
+    let total = 0;
+    for (const { transaction, value } of plan) {
+      const price = this._priceOf(paymentCurrencyTool.toDecimal(value, currency));
+      let answer: IyzicoMoney;
+      try {
+        answer = await this._call<IyzicoMoney>(
+          native,
+          'payment/refund',
+          { conversationId, paymentTransactionId: transaction, price, currency },
+          signal,
+          'refund',
+        );
+        // iyzico's docs sign a refund the same way as one of v2.
+        this._checkSignature(
+          answer,
+          [answer.paymentId, answer.price, answer.currency, answer.conversationId],
+          'refund',
+        );
+      } catch (e) {
+        if (refunded.length === 0) {
+          throw e;
+        }
+        throw PaymentProviderError.from(e, {
+          connection: this.name,
+          driver: this.tech,
+          op: 'refund',
+          reason: 'partly-refunded',
+          refundedTransactions: refunded,
+          refundedAmount: paymentCurrencyTool.toDecimal(total, currency),
+        });
+      }
+      refunded.push(transaction);
+      total += this._moneyOf(answer.price, answer.currency ?? currency)?.value ?? value;
+    }
+    return {
+      id: conversationId,
+      paymentId: id,
+      status: 'succeeded',
+      providerStatus: 'success',
+      amount: { value: total, currency },
     };
   }
 

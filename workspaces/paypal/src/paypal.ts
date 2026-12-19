@@ -18,6 +18,8 @@ import {
   type Payment,
   type PaymentAmount,
   type PaymentCheckout,
+  type PaymentDispute,
+  type PaymentDisputeStatus,
   type PaymentErrorClass,
   type PaymentEvent,
   type PaymentFeature,
@@ -25,13 +27,19 @@ import {
   type PaymentOperation,
   type PaymentRefund,
   type PaymentRefundStatus,
+  type PaymentSavedMethod,
   type PaymentSettings,
   type PaymentStatus,
   type WireAmount,
   type WireCancel,
   type WireCapture,
   type WireCheckout,
+  type WireCreate,
+  type WireDisputeAnswer,
+  type WireMethodDelete,
+  type WireMethodSave,
   type WireNotification,
+  type WireOrder,
   type WireRefund,
   type PaymentTransport,
 } from '@leyyo/payment';
@@ -93,12 +101,52 @@ interface PaypalOrder {
   readonly links?: readonly PaypalLink[];
 }
 
+/** A dispute of the Disputes API v1, with what the driver reads. */
+interface PaypalDispute {
+  readonly dispute_id?: string;
+  readonly status?: string;
+  readonly dispute_life_cycle_stage?: string;
+  readonly reason?: string;
+  readonly dispute_amount?: PaypalMoney;
+  readonly dispute_outcome?: { readonly outcome_code?: string };
+  readonly seller_response_due_date?: string;
+  readonly disputed_transactions?: readonly {
+    readonly seller_transaction_id?: string;
+    readonly custom?: string;
+  }[];
+}
+
+/** A card of a payment token: never more than a receipt shows. */
+interface PaypalTokenCard {
+  readonly last_digits?: string;
+  readonly brand?: string;
+  readonly expiry?: string;
+}
+
+/** A payment token of the Payment Method Tokens API v3. */
+interface PaypalToken {
+  readonly id?: string;
+  readonly customer?: { readonly id?: string };
+  readonly payment_source?: {
+    readonly card?: PaypalTokenCard;
+    readonly paypal?: object;
+    readonly venmo?: object;
+    readonly apple_pay?: { readonly card?: PaypalTokenCard };
+  };
+}
+
+/** A page of the payment tokens of a customer. */
+interface PaypalTokenPage {
+  readonly total_pages?: number;
+  readonly payment_tokens?: readonly PaypalToken[];
+}
+
 /** An event of a webhook. */
 interface PaypalEvent {
   readonly id?: string;
   readonly event_type?: string;
   readonly create_time?: string;
-  readonly resource?: PaypalOrder & PaypalPart;
+  readonly resource?: PaypalOrder & PaypalPart & PaypalDispute;
 }
 
 /** The body of PayPal's errors. */
@@ -198,6 +246,52 @@ const REFUND_STATUSES: Readonly<Record<string, PaymentRefundStatus>> = {
   CANCELLED: 'canceled',
 };
 
+/**
+ * The outcomes of a resolved dispute: the customer's favour and an accepted claim are `lost`; the
+ * merchant's favour, a payout of PayPal (its protection), a dispute the customer canceled, a
+ * denied one and one closed without a decision leave the money with the merchant.
+ */
+const DISPUTE_OUTCOMES: Readonly<Record<string, PaymentDisputeStatus>> = {
+  RESOLVED_BUYER_FAVOUR: 'lost',
+  ACCEPTED: 'lost',
+  RESOLVED_SELLER_FAVOUR: 'won',
+  RESOLVED_WITH_PAYOUT: 'won',
+  CANCELED_BY_BUYER: 'won',
+  DENIED: 'won',
+  NONE: 'won',
+};
+
+/** The statuses of a dispute that is not resolved, past the inquiry stage. */
+const DISPUTE_STATUSES: Readonly<Record<string, PaymentDisputeStatus>> = {
+  OPEN: 'needs-response',
+  WAITING_FOR_SELLER_RESPONSE: 'needs-response',
+  WAITING_FOR_BUYER_RESPONSE: 'under-review',
+  UNDER_REVIEW: 'under-review',
+  OTHER: 'under-review',
+};
+
+/** The note of an accepted claim, which PayPal requires; PayPal sees it, the customer does not. */
+const ACCEPT_NOTE = 'The merchant accepts the claim.';
+
+/**
+ * The payment sources of an order that take a `vault_id`, with the fields of their
+ * `experience_context` the driver fills.
+ */
+const VAULT_SOURCES: Readonly<Record<string, readonly ('return_url' | 'cancel_url' | 'locale')[]>> =
+  {
+    card: ['return_url', 'cancel_url'],
+    paypal: ['return_url', 'cancel_url', 'locale'],
+    venmo: [],
+    apple_pay: ['return_url', 'cancel_url'],
+  };
+
+/** An id of the vault (a payment token, a setup token, a customer): 7 to 36 characters. */
+const VAULT_ID = /^[0-9a-zA-Z_-]{7,36}$/;
+
+/** The tokens of a page of the vault's list, and the pages it has at most. */
+const TOKEN_PAGE_SIZE = 5;
+const TOKEN_PAGES = 10;
+
 /** PayPal's issues (`details[].issue`) and names that say more than the status. */
 const ISSUES: Readonly<Partial<Record<string, PaymentErrorClass>>> = {
   INSTRUMENT_DECLINED: PaymentDeclinedError,
@@ -214,13 +308,16 @@ const ISSUES: Readonly<Partial<Record<string, PaymentErrorClass>>> = {
 };
 
 /**
- * PayPal over its Orders API v2 and Payments API v2 through `HttpClient` of `@leyyo/http`,
- * without the SDK: an OAuth token of the client-credentials grant (`oidcClientCredentials`) as a
- * bearer token, `PayPal-Request-Id` on every call that changes something,
- * `Prefer: return=representation`. A payment is an order: `checkout` creates it and answers the
- * buyer's approval page, `capture` captures (or authorizes and captures) it, `refund` refunds its
- * capture. Notifications are confirmed by PayPal's `verify-webhook-signature`. Opening makes no
- * call; the first call takes the token.
+ * PayPal over its Orders API v2, Payments API v2, Payment Method Tokens API v3 and Disputes API
+ * v1 through `HttpClient` of `@leyyo/http`, without the SDK: an OAuth token of the
+ * client-credentials grant (`oidcClientCredentials`) as a bearer token, `PayPal-Request-Id` on
+ * every call that changes something and takes one, `Prefer: return=representation`. A payment is
+ * an order: `checkout` creates it and answers the buyer's approval page, `create` pays one with a
+ * saved payment method of the vault, `capture` captures (or authorizes and captures) it, `refund`
+ * refunds its capture. A saved method is a payment token of the vault, made from an approved
+ * setup token; PayPal keeps no customers of its own to manage. A dispute is read and its claim
+ * accepted; contesting needs documents, which go through `native`. Notifications are confirmed by
+ * PayPal's `verify-webhook-signature`. Opening makes no call; the first call takes the token.
  */
 export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions> {
   /** PayPal's certificates by address, kept until they expire. */
@@ -228,6 +325,7 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
   /** The roots of certificate chains in place of those of Node.js; only tests set them. */
   private _roots: readonly X509Certificate[] | undefined;
   readonly features: readonly PaymentFeature[] = [
+    'create',
     'checkout',
     'get',
     'capture',
@@ -236,6 +334,22 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
     'refund',
     'partial-refund',
     'verify',
+    'get-dispute',
+    'answer-dispute',
+    'saved-methods',
+  ];
+  /**
+   * The calls that send `PayPal-Request-Id`: PayPal's reference lists the header for orders,
+   * payments and payment tokens, and for no call of the Disputes API, so an answer to a dispute
+   * carries no key.
+   */
+  override readonly idempotentOperations: readonly PaymentOperation[] = [
+    'create',
+    'checkout',
+    'capture',
+    'cancel',
+    'refund',
+    'save-method',
   ];
 
   /** The setup of a PayPal connection; `main` without a name. */
@@ -308,6 +422,64 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
     return Promise.resolve();
   }
 
+  /**
+   * An order paid with a saved payment method of the vault (`payment_source.<kind>.vault_id`):
+   * PayPal authorizes or captures it at once, without the customer. The kind of the method
+   * (`card`, `paypal`, `venmo`, `apple_pay`) is `paymentMethodType`; without it the payment token
+   * is read first and its own kind used. The `returnUrl`, the `cancelUrl` and the locale go into
+   * the source's `experience_context` as far as it has them. A payment without a saved method is
+   * PayPal's own page: `checkout`.
+   * @throws {PaymentInvalidError} `payment-method` without one, `payment-method-type` for a kind
+   * that takes no `vault_id`, `metadata`.
+   */
+  protected override async createPayment(
+    native: HttpClient,
+    wire: WireCreate,
+    signal: AbortSignal,
+  ): Promise<Payment> {
+    const { paymentMethod, paymentMethodType } = wire;
+    if (paymentMethod === undefined) {
+      this.refuse('create', 'payment-method');
+    }
+    if (wire.metadata !== undefined) {
+      this.refuse('create', 'metadata');
+    }
+    if (paymentMethodType !== undefined && !Object.hasOwn(VAULT_SOURCES, paymentMethodType)) {
+      this.refuse('create', 'payment-method-type');
+    }
+    const unit = this._unitOf(wire, 'create');
+    const kind =
+      paymentMethodType ?? this._kindOf(await this._token(native, paymentMethod, signal));
+    const fields = Object.hasOwn(VAULT_SOURCES, kind) ? VAULT_SOURCES[kind] : undefined;
+    if (fields === undefined) {
+      // A token of a kind the Orders API takes no `vault_id` for.
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'create' });
+    }
+    const given = { return_url: wire.returnUrl, cancel_url: wire.cancelUrl, locale: wire.locale };
+    const context = Object.fromEntries(
+      fields.filter((f) => given[f] !== undefined).map((f) => [f, given[f]]),
+    );
+    const body = {
+      intent: wire.capture === 'manual' ? 'AUTHORIZE' : 'CAPTURE',
+      purchase_units: [unit],
+      payment_source: {
+        [kind]: {
+          vault_id: paymentMethod,
+          ...(Object.keys(context).length === 0 ? {} : { experience_context: context }),
+        },
+      },
+    };
+    return this._paymentOf(
+      await this._post<PaypalOrder>(
+        native,
+        'v2/checkout/orders',
+        body,
+        signal,
+        wire.idempotencyKey,
+      ),
+    );
+  }
+
   protected override async createCheckout(
     native: HttpClient,
     wire: WireCheckout,
@@ -319,30 +491,9 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
     if (wire.expiresAt !== undefined) {
       this.refuse('checkout', 'expires-at');
     }
-    const { currency } = wire.amount;
-    const item = wire.hasItems
-      ? {
-          items: wire.items.map((i) => ({
-            name: i.name,
-            quantity: String(i.quantity),
-            unit_amount: this._moneyFor(i.unitAmount, 'checkout'),
-            ...(i.id === undefined ? {} : { sku: i.id }),
-          })),
-        }
-      : {};
-    const total = this._moneyFor(wire.amount, 'checkout');
     const body = {
       intent: wire.capture === 'manual' ? 'AUTHORIZE' : 'CAPTURE',
-      purchase_units: [
-        {
-          custom_id: wire.reference,
-          ...(wire.description === undefined ? {} : { description: wire.description }),
-          amount: wire.hasItems
-            ? { ...total, breakdown: { item_total: { ...total, currency_code: currency } } }
-            : total,
-          ...item,
-        },
-      ],
+      purchase_units: [this._unitOf(wire, 'checkout')],
       payment_source: {
         paypal: {
           ...(wire.customer?.email === undefined ? {} : { email_address: wire.customer.email }),
@@ -520,6 +671,131 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
       providerStatus: refund.status,
       amount: money,
     };
+  }
+
+  /**
+   * A dispute (`GET /v1/customer/disputes/{id}`). Its `paymentId` is the order of the disputed
+   * capture: the dispute names the capture (`seller_transaction_id`), so the capture is read for
+   * its order (`GET /v2/payments/captures/{id}`); a transaction PayPal knows no capture for
+   * leaves the `paymentId` out.
+   */
+  protected override async readDispute(
+    native: HttpClient,
+    disputeId: string,
+    signal: AbortSignal,
+  ): Promise<PaymentDispute> {
+    const { body } = await native.get<PaypalDispute>(
+      `v1/customer/disputes/${encodeURIComponent(disputeId)}`,
+      { signal, retry: false },
+    );
+    const captureId = body.disputed_transactions?.find(
+      (t) => typeof t.seller_transaction_id === 'string',
+    )?.seller_transaction_id;
+    const orderId =
+      captureId === undefined ? undefined : await this._orderIdOf(native, captureId, signal);
+    return this._disputeOf(body, orderId);
+  }
+
+  /**
+   * `accept` accepts the claim in full (`POST /v1/customer/disputes/{id}/accept-claim` with the
+   * note PayPal requires): the dispute closes in the customer's favour and PayPal refunds from the
+   * merchant's account. The answer is the dispute read again. `contest` is not taken: PayPal asks
+   * for evidence of the types it names, mostly as documents (`provide-evidence`), and takes notes
+   * alone only in some stages (`provide-supporting-info`); both go through `native`.
+   * @throws {PaymentInvalidError} `action` for `contest`.
+   */
+  protected override async answerPaymentDispute(
+    native: HttpClient,
+    wire: WireDisputeAnswer,
+    signal: AbortSignal,
+  ): Promise<PaymentDispute> {
+    if (wire.action !== 'accept') {
+      this.refuse('answer-dispute', 'action');
+    }
+    await this._post<unknown>(
+      native,
+      `v1/customer/disputes/${encodeURIComponent(wire.disputeId)}/accept-claim`,
+      { note: ACCEPT_NOTE },
+      signal,
+    );
+    return this.readDispute(native, wire.disputeId, signal);
+  }
+
+  /**
+   * A payment token of the vault from a setup token the customer approved
+   * (`POST /v3/vault/payment-tokens`); `customerId`, when given, is the customer the token is
+   * kept under, else PayPal uses the one of the setup token (or makes one) and answers it.
+   * @throws {PaymentInvalidError} `customer-id` for one that is not 7 to 36 letters, digits, `_`
+   * and `-`.
+   */
+  protected override async savePaymentMethod(
+    native: HttpClient,
+    wire: WireMethodSave,
+    signal: AbortSignal,
+  ): Promise<PaymentSavedMethod> {
+    if (wire.customerId !== undefined && !VAULT_ID.test(wire.customerId)) {
+      this.refuse('save-method', 'customer-id');
+    }
+    const body = {
+      payment_source: { token: { id: wire.paymentMethod, type: 'SETUP_TOKEN' } },
+      ...(wire.customerId === undefined ? {} : { customer: { id: wire.customerId } }),
+    };
+    const token = await this._post<PaypalToken>(
+      native,
+      'v3/vault/payment-tokens',
+      body,
+      signal,
+      wire.idempotencyKey,
+    );
+    return this._methodOf(token, 'save-method');
+  }
+
+  /**
+   * The payment tokens of a customer (`GET /v3/vault/payment-tokens?customer_id=`), page by page:
+   * PayPal answers 5 a page and 10 pages at most.
+   * @throws {PaymentInvalidError} `customer-id` for one that is not 7 to 36 letters, digits, `_`
+   * and `-`.
+   */
+  protected override async listPaymentMethods(
+    native: HttpClient,
+    customerId: string,
+    signal: AbortSignal,
+  ): Promise<readonly PaymentSavedMethod[]> {
+    if (!VAULT_ID.test(customerId)) {
+      this.refuse('list-methods', 'customer-id');
+    }
+    const methods: PaymentSavedMethod[] = [];
+    let pages = 1;
+    for (let page = 1; page <= Math.min(pages, TOKEN_PAGES); page++) {
+      const { body } = await native.get<PaypalTokenPage>('v3/vault/payment-tokens', {
+        query: {
+          customer_id: customerId,
+          page_size: TOKEN_PAGE_SIZE,
+          page,
+          total_required: true,
+        },
+        signal,
+        retry: false,
+      });
+      // The count of the first page holds for the walk.
+      pages = page === 1 ? (body.total_pages ?? 1) : pages;
+      for (const token of body.payment_tokens ?? []) {
+        methods.push(this._methodOf({ customer: { id: customerId }, ...token }, 'list-methods'));
+      }
+    }
+    return methods;
+  }
+
+  /** Deletes a payment token (`DELETE /v3/vault/payment-tokens/{id}`); its customer is not needed. */
+  protected override async deletePaymentMethod(
+    native: HttpClient,
+    wire: WireMethodDelete,
+    signal: AbortSignal,
+  ): Promise<void> {
+    await native.delete(`v3/vault/payment-tokens/${encodeURIComponent(wire.methodId)}`, {
+      signal,
+      retry: false,
+    });
   }
 
   /**
@@ -743,16 +1019,150 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
     return body;
   }
 
-  /** A `POST` of JSON with `PayPal-Request-Id`. */
+  /** `GET` of a payment token of the vault. */
+  private async _token(native: HttpClient, id: string, signal: AbortSignal): Promise<PaypalToken> {
+    const { body } = await native.get<PaypalToken>(
+      `v3/vault/payment-tokens/${encodeURIComponent(id)}`,
+      { signal, retry: false },
+    );
+    return body;
+  }
+
+  /**
+   * The order of a capture (`supplementary_data.related_ids.order_id`); `undefined` for a
+   * transaction PayPal has no capture of (one made outside the Orders API).
+   */
+  private async _orderIdOf(
+    native: HttpClient,
+    captureId: string,
+    signal: AbortSignal,
+  ): Promise<string | undefined> {
+    try {
+      const { body } = await native.get<PaypalPart>(
+        `v2/payments/captures/${encodeURIComponent(captureId)}`,
+        { signal, retry: false },
+      );
+      return body.supplementary_data?.related_ids?.order_id;
+    } catch (e) {
+      if (this.mapError(e, 'get-dispute') instanceof PaymentNotFoundError) {
+        return undefined;
+      }
+      throw e;
+    }
+  }
+
+  /** The purchase unit of an order: the reference, the description, the amount and the items. */
+  private _unitOf(wire: WireOrder, op: PaymentOperation): Readonly<Record<string, unknown>> {
+    const total = this._moneyFor(wire.amount, op);
+    return {
+      custom_id: wire.reference,
+      ...(wire.description === undefined ? {} : { description: wire.description }),
+      amount: wire.hasItems ? { ...total, breakdown: { item_total: { ...total } } } : total,
+      ...(wire.hasItems
+        ? {
+            items: wire.items.map((i) => ({
+              name: i.name,
+              quantity: String(i.quantity),
+              unit_amount: this._moneyFor(i.unitAmount, op),
+              ...(i.id === undefined ? {} : { sku: i.id }),
+            })),
+          }
+        : {}),
+    };
+  }
+
+  /** The kind of a payment token: the name of its payment source (`card`, `paypal`). */
+  private _kindOf(token: PaypalToken): string {
+    return Object.keys(token.payment_source ?? {})[0] ?? 'unknown';
+  }
+
+  /**
+   * A payment token as a saved method: its kind and, of a card, the brand, the last digits and
+   * the expiry; never more.
+   * @throws {PaymentProviderError} for an answer without an id.
+   */
+  private _methodOf(token: PaypalToken, op: PaymentOperation): PaymentSavedMethod {
+    if (typeof token.id !== 'string') {
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op });
+    }
+    return {
+      id: token.id,
+      ...(token.customer?.id === undefined ? {} : { customerId: token.customer.id }),
+      kind: this._kindOf(token),
+      ...this._cardOf(token.payment_source?.card ?? token.payment_source?.apple_pay?.card ?? {}),
+    };
+  }
+
+  /** What a receipt shows of a card: the brand, two to four last digits, the expiry (`YYYY-MM`). */
+  private _cardOf(
+    card: PaypalTokenCard,
+  ): Pick<PaymentSavedMethod, 'brand' | 'last4' | 'expiryMonth' | 'expiryYear'> {
+    const expiry = /^([0-9]{4})-(0[1-9]|1[0-2])$/.exec(card.expiry ?? '');
+    const last4 = card.last_digits;
+    return {
+      ...(card.brand === undefined ? {} : { brand: card.brand }),
+      ...(last4 !== undefined && /^[0-9]{2,4}$/.test(last4) ? { last4 } : {}),
+      ...(expiry === null ? {} : { expiryMonth: Number(expiry[2]), expiryYear: Number(expiry[1]) }),
+    };
+  }
+
+  /**
+   * Where a dispute stands: a resolved one by its outcome, one in the inquiry stage `inquiry`,
+   * any other by its status; `undefined` when PayPal does not tell (a resolved dispute without an
+   * outcome the driver knows).
+   */
+  private _disputeStatusOf(dispute: PaypalDispute): PaymentDisputeStatus | undefined {
+    if (dispute.status === 'RESOLVED') {
+      return DISPUTE_OUTCOMES[dispute.dispute_outcome?.outcome_code ?? ''];
+    }
+    if (dispute.dispute_life_cycle_stage === 'INQUIRY') {
+      return 'inquiry';
+    }
+    return DISPUTE_STATUSES[dispute.status ?? ''];
+  }
+
+  /**
+   * A dispute, mapped. One whose standing PayPal does not tell stays `under-review`, with
+   * PayPal's status in `providerStatus`.
+   * @throws {PaymentProviderError} for an answer without an id or a status.
+   */
+  private _disputeOf(dispute: PaypalDispute, orderId: string | undefined): PaymentDispute {
+    const { dispute_id: id, status: providerStatus } = dispute;
+    if (typeof id !== 'string' || typeof providerStatus !== 'string') {
+      throw new PaymentProviderError({
+        connection: this.name,
+        driver: this.tech,
+        op: 'get-dispute',
+      });
+    }
+    const status = this._disputeStatusOf(dispute) ?? 'under-review';
+    const amount = this._amountOf(dispute.dispute_amount);
+    const due =
+      dispute.seller_response_due_date === undefined
+        ? undefined
+        : new Date(dispute.seller_response_due_date);
+    const isWaiting = status === 'needs-response' || status === 'inquiry';
+    return {
+      id,
+      ...(orderId === undefined ? {} : { paymentId: orderId }),
+      status,
+      providerStatus,
+      ...(amount === undefined ? {} : { amount }),
+      ...(dispute.reason === undefined ? {} : { reason: dispute.reason }),
+      ...(isWaiting && due !== undefined && !Number.isNaN(due.getTime()) ? { respondBy: due } : {}),
+    };
+  }
+
+  /** A `POST` of JSON, with `PayPal-Request-Id` when the call takes a key. */
   private async _post<T>(
     native: HttpClient,
     path: string,
     body: unknown,
     signal: AbortSignal,
-    key: string,
+    key?: string,
   ): Promise<T> {
     const answer = await native.post<T>(path, body ?? {}, {
-      headers: { 'PayPal-Request-Id': key },
+      ...(key === undefined ? {} : { headers: { 'PayPal-Request-Id': key } }),
       signal,
       retry: false,
     });
@@ -888,6 +1298,25 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
     return 'succeeded';
   }
 
+  /**
+   * What an event of a dispute tells: the dispute, where it stands, the disputed amount and the
+   * reference of the order (`custom` of the disputed transaction). Never the `paymentId`: the
+   * dispute names the disputed capture, not its order, which `getDispute` answers.
+   */
+  private _disputeEventOf(
+    dispute: PaypalDispute,
+  ): Pick<PaymentEvent, 'disputeId' | 'disputeStatus' | 'amount' | 'reference'> {
+    const disputeStatus = this._disputeStatusOf(dispute);
+    const amount = this._amountOf(dispute.dispute_amount);
+    const custom = dispute.disputed_transactions?.find((t) => t.custom !== undefined)?.custom;
+    return {
+      ...(dispute.dispute_id === undefined ? {} : { disputeId: dispute.dispute_id }),
+      ...(disputeStatus === undefined ? {} : { disputeStatus }),
+      ...(amount === undefined ? {} : { amount }),
+      ...(custom === undefined ? {} : { reference: custom }),
+    };
+  }
+
   /** An event of a webhook as a payment event. */
   private _eventOf(event: PaypalEvent): PaymentEvent {
     const type = event.event_type ?? 'unknown';
@@ -907,6 +1336,9 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
         amount: payment.amount,
         ...(payment.reference === undefined ? {} : { reference: payment.reference }),
       };
+    }
+    if (type.startsWith('CUSTOMER.DISPUTE.')) {
+      return { ...base, ...this._disputeEventOf(resource) };
     }
     const amount = this._amountOf(resource.amount);
     const orderId = resource.supplementary_data?.related_ids?.order_id;

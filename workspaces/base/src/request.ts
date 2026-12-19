@@ -1,4 +1,5 @@
 import type { PaymentCaptureMode } from './payment-capture-mode.ts';
+import type { PaymentDisputeAction } from './payment-dispute-action.ts';
 
 /**
  * An amount of money: `value` in the minor unit of `currency` (cents of `USD`, yen of `JPY`, fils
@@ -127,6 +128,12 @@ export interface PaymentCreateRequest extends PaymentOrder {
    * `payment_method_id`: `visa`, `master`, `pix`); 1 to 64 characters.
    */
   readonly paymentMethodType?: string | undefined;
+  /**
+   * The provider's id of a customer kept there (`saveCustomer`), whose saved payment method
+   * `paymentMethod` is; only for a driver with `saved-customers`. `customer.id` is the
+   * application's own id, never this one.
+   */
+  readonly customerId?: string | undefined;
 }
 
 /** A hosted page of the provider that takes the payment (`checkout`). */
@@ -167,6 +174,50 @@ export interface PaymentRefundRequest extends PaymentIdempotent {
   readonly reason?: string | undefined;
   /** The application's own id of the refund: 1 to 64 characters. */
   readonly reference?: string | undefined;
+}
+
+/** An answer to a dispute (`answerDispute`). */
+export interface PaymentDisputeAnswerRequest extends PaymentIdempotent {
+  /** The provider's id of the dispute. */
+  readonly disputeId: string;
+  /** `accept` to give the money back, `contest` to send the evidence and let the bank decide. */
+  readonly action: PaymentDisputeAction;
+  /**
+   * The evidence of a `contest`, as text: what was sold, how it was delivered, why the claim is
+   * wrong; 1 to 5000 characters, required for `contest`, refused for `accept`. Never a card number.
+   * Files (a receipt, a signature) go through the provider's own API with `native`.
+   */
+  readonly evidence?: string | undefined;
+}
+
+/** A customer to keep at the provider (`saveCustomer`). */
+export interface PaymentCustomerSaveRequest extends PaymentIdempotent {
+  /**
+   * The customer: its `id` is the application's own id, kept by the provider as its reference;
+   * the name, the e-mail and the phone as far as the provider takes them. Personal data: it stays
+   * at the provider until `deleteCustomer`.
+   */
+  readonly customer: PaymentCustomer;
+}
+
+/** A payment method to save for a customer (`saveMethod`). */
+export interface PaymentMethodSaveRequest extends PaymentIdempotent {
+  /** The provider's id of the customer; required by a driver with `saved-customers`. */
+  readonly customerId?: string | undefined;
+  /**
+   * The provider's token of the payment method, made by its component in the browser (a Stripe
+   * `pm_...`, a Braintree nonce, a Square `cnon:...`, a PayPal setup token); never a card number.
+   * @see PCI DSS 4.0.1
+   */
+  readonly paymentMethod: string;
+}
+
+/** A saved payment method to forget (`deleteMethod`). */
+export interface PaymentMethodDeleteRequest {
+  /** The provider's id of the saved method. */
+  readonly methodId: string;
+  /** The provider's id of its customer, for a provider that keeps methods below a customer. */
+  readonly customerId?: string | undefined;
 }
 
 /**
@@ -242,6 +293,7 @@ export interface WireOrder {
 export interface WireCreate extends WireOrder {
   readonly paymentMethod?: string | undefined;
   readonly paymentMethodType?: string | undefined;
+  readonly customerId?: string | undefined;
 }
 
 /** A `checkout` as drivers get it. */
@@ -270,6 +322,33 @@ export interface WireRefund {
   readonly amount?: WireAmount | undefined;
   readonly reason?: string | undefined;
   readonly reference?: string | undefined;
+}
+
+/** An `answerDispute` as drivers get it: the evidence always there for `contest`. */
+export interface WireDisputeAnswer {
+  readonly idempotencyKey: string;
+  readonly disputeId: string;
+  readonly action: PaymentDisputeAction;
+  readonly evidence?: string | undefined;
+}
+
+/** A `saveCustomer` as drivers get it. */
+export interface WireCustomerSave {
+  readonly idempotencyKey: string;
+  readonly customer: PaymentCustomer;
+}
+
+/** A `saveMethod` as drivers get it. */
+export interface WireMethodSave {
+  readonly idempotencyKey: string;
+  readonly customerId?: string | undefined;
+  readonly paymentMethod: string;
+}
+
+/** A `deleteMethod` as drivers get it. */
+export interface WireMethodDelete {
+  readonly methodId: string;
+  readonly customerId?: string | undefined;
 }
 
 /** A notification as drivers get it: the header names in lower case, the body as text and bytes. */

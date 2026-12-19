@@ -351,8 +351,9 @@ export class PaymentPaytr extends PaymentBase<HttpClient, PaymentPaytrOptions> {
     let amount: PaymentAmount;
     if (wire.amount === undefined) {
       const read = await this.readPayment(native, oid, signal);
-      const left = read.amount.value - (read.refundedAmount?.value ?? 0);
-      if (left <= 0) {
+      // A read always has the amount; without one nothing is left to give back.
+      const left = (read.amount?.value ?? 0) - (read.refundedAmount?.value ?? 0);
+      if (read.amount === undefined || left <= 0) {
         throw new PaymentRejectedError({ connection: this.name, driver: this.tech, op: 'refund' });
       }
       amount = { value: left, currency: read.amount.currency };

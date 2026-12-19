@@ -1,7 +1,18 @@
 import { PaymentPaypal } from '@leyyo/payment-paypal';
 import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment-testing';
 import { attachFetch, useFakeApi, type FakeAnswer } from './fake-api.ts';
-import { answerOf, CAPTURED, errorOf, KEYS, notificationOf, ORDER_ID } from './paypal-api.ts';
+import {
+  answerOf,
+  CAPTURED,
+  DISPUTE_ID,
+  DISPUTED,
+  errorOf,
+  KEYS,
+  notificationOf,
+  ORDER_ID,
+  SETUP_CARD,
+  VAULT_CUSTOMER,
+} from './paypal-api.ts';
 
 /** PayPal's answer for each failure the suite asks for. */
 const FAILURES: Readonly<Record<PaymentSuiteFailure, FakeAnswer>> = {
@@ -27,9 +38,18 @@ paymentSuite(1, async () => {
   await payment.connect();
   // The token first, so a failure the suite asks for meets the call, not the token.
   await payment.get(ORDER_ID);
+  // A saved method of the vault, for `create`: PayPal pays an order on the server only with one.
+  const saved = await payment.saveMethod({ paymentMethod: SETUP_CARD });
   return {
     payment,
     paymentId: ORDER_ID,
+    paymentMethod: saved.id,
+    methodToken: SETUP_CARD,
+    methodOwner: VAULT_CUSTOMER,
+    disputeId: DISPUTE_ID,
+    // Contesting a claim needs documents; only `accept` goes through the driver.
+    disputeActions: ['accept'],
+    disputeNotification: () => notificationOf(DISPUTED),
     // PayPal keeps no metadata on an order, and an order has no expiry of its own.
     refuses: ['metadata', 'expires-at'],
     failNext: (failure) => {

@@ -1,7 +1,8 @@
 import { PaymentAmazonpay } from '@leyyo/payment-amazonpay';
 import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment-testing';
 import { attachFetch, useFakeApi, type FakeAnswer } from './fake-api.ts';
-import { answerOf, errorOf, KEYS, SESSION } from './amazonpay-api.ts';
+import { answerOf, CHARGE, errorOf, KEYS, SESSION } from './amazonpay-api.ts';
+import { ipnOf } from './sns.ts';
 
 /** Amazon Pay's answer for each failure the suite asks for. */
 const FAILURES: Readonly<Record<PaymentSuiteFailure, FakeAnswer>> = {
@@ -22,7 +23,7 @@ const api = useFakeApi(answerOf);
 paymentSuite(1, async () => {
   attachFetch();
   const payment = PaymentAmazonpay.create('suite')
-    .configure({ ...KEYS, baseUrl: api.url(), callTimeoutMs: 1000 })
+    .configure({ ...KEYS, baseUrl: api.url(), snsBaseUrl: api.url(), callTimeoutMs: 1000 })
     .attach();
   await payment.connect();
   return {
@@ -35,5 +36,11 @@ paymentSuite(1, async () => {
       return true;
     },
     calls: () => api.requests().length,
+    notification: () => ipnOf('CHARGE', CHARGE),
+    // A space in the body still parses as the same JSON: change a signed field instead.
+    tampered: () => {
+      const { headers, body } = ipnOf('CHARGE', CHARGE);
+      return { headers, body: String(body).replace('"m-1"', '"m-2"') };
+    },
   };
 });

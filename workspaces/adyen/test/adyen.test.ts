@@ -147,7 +147,41 @@ describe('requests', () => {
     testMatch.like(captured, { id: 'PSP7', status: 'pending', providerStatus: 'received' });
     testMatch.like(refund, { paymentId: 'PSP7', status: 'pending', amount: { value: 300 } });
     await assert.rejects(payment.get('PSP7'), PaymentUnsupportedError);
-    await assert.rejects(payment.cancel({ paymentId: 'PSP7' }), PaymentUnsupportedError);
+  });
+
+  test('[payment-t384] a cancel and a refund of the whole payment are received without an amount', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const canceled = await payment.cancel({ paymentId: 'PSP7', idempotencyKey: 'cancel-7' });
+    const reversal = await payment.refund({
+      paymentId: 'PSP8',
+      reference: 'RF-2',
+      idempotencyKey: 'reverse-8',
+    });
+    const [cancel, reverse] = api.requests().slice(before);
+    assert.equal(
+      `${String(cancel?.method)} ${String(cancel?.path)}`,
+      'POST /v72/payments/PSP7/cancels',
+    );
+    assert.equal(cancel?.headers['idempotency-key'], 'cancel-7');
+    testMatch.same(cancel.body, { merchantAccount: 'VeloECOM' });
+    assert.equal(
+      `${String(reverse?.method)} ${String(reverse?.path)}`,
+      'POST /v72/payments/PSP8/reversals',
+    );
+    assert.equal(reverse?.headers['idempotency-key'], 'reverse-8');
+    // A reversal is always the whole payment: no amount goes, none comes back.
+    testMatch.same(reverse.body, { merchantAccount: 'VeloECOM', reference: 'RF-2' });
+    testMatch.same(canceled, { id: 'PSP7', status: 'pending', providerStatus: 'received' });
+    testMatch.same(reversal, {
+      id: reversal.id,
+      paymentId: 'PSP8',
+      status: 'pending',
+      providerStatus: 'received',
+    });
+    assert.ok(reversal.id.startsWith('MOD'));
+    api.next.push({ status: 201, body: { paymentPspReference: 'PSP8', status: 'received' } });
+    await assert.rejects(payment.refund({ paymentId: 'PSP8' }), PaymentProviderError);
   });
 
   test("[payment-t48] Adyen's own digits: CLP and ISK times 100, IDR and CVE without decimals", async () => {
@@ -226,7 +260,6 @@ describe('requests', () => {
         payment.checkout({ ...ORDER, expiresAt: new Date(Date.now() + 25 * 3_600_000) }),
       ],
       ['amount', payment.capture({ paymentId: 'PSP1' })],
-      ['amount', payment.refund({ paymentId: 'PSP1' })],
     ];
     for (const [field, running] of cases) {
       const e = await testTool.rejectionOf(running);
@@ -307,6 +340,78 @@ describe('notifications', () => {
       await testTool.rejectionCodeOf(none.verify(notificationOf())),
       'leyyo.payment.adyen.missing-hmac-key',
     );
+  });
+
+  test('[payment-t386] the events of a dispute name it and where it stands, never the payment', async () => {
+    const payment = await connected();
+    const codes = [
+      'REQUEST_FOR_INFORMATION',
+      'NOTIFICATION_OF_CHARGEBACK',
+      'CHARGEBACK',
+      'INFORMATION_SUPPLIED',
+      'CHARGEBACK_REVERSED',
+      'SECOND_CHARGEBACK',
+      'PREARBITRATION_WON',
+      'PREARBITRATION_LOST',
+      'DISPUTE_DEFENSE_PERIOD_ENDED',
+    ];
+    const events = await payment.verify(
+      notificationOf(
+        codes.map((eventCode) =>
+          itemOf({ eventCode, pspReference: 'DSP1', originalReference: 'PSP8' }),
+        ),
+      ),
+    );
+    testMatch.same(
+      events.map((e) => [e.type, e.disputeId, e.paymentId, e.disputeStatus, e.status, e.refundId]),
+      [
+        ['REQUEST_FOR_INFORMATION', 'DSP1', 'PSP8', 'inquiry', undefined, undefined],
+        ['NOTIFICATION_OF_CHARGEBACK', 'DSP1', 'PSP8', 'needs-response', undefined, undefined],
+        ['CHARGEBACK', 'DSP1', 'PSP8', 'needs-response', undefined, undefined],
+        ['INFORMATION_SUPPLIED', 'DSP1', 'PSP8', 'under-review', undefined, undefined],
+        ['CHARGEBACK_REVERSED', 'DSP1', 'PSP8', 'won', undefined, undefined],
+        ['SECOND_CHARGEBACK', 'DSP1', 'PSP8', 'lost', undefined, undefined],
+        ['PREARBITRATION_WON', 'DSP1', 'PSP8', 'won', undefined, undefined],
+        ['PREARBITRATION_LOST', 'DSP1', 'PSP8', 'lost', undefined, undefined],
+        ['DISPUTE_DEFENSE_PERIOD_ENDED', 'DSP1', 'PSP8', undefined, undefined, undefined],
+      ],
+    );
+    assert.equal(events.length, codes.length);
+    assert.equal(events[2]?.amount?.currency, 'EUR');
+  });
+
+  test('[payment-t385] the end of a reversal names the refund, and the payment as canceled when Adyen canceled it', async () => {
+    const payment = await connected();
+    const reversed = (action?: string, success = 'true'): Readonly<Record<string, unknown>> => {
+      const item = itemOf({
+        eventCode: 'CANCEL_OR_REFUND',
+        pspReference: 'MOD9',
+        originalReference: 'PSP8',
+        success,
+      });
+      const extra = action === undefined ? {} : { 'modification.action': action };
+      return { ...item, additionalData: { ...(item['additionalData'] as object), ...extra } };
+    };
+    const events = await payment.verify(
+      notificationOf([
+        reversed('cancel'),
+        reversed('refund'),
+        reversed(),
+        reversed('cancel', 'false'),
+        itemOf({ eventCode: 'CANCELLATION', pspReference: 'MOD10', originalReference: 'PSP7' }),
+      ]),
+    );
+    testMatch.same(
+      events.map((e) => [e.type, e.paymentId, e.refundId, e.status]),
+      [
+        ['CANCEL_OR_REFUND', 'PSP8', 'MOD9', 'canceled'],
+        ['CANCEL_OR_REFUND', 'PSP8', 'MOD9', undefined],
+        ['CANCEL_OR_REFUND', 'PSP8', 'MOD9', undefined],
+        ['CANCEL_OR_REFUND', 'PSP8', 'MOD9', undefined],
+        ['CANCELLATION', 'PSP7', undefined, 'canceled'],
+      ],
+    );
+    assert.equal(events.length, 5);
   });
 });
 

@@ -199,12 +199,82 @@ describe('requests', () => {
     assert.equal(refund2.headers.authorization, authorizationOf(refund2));
   });
 
-  test('[payment-t147] a basket of several items is not refunded by its id', async () => {
+  test('[payment-t350] a basket of several items is refunded item by item, in their order', async () => {
     const payment = await connected();
     api.next.push(paymentOf(42, {}, 2));
-    const e = await testTool.rejectionOf(payment.refund({ paymentId: '42' }));
-    assert.ok(e instanceof PaymentRejectedError, String(e));
-    assert.equal(e.params['reason'], 'several-items');
+    const before = api.requests().length;
+    const full = await payment.refund({ paymentId: '42', reference: 'RF-2' });
+    api.next.push(paymentOf(42, {}, 2), paymentOf(42, {}, 2));
+    // 7.00 of 10.50: the first item in full (6.00), 1.00 of the second.
+    const part = await payment.refund({
+      paymentId: '42',
+      amount: { value: 700, currency: 'TRY' },
+      idempotencyKey: 'part-1',
+    });
+    const requests = api.requests().slice(before);
+    testMatch.same(
+      requests.map((r) => [r.path, r.body]),
+      [
+        ['/payment/detail', { paymentId: '42' }],
+        [
+          '/payment/refund',
+          { conversationId: 'RF-2', paymentTransactionId: '420', price: '6.0', currency: 'TRY' },
+        ],
+        [
+          '/payment/refund',
+          { conversationId: 'RF-2', paymentTransactionId: '421', price: '4.5', currency: 'TRY' },
+        ],
+        // A partial refund reads the payment's currency first, then its items.
+        ['/payment/detail', { paymentId: '42' }],
+        ['/payment/detail', { paymentId: '42' }],
+        [
+          '/payment/refund',
+          { conversationId: 'part-1', paymentTransactionId: '420', price: '6.0', currency: 'TRY' },
+        ],
+        [
+          '/payment/refund',
+          { conversationId: 'part-1', paymentTransactionId: '421', price: '1.0', currency: 'TRY' },
+        ],
+      ],
+    );
+    testMatch.like(full, { id: 'RF-2', status: 'succeeded', amount: { value: 1050 } });
+    testMatch.like(part, { id: 'part-1', amount: { value: 700, currency: 'TRY' } });
+    assert.equal(full.paymentId, '42');
+  });
+
+  test('[payment-t351] above the items nothing is sent; a failure after a refunded item says what went through', async () => {
+    const payment = await connected();
+    api.next.push(paymentOf(42, {}, 2), paymentOf(42, {}, 2));
+    const before = api.requests().length;
+    const above = await testTool.rejectionOf(
+      payment.refund({ paymentId: '42', amount: { value: 1100, currency: 'TRY' } }),
+    );
+    assert.ok(above instanceof PaymentRejectedError, String(above));
+    assert.equal(above.params['reason'], 'above-items');
+    assert.ok(
+      api
+        .requests()
+        .slice(before)
+        .every((r) => r.path === '/payment/detail'),
+    );
+    // The first item is refunded, the second fails.
+    const first = answerOf(
+      {
+        path: '/payment/refund',
+        method: 'POST',
+        headers: {},
+        body: { paymentTransactionId: '420', price: '6.0', currency: 'TRY', conversationId: 'x' },
+      } as unknown as Parameters<typeof answerOf>[0],
+      0,
+    );
+    api.next.push(paymentOf(42, {}, 3), first, errorOf('5115'));
+    const partly = await testTool.rejectionOf(payment.refund({ paymentId: '42' }));
+    assert.ok(partly instanceof PaymentProviderError, String(partly));
+    testMatch.like(partly.params, {
+      reason: 'partly-refunded',
+      refundedTransactions: ['420'],
+      refundedAmount: '6.00',
+    });
   });
 
   test('[payment-t148] statuses of a payment', async () => {

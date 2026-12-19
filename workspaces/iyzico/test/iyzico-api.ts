@@ -54,8 +54,10 @@ export function paymentOf(
     basketId: 'R-1001',
     conversationId: 'R-1001',
     phase: 'AUTH',
+    // 10.50 over the items: 6.00, then 4.50 split evenly over the rest.
     itemTransactions: Array.from({ length: items }, (_v, i) => ({
       paymentTransactionId: String(id * 10 + i),
+      paidPrice: items === 1 ? 10.5 : i === 0 ? 6 : 4.5 / (items - 1),
     })),
     ...extra,
   };
@@ -150,6 +152,29 @@ export function answerOf(request: TestHttpRequest, count: number): TestHttpReply
     case '/v2/payment/refund': {
       const answer = {
         paymentId: String(body['paymentId']),
+        price: Number(body['price']),
+        currency: String(body['currency']),
+        conversationId: String(body['conversationId']),
+      };
+      return {
+        body: {
+          status: 'success',
+          ...answer,
+          signature: signed([
+            answer.paymentId,
+            answer.price,
+            answer.currency,
+            answer.conversationId,
+          ]),
+        },
+      };
+    }
+    case '/payment/refund': {
+      // A refund v1 of one item: iyzico answers the payment's id beside the item's transaction.
+      const transaction = String(body['paymentTransactionId']);
+      const answer = {
+        paymentId: transaction.slice(0, -1),
+        paymentTransactionId: transaction,
         price: Number(body['price']),
         currency: String(body['currency']),
         conversationId: String(body['conversationId']),

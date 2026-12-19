@@ -15,12 +15,16 @@ import {
   type Payment,
   type PaymentAmount,
   type PaymentCheckout,
+  type PaymentDispute,
+  type PaymentDisputeStatus,
   type PaymentErrorClass,
   type PaymentEvent,
   type PaymentFeature,
   type PaymentHook,
   type PaymentRefund,
   type PaymentRefundStatus,
+  type PaymentSavedCustomer,
+  type PaymentSavedMethod,
   type PaymentSettings,
   type PaymentStatus,
   type WireAmount,
@@ -28,6 +32,10 @@ import {
   type WireCapture,
   type WireCheckout,
   type WireCreate,
+  type WireCustomerSave,
+  type WireDisputeAnswer,
+  type WireMethodDelete,
+  type WireMethodSave,
   type WireNotification,
   type WireRefund,
   type PaymentTransport,
@@ -99,6 +107,50 @@ interface StripeRefund {
   readonly payment_intent?: string | null;
 }
 
+/** A Dispute, with what the driver reads. */
+interface StripeDispute {
+  readonly id?: string;
+  readonly status?: string;
+  readonly amount?: number;
+  readonly currency?: string;
+  readonly reason?: string;
+  readonly payment_intent?: string | null;
+  readonly evidence_details?: { readonly due_by?: number | null } | null;
+}
+
+/** A Customer, with what the driver reads. */
+interface StripeCustomer {
+  readonly id?: string;
+  readonly metadata?: Readonly<Record<string, string>>;
+}
+
+/** The last digits and the expiry of a PaymentMethod's card or account. */
+interface StripeMethodDetails {
+  readonly brand?: string;
+  readonly last4?: string;
+  readonly exp_month?: number;
+  readonly exp_year?: number;
+}
+
+/**
+ * A PaymentMethod, with what the driver reads: never its fingerprint, its billing details or the
+ * cardholder's name.
+ */
+interface StripeMethod {
+  readonly id?: string;
+  readonly type?: string;
+  readonly customer?: string | null;
+  readonly card?: StripeMethodDetails;
+  readonly sepa_debit?: StripeMethodDetails;
+  readonly us_bank_account?: StripeMethodDetails;
+}
+
+/** A page of a list. */
+interface StripeList<T> {
+  readonly data?: readonly T[];
+  readonly has_more?: boolean;
+}
+
 /** An Event of a webhook. */
 interface StripeEvent {
   readonly id?: string;
@@ -165,6 +217,24 @@ const CODES: Readonly<Partial<Record<string, PaymentErrorClass>>> = {
   secret_key_required: PaymentAuthenticationError,
 };
 
+/**
+ * The statuses of a Dispute: the `warning_` ones are an inquiry (an early fraud warning of the
+ * card scheme: no money was taken back), closed in the merchant's favour.
+ */
+const DISPUTE_STATUSES: Readonly<Record<string, PaymentDisputeStatus>> = {
+  warning_needs_response: 'inquiry',
+  warning_under_review: 'under-review',
+  warning_closed: 'won',
+  needs_response: 'needs-response',
+  under_review: 'under-review',
+  won: 'won',
+  lost: 'lost',
+};
+
+/** How many saved methods a page of the list holds, and how many pages are read at most. */
+const METHOD_PAGE = 100;
+const MAX_METHOD_PAGES = 10;
+
 /** Stripe's error types (`error.type`) that say more than the status. */
 const TYPES: Readonly<Partial<Record<string, PaymentErrorClass>>> = {
   card_error: PaymentDeclinedError,
@@ -188,6 +258,10 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     'refund',
     'partial-refund',
     'verify',
+    'get-dispute',
+    'answer-dispute',
+    'saved-customers',
+    'saved-methods',
   ];
 
   /** The setup of a Stripe connection; `main` without a name. */
@@ -268,6 +342,8 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
       metadata: this._metadataOf(wire.metadata, wire.reference, 'create'),
       capture_method: wire.capture === 'manual' ? 'manual' : undefined,
       payment_method: wire.paymentMethod,
+      // The customer of a saved method; Stripe charges an attached method only with it.
+      customer: wire.customerId,
       confirm: confirm ? true : undefined,
       return_url: confirm ? wire.returnUrl : undefined,
       // Without a return address a confirmed payment must not need a redirect.
@@ -398,6 +474,154 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
       providerStatus: status,
       amount,
     };
+  }
+
+  protected override async readDispute(
+    native: HttpClient,
+    disputeId: string,
+    signal: AbortSignal,
+  ): Promise<PaymentDispute> {
+    const { body } = await native.get<StripeDispute>(
+      `v1/disputes/${encodeURIComponent(disputeId)}`,
+      { signal, retry: false },
+    );
+    return this._disputeOf(body, 'get-dispute');
+  }
+
+  /**
+   * An answer to a dispute: `accept` closes it (`POST /v1/disputes/{id}/close`, the dispute is
+   * lost and cannot be opened again), `contest` sends the text as `evidence[uncategorized_text]`
+   * with `submit: true`, in one call; Stripe takes one submission.
+   */
+  protected override async answerPaymentDispute(
+    native: HttpClient,
+    wire: WireDisputeAnswer,
+    signal: AbortSignal,
+  ): Promise<PaymentDispute> {
+    const id = encodeURIComponent(wire.disputeId);
+    const dispute =
+      wire.action === 'accept'
+        ? await this._post<StripeDispute>(native, `v1/disputes/${id}/close`, {}, signal, wire)
+        : await this._post<StripeDispute>(
+            native,
+            `v1/disputes/${id}`,
+            { evidence: { uncategorized_text: wire.evidence }, submit: true },
+            signal,
+            wire,
+          );
+    return this._disputeOf(dispute, 'answer-dispute');
+  }
+
+  /**
+   * A Customer: the name, the e-mail, the phone and the address; the application's own id goes
+   * into its metadata (`reference`). The IP address and the national id are not kept.
+   */
+  protected override async saveProviderCustomer(
+    native: HttpClient,
+    wire: WireCustomerSave,
+    signal: AbortSignal,
+  ): Promise<PaymentSavedCustomer> {
+    const { id: reference, name, email, phone, address } = wire.customer;
+    const fields: StripeFields = {
+      name,
+      email,
+      phone,
+      address:
+        address === undefined
+          ? undefined
+          : {
+              line1: address.line,
+              city: address.city,
+              postal_code: address.postalCode,
+              country: address.country,
+            },
+      metadata: reference === undefined ? undefined : { [REFERENCE_KEY]: reference },
+    };
+    const customer = await this._post<StripeCustomer>(native, 'v1/customers', fields, signal, wire);
+    if (typeof customer.id !== 'string') {
+      throw new PaymentProviderError({
+        connection: this.name,
+        driver: this.tech,
+        op: 'save-customer',
+      });
+    }
+    const kept = customer.metadata?.[REFERENCE_KEY] ?? reference;
+    return { id: customer.id, ...(kept === undefined ? {} : { reference: kept }) };
+  }
+
+  /** Deletes the Customer; Stripe detaches its payment methods with it. */
+  protected override async deleteProviderCustomer(
+    native: HttpClient,
+    customerId: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    await native.delete(`v1/customers/${encodeURIComponent(customerId)}`, {
+      signal,
+      retry: false,
+    });
+  }
+
+  /** Attaches the PaymentMethod (`pm_...`) that Stripe.js or Elements made to the Customer. */
+  protected override async savePaymentMethod(
+    native: HttpClient,
+    wire: WireMethodSave,
+    signal: AbortSignal,
+  ): Promise<PaymentSavedMethod> {
+    if (!wire.paymentMethod.startsWith('pm_')) {
+      // Only a PaymentMethod attaches; a token or a card number never does.
+      this.refuse('save-method', 'payment-method');
+    }
+    const path = `v1/payment_methods/${encodeURIComponent(wire.paymentMethod)}/attach`;
+    const method = await this._post<StripeMethod>(
+      native,
+      path,
+      { customer: wire.customerId },
+      signal,
+      wire,
+    );
+    return this._methodOf(method, 'save-method');
+  }
+
+  /** The Customer's PaymentMethods of every type, page by page (100 each, 10 pages at most). */
+  protected override async listPaymentMethods(
+    native: HttpClient,
+    customerId: string,
+    signal: AbortSignal,
+  ): Promise<readonly PaymentSavedMethod[]> {
+    const path = `v1/customers/${encodeURIComponent(customerId)}/payment_methods`;
+    const methods: PaymentSavedMethod[] = [];
+    let after: string | undefined;
+    for (let page = 0; page < MAX_METHOD_PAGES; page++) {
+      const { body } = await native.get<StripeList<StripeMethod>>(path, {
+        query: {
+          limit: String(METHOD_PAGE),
+          ...(after === undefined ? {} : { starting_after: after }),
+        },
+        signal,
+        retry: false,
+      });
+      const data = body.data ?? [];
+      methods.push(...data.map((i) => this._methodOf(i, 'list-methods')));
+      after = data.at(-1)?.id;
+      if (body.has_more !== true || after === undefined) {
+        break;
+      }
+    }
+    return methods;
+  }
+
+  /** Detaches the PaymentMethod from its Customer; a detached one cannot be used again. */
+  protected override async deletePaymentMethod(
+    native: HttpClient,
+    wire: WireMethodDelete,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const path = `v1/payment_methods/${encodeURIComponent(wire.methodId)}/detach`;
+    await native.post(path, '', {
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      signal,
+      retry: false,
+    });
   }
 
   /**
@@ -616,6 +840,52 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     };
   }
 
+  /**
+   * A Dispute, mapped; `respondBy` only while it waits for an answer.
+   * @throws {PaymentProviderError} for an answer without an id or a status.
+   */
+  private _disputeOf(dispute: StripeDispute, op: 'get-dispute' | 'answer-dispute'): PaymentDispute {
+    const { id, status } = dispute;
+    if (typeof id !== 'string' || typeof status !== 'string') {
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op });
+    }
+    const mapped = DISPUTE_STATUSES[status] ?? 'under-review';
+    const amount = this._moneyOf(dispute.amount, dispute.currency);
+    const dueBy = dispute.evidence_details?.due_by;
+    const isOpen = mapped === 'needs-response' || mapped === 'inquiry';
+    return {
+      id,
+      ...(typeof dispute.payment_intent === 'string' ? { paymentId: dispute.payment_intent } : {}),
+      status: mapped,
+      providerStatus: status,
+      ...(amount === undefined ? {} : { amount }),
+      ...(dispute.reason === undefined ? {} : { reason: dispute.reason }),
+      ...(isOpen && typeof dueBy === 'number' ? { respondBy: new Date(dueBy * 1000) } : {}),
+    };
+  }
+
+  /**
+   * A PaymentMethod as a saved method: its type, and of a card or an account only the brand, the
+   * last four digits and the expiry.
+   * @throws {PaymentProviderError} for an answer without an id.
+   */
+  private _methodOf(method: StripeMethod, op: 'save-method' | 'list-methods'): PaymentSavedMethod {
+    if (typeof method.id !== 'string') {
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op });
+    }
+    const details = method.card ?? method.sepa_debit ?? method.us_bank_account ?? {};
+    const { brand, last4, exp_month: month, exp_year: year } = details;
+    return {
+      id: method.id,
+      ...(typeof method.customer === 'string' ? { customerId: method.customer } : {}),
+      kind: method.type ?? 'unknown',
+      ...(typeof brand === 'string' ? { brand } : {}),
+      ...(typeof last4 === 'string' && /^[0-9]{4}$/.test(last4) ? { last4 } : {}),
+      ...(typeof month === 'number' ? { expiryMonth: month } : {}),
+      ...(typeof year === 'number' ? { expiryYear: year } : {}),
+    };
+  }
+
   /** The status of a PaymentIntent, with its refunds and its failure. */
   private _statusOf(
     status: string,
@@ -657,6 +927,9 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     if (type.startsWith('checkout.session.')) {
       return { ...base, ...this._sessionEventOf(type, object) };
     }
+    if (type.startsWith('charge.dispute.')) {
+      return { ...base, ...this._disputeEventOf(object) };
+    }
     if (type.startsWith('charge.')) {
       const charge = object as StripeCharge & { amount?: number; currency?: string };
       const refunded = charge.amount_refunded ?? 0;
@@ -688,6 +961,21 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
       };
     }
     return base;
+  }
+
+  /**
+   * The fields of an event of a dispute (`charge.dispute.*`): its object is the Dispute, not the
+   * Charge, so the payment's status is not told.
+   */
+  private _disputeEventOf(dispute: StripeDispute): Omit<PaymentEvent, 'type'> {
+    const amount = this._moneyOf(dispute.amount, dispute.currency);
+    const status = dispute.status === undefined ? undefined : DISPUTE_STATUSES[dispute.status];
+    return {
+      ...(typeof dispute.payment_intent === 'string' ? { paymentId: dispute.payment_intent } : {}),
+      ...(dispute.id === undefined ? {} : { disputeId: dispute.id }),
+      ...(status === undefined ? {} : { disputeStatus: status }),
+      ...(amount === undefined ? {} : { amount }),
+    };
   }
 
   /** The fields of an event of a Checkout Session. */

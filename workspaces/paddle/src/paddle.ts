@@ -13,6 +13,7 @@ import {
   type Payment,
   type PaymentAmount,
   type PaymentCheckout,
+  type PaymentDisputeStatus,
   type PaymentErrorClass,
   type PaymentEvent,
   type PaymentFeature,
@@ -35,6 +36,7 @@ import {
   HttpClientTimeoutError,
 } from '@leyyo/http';
 import {
+  PAYMENT_PADDLE_API_VERSION,
   PAYMENT_PADDLE_BASE_URL,
   PAYMENT_PADDLE_SANDBOX_URL,
   PaymentPaddleConfig,
@@ -103,6 +105,18 @@ const STATUSES: Readonly<Record<string, PaymentStatus>> = {
   past_due: 'failed',
 };
 
+/**
+ * The actions of an adjustment that tell a dispute, with where it stands: a chargeback warning is
+ * an inquiry; a chargeback is under review, since Paddle, the merchant of record, answers the
+ * bank itself; a reversed one was won.
+ */
+const DISPUTE_ACTIONS: Readonly<Record<string, PaymentDisputeStatus>> = {
+  chargeback_warning: 'inquiry',
+  chargeback_warning_reverse: 'won',
+  chargeback: 'under-review',
+  chargeback_reverse: 'won',
+};
+
 /** The statuses of a refund adjustment. */
 const REFUND_STATUSES: Readonly<Record<string, PaymentRefundStatus>> = {
   pending_approval: 'pending',
@@ -124,6 +138,12 @@ const CODES: Readonly<Partial<Record<string, PaymentErrorClass>>> = {
 
 /** The custom data key of the reference of an order. */
 const REFERENCE_KEY = 'reference';
+/** The prefix of a price of Paddle's catalog: an item with such an id is sent as `price_id`. */
+const CATALOG_PRICE = 'pri_';
+
+/** The prefix of a Paddle customer: a customer with such an id is sent as `customer_id`. */
+const CUSTOMER = 'ctm_';
+
 /** The quantity Paddle takes for a non-catalog price unless told: 1 to 100. */
 const MAX_DEFAULT_QUANTITY = 100;
 /** Digits only: Paddle's amounts are strings of the lowest denomination. */
@@ -181,7 +201,7 @@ export class PaymentPaddle extends PaymentBase<HttpClient, PaymentPaddleOptions>
    * @throws {DeveloperError} `leyyo.payment.paddle.missing-key`.
    */
   protected open(): Promise<HttpClient> {
-    const { apiKey, baseUrl, callTimeoutMs } = this.resolved();
+    const { apiKey, baseUrl, apiVersion, callTimeoutMs } = this.resolved();
     if (apiKey.trim() === '') {
       throw new DeveloperError(
         'leyyo.payment.paddle.missing-key',
@@ -205,6 +225,7 @@ export class PaymentPaddle extends PaymentBase<HttpClient, PaymentPaddleOptions>
         shouldSendCorrelationId: false,
         shouldPropagate: false,
         tokenProvider: () => apiKey,
+        headers: { 'Paddle-Version': apiVersion ?? PAYMENT_PADDLE_API_VERSION },
         ...(timeoutMs === 0 ? {} : { timeoutMs }),
       }),
     );
@@ -228,20 +249,27 @@ export class PaymentPaddle extends PaymentBase<HttpClient, PaymentPaddleOptions>
     }
     const { checkoutUrl, taxCategory, taxMode } = this.resolved();
     const currency = wire.amount.currency;
+    const customerId =
+      wire.customer?.id?.startsWith(CUSTOMER) === true ? wire.customer.id : undefined;
     const body = {
-      items: wire.items.map((i) => ({
-        quantity: i.quantity,
-        price: {
-          description: i.name,
-          name: i.name,
-          unit_price: { amount: String(i.unitAmount.value), currency_code: currency },
-          tax_mode: taxMode ?? 'internal',
-          ...(i.quantity > MAX_DEFAULT_QUANTITY
-            ? { quantity: { minimum: 1, maximum: i.quantity } }
-            : {}),
-          product: { name: i.name, tax_category: taxCategory ?? 'standard' },
-        },
-      })),
+      items: wire.items.map((i) =>
+        i.id?.startsWith(CATALOG_PRICE) === true
+          ? { quantity: i.quantity, price_id: i.id }
+          : {
+              quantity: i.quantity,
+              price: {
+                description: i.name,
+                name: i.name,
+                unit_price: { amount: String(i.unitAmount.value), currency_code: currency },
+                tax_mode: taxMode ?? 'internal',
+                ...(i.quantity > MAX_DEFAULT_QUANTITY
+                  ? { quantity: { minimum: 1, maximum: i.quantity } }
+                  : {}),
+                product: { name: i.name, tax_category: taxCategory ?? 'standard' },
+              },
+            },
+      ),
+      ...(customerId === undefined ? {} : { customer_id: customerId }),
       currency_code: currency,
       collection_mode: 'automatic',
       custom_data: { ...wire.metadata, [REFERENCE_KEY]: wire.reference },
@@ -522,14 +550,21 @@ export class PaymentPaddle extends PaymentBase<HttpClient, PaymentPaddleOptions>
         ...(payment.reference === undefined ? {} : { reference: payment.reference }),
       };
     }
-    if (type.startsWith('adjustment.') && data.action === 'refund') {
+    const disputeStatus = data.action === undefined ? undefined : DISPUTE_ACTIONS[data.action];
+    if (
+      type.startsWith('adjustment.') &&
+      (data.action === 'refund' || disputeStatus !== undefined)
+    ) {
       const amount = this._moneyOf(
         data.totals?.total,
         data.totals?.currency_code ?? data.currency_code,
       );
+      // A chargeback adjustment is the dispute itself: Paddle has no other object for it.
+      const named =
+        disputeStatus === undefined ? { refundId: data.id } : { disputeId: data.id, disputeStatus };
       return {
         ...base,
-        ...(data.id === undefined ? {} : { refundId: data.id }),
+        ...(data.id === undefined ? {} : named),
         ...(data.transaction_id === undefined ? {} : { paymentId: data.transaction_id }),
         ...(amount === undefined ? {} : { amount }),
       };

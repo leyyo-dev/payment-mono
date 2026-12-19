@@ -11,6 +11,12 @@ export const PAYMENT_PADDLE_BASE_URL = 'https://api.paddle.com';
 export const PAYMENT_PADDLE_SANDBOX_URL = 'https://sandbox-api.paddle.com';
 
 /**
+ * `Paddle-Version` when the options give none: the version of Paddle's API the driver was written
+ * against, so a new default version of the account never changes its answers.
+ */
+export const PAYMENT_PADDLE_API_VERSION = '1';
+
+/**
  * The options of a Paddle connection: the API key, the notification destination's secret and how
  * the non-catalog prices of a checkout are taxed.
  */
@@ -34,6 +40,8 @@ export interface PaymentPaddleOptions extends PaymentOptions {
    * charged, tax included; `external`, `account_setting` or `location` let Paddle add tax.
    */
   readonly taxMode?: string | undefined;
+  /** `Paddle-Version` of every request; `PAYMENT_PADDLE_API_VERSION` when missing. */
+  readonly apiVersion?: string | undefined;
   /**
    * The address of the API; by the key's environment when missing (`pdl_sdbx_` the sandbox, else
    * live).
@@ -67,6 +75,10 @@ export class PaymentPaddleConfig implements PaymentPaddleOptions {
   /** `PAYMENT_PADDLE_TAX_MODE`: the tax mode of the prices; `internal` when missing. */
   @Field('leyyo.core.PlainText | undefined')
   taxMode: string | undefined;
+  /** `PAYMENT_PADDLE_API_VERSION`: `Paddle-Version`; `1` when missing. */
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  apiVersion: string | undefined;
   /** `PAYMENT_PADDLE_BASE_URL`: the address of the API; by the key's environment when missing. */
   @Field('leyyo.core.PlainText | undefined')
   @Sealed()

@@ -35,6 +35,17 @@ export interface PaymentAmazonpayOptions extends PaymentOptions {
   readonly isSandbox?: boolean | undefined;
   /** The address of the API, over the one of the region (a proxy, a test server). */
   readonly baseUrl?: string | undefined;
+  /**
+   * The SNS topics whose notifications `verify` takes, as their ARNs separated by commas; any
+   * topic when missing. Every SNS message is signed by AWS, whoever owns its topic, so this keeps
+   * the notifications of other topics out.
+   */
+  readonly snsTopicArns?: string | undefined;
+  /**
+   * The address the certificates and the subscription URLs of SNS are fetched from instead of
+   * their own SNS host (a proxy, a test server); their host is still checked.
+   */
+  readonly snsBaseUrl?: string | undefined;
 }
 
 /**
@@ -64,6 +75,14 @@ export class PaymentAmazonpayConfig implements PaymentAmazonpayOptions {
   @Field('leyyo.core.PlainText | undefined')
   @Sealed()
   baseUrl: string | undefined;
+  /** `PAYMENT_AMAZONPAY_SNS_TOPIC_ARNS`: the SNS topics of the notifications, separated by commas. */
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  snsTopicArns: string | undefined;
+  /** `PAYMENT_AMAZONPAY_SNS_BASE_URL`: where SNS certificates and subscription URLs are fetched from. */
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  snsBaseUrl: string | undefined;
   /** `PAYMENT_AMAZONPAY_CALL_TIMEOUT_MS`: how long one call may take; 1 minute when missing, `0` for no limit. */
   @Field('leyyo.core.Integer | undefined')
   callTimeoutMs: number | undefined;

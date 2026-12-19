@@ -19,6 +19,7 @@ import {
   type PaymentOperation,
   type PaymentRefund,
   type PaymentRefundStatus,
+  type PaymentSavedCustomer,
   type PaymentSettings,
   type PaymentStatus,
   type WireAmount,
@@ -26,6 +27,7 @@ import {
   type WireCapture,
   type WireCheckout,
   type WireCreate,
+  type WireCustomerSave,
   type WireNotification,
   type WireOrder,
   type WireRefund,
@@ -144,6 +146,18 @@ const MAX_DESCRIPTION = 255;
 /** The most bytes of metadata Mollie keeps (about 1 kB). */
 const MAX_METADATA_BYTES = 1024;
 
+/** The longest `sku` of an order line Mollie takes. */
+const MAX_SKU = 64;
+
+/** The prefix of a mandate of a customer: a `paymentMethod` with it is charged, not tokenized. */
+const MANDATE = 'mdt_';
+
+/** A customer of the Customers API, with what the driver reads. */
+interface MollieCustomer {
+  readonly id?: string;
+  readonly metadata?: { readonly reference?: unknown } | null;
+}
+
 /** The id of a payment in a classic webhook. */
 const PAYMENT_ID = /^tr_[A-Za-z0-9]+$/;
 
@@ -152,7 +166,9 @@ const PAYMENT_ID = /^tr_[A-Za-z0-9]+$/;
  * key as a bearer token, `Idempotency-Key` on every `POST`. A payment is a Mollie payment:
  * `checkout` creates one and answers its hosted checkout, `create` the same with a card token of
  * Mollie Components; `capture` creates a capture of an authorized payment, `cancel` cancels it (or
- * releases its authorization), `refund` creates a refund. Notifications are a classic webhook
+ * releases its authorization), `refund` creates a refund. A saved customer is a Mollie customer;
+ * `create` with its id makes the first payment that sets a mandate up, or charges a mandate
+ * (`mdt_...`) without the customer. Notifications are a classic webhook
  * (`id=tr_...`, unsigned: the payment is read from the API, which is the trusted source) or a
  * next-gen one signed in `X-Mollie-Signature`. Opening makes no call.
  */
@@ -167,6 +183,7 @@ export class PaymentMollie extends PaymentBase<HttpClient, PaymentMollieOptions>
     'refund',
     'partial-refund',
     'verify',
+    'saved-customers',
   ];
 
   /** The setup of a Mollie connection; `main` without a name. */
@@ -235,22 +252,82 @@ export class PaymentMollie extends PaymentBase<HttpClient, PaymentMollieOptions>
 
   /**
    * A payment of a card token of Mollie Components (`method=creditcard`, `cardToken`); without a
-   * token, the same as `checkout`.
+   * token, the same as `checkout`. With a `customerId` (a Mollie customer, `saveCustomer`) the
+   * payment belongs to the customer: a `paymentMethod` that is a mandate (`mdt_...`) is charged
+   * without the customer (`sequenceType: recurring`, `mandateId`; no `returnUrl` needed), any
+   * other is the first payment that sets a mandate up (`sequenceType: first`), with the card token
+   * or on Mollie's page.
+   * @throws {PaymentInvalidError} `customer-id` for a mandate without its customer, `return-url`
+   * for a payment the customer makes without one.
    */
   protected override async createPayment(
     native: HttpClient,
     wire: WireCreate,
     signal: AbortSignal,
   ): Promise<Payment> {
-    const body = {
-      ...this._bodyOf(wire, 'create'),
-      ...(wire.paymentMethod === undefined
+    const { paymentMethod, customerId } = wire;
+    const isMandate = paymentMethod?.startsWith(MANDATE) === true;
+    if (isMandate && customerId === undefined) {
+      // A mandate is one of a customer; Mollie charges it only with the customer's id.
+      this.refuse('create', 'customer-id');
+    }
+    const method = isMandate
+      ? { mandateId: paymentMethod }
+      : paymentMethod === undefined
         ? {}
-        : { method: 'creditcard', cardToken: wire.paymentMethod }),
+        : { method: 'creditcard', cardToken: paymentMethod };
+    const body = {
+      ...this._bodyOf(wire, 'create', isMandate),
+      ...method,
+      ...(customerId === undefined
+        ? {}
+        : { customerId, sequenceType: isMandate ? 'recurring' : 'first' }),
     };
     return this._paymentOf(
       await this._post<MolliePayment>(native, 'v2/payments', body, signal, wire),
     );
+  }
+
+  /**
+   * A customer of Mollie (`POST /v2/customers`): the name, the e-mail and the application's own
+   * id as `metadata.reference`; the rest of the customer is dropped.
+   */
+  protected override async saveProviderCustomer(
+    native: HttpClient,
+    wire: WireCustomerSave,
+    signal: AbortSignal,
+  ): Promise<PaymentSavedCustomer> {
+    const { id, name, email } = wire.customer;
+    const body = {
+      ...(name === undefined ? {} : { name }),
+      ...(email === undefined ? {} : { email }),
+      ...(id === undefined ? {} : { metadata: { reference: id } }),
+    };
+    const customer = await this._post<MollieCustomer>(native, 'v2/customers', body, signal, wire);
+    if (typeof customer.id !== 'string') {
+      throw new PaymentProviderError({
+        connection: this.name,
+        driver: this.tech,
+        op: 'save-customer',
+      });
+    }
+    const reference = customer.metadata?.reference;
+    return { id: customer.id, ...(typeof reference === 'string' ? { reference } : {}) };
+  }
+
+  /**
+   * Deletes a customer (`DELETE /v2/customers/{id}`); Mollie cancels its mandates and its
+   * subscriptions with it.
+   */
+  protected override async deleteProviderCustomer(
+    native: HttpClient,
+    customerId: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    await native.delete(`v2/customers/${encodeURIComponent(customerId)}`, {
+      signal,
+      retry: false,
+    });
   }
 
   protected override async createCheckout(
@@ -413,9 +490,14 @@ export class PaymentMollie extends PaymentBase<HttpClient, PaymentMollieOptions>
   /**
    * The body of a new payment.
    * @throws {PaymentInvalidError} `description` above 255 characters, `metadata` above 1 kB,
-   * `locale` Mollie has no page in.
+   * `locale` Mollie has no page in, `return-url` without one unless the payment is made without
+   * the customer (`isUnattended`).
    */
-  private _bodyOf(wire: WireOrder, op: PaymentOperation): Readonly<Record<string, unknown>> {
+  private _bodyOf(
+    wire: WireOrder,
+    op: PaymentOperation,
+    isUnattended = false,
+  ): Readonly<Record<string, unknown>> {
     const { webhookUrl } = this.resolved();
     const description = wire.description ?? wire.reference;
     if (description.length > MAX_DESCRIPTION) {
@@ -428,14 +510,15 @@ export class PaymentMollie extends PaymentBase<HttpClient, PaymentMollieOptions>
     if (Buffer.byteLength(JSON.stringify(metadata), 'utf8') > MAX_METADATA_BYTES) {
       this.refuse(op, 'metadata');
     }
-    if (wire.returnUrl === undefined) {
+    if (wire.returnUrl === undefined && !isUnattended) {
+      // Only a payment made without the customer (a charged mandate) needs no page to return to.
       this.refuse(op, 'return-url');
     }
     const locale = wire.locale === undefined ? undefined : this._localeOf(wire.locale, op);
     return {
       amount: this._moneyFor(wire.amount),
       description,
-      redirectUrl: wire.returnUrl,
+      ...(wire.returnUrl === undefined ? {} : { redirectUrl: wire.returnUrl }),
       ...(wire.cancelUrl === undefined ? {} : { cancelUrl: wire.cancelUrl }),
       ...(webhookUrl === undefined ? {} : { webhookUrl }),
       ...(locale === undefined ? {} : { locale }),
@@ -443,8 +526,33 @@ export class PaymentMollie extends PaymentBase<HttpClient, PaymentMollieOptions>
       ...(wire.customer?.email === undefined
         ? {}
         : { billingAddress: { email: wire.customer.email } }),
+      ...(wire.hasItems ? { lines: this._linesOf(wire, op) } : {}),
       metadata,
     };
+  }
+
+  /**
+   * The order lines of a payment, from the items the request gave: Klarna, in3, Billie, Riverty
+   * and vouchers need them, the other methods keep them. Each line's `totalAmount` is its quantity
+   * times its unit price, so the lines add up to the amount as Mollie checks.
+   * @throws {PaymentInvalidError} `items` for a name above 255 characters or an id above 64.
+   */
+  private _linesOf(
+    wire: WireOrder,
+    op: PaymentOperation,
+  ): readonly Readonly<Record<string, unknown>>[] {
+    return wire.items.map((i) => {
+      if (i.name.length > MAX_DESCRIPTION || (i.id !== undefined && i.id.length > MAX_SKU)) {
+        this.refuse(op, 'items');
+      }
+      return {
+        description: i.name,
+        quantity: i.quantity,
+        unitPrice: this._moneyFor(i.unitAmount),
+        totalAmount: this._moneyFor(i.total),
+        ...(i.id === undefined ? {} : { sku: i.id }),
+      };
+    });
   }
 
   /**

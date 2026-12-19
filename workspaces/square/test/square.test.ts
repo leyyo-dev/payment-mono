@@ -13,7 +13,6 @@ import {
   PaymentRejectedError,
   PaymentSignatureError,
   PaymentUnavailableError,
-  PaymentUnsupportedError,
   payments,
   type PaymentErrorClass,
 } from '@leyyo/payment';
@@ -27,7 +26,16 @@ import {
   type PaymentSquareOptions,
 } from '@leyyo/payment-square';
 import { attachFetch, useFakeApi } from './fake-api.ts';
-import { answerOf, errorOf, KEYS, notificationOf, paymentOf, UPDATED } from './square-api.ts';
+import {
+  answerOf,
+  DISPUTED,
+  disputeOf,
+  errorOf,
+  KEYS,
+  notificationOf,
+  paymentOf,
+  UPDATED,
+} from './square-api.ts';
 
 const api = useFakeApi((request) => answerOf(request, api.delivered));
 
@@ -144,10 +152,54 @@ describe('requests', () => {
       reason: 'damaged',
     });
     testMatch.like(full, { status: 'pending', amount: { value: 750, currency: 'EUR' } });
-    await assert.rejects(
-      payment.capture({ paymentId: 'P7', amount: { value: 100, currency: 'EUR' } }),
-      PaymentUnsupportedError,
+    assert.equal(full.paymentId, 'P7');
+  });
+
+  test('[payment-t348] a partial capture lowers the amount with UpdatePayment, then completes', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    await payment.capture({
+      paymentId: 'P7',
+      amount: { value: 800, currency: 'EUR' },
+      idempotencyKey: 'capture-7',
+    });
+    const requests = api.requests().slice(before);
+    testMatch.same(
+      requests.map((r) => `${r.method} ${r.path}`),
+      ['GET /v2/payments/P7', 'PUT /v2/payments/P7', 'POST /v2/payments/P7/complete'],
     );
+    testMatch.same(requests[1]?.body, {
+      idempotency_key: 'capture-7',
+      payment: { amount_money: { amount: 800, currency: 'EUR' } },
+    });
+    const e = await testTool.rejectionOf(
+      payment.capture({
+        paymentId: 'P7',
+        amount: { value: 800, currency: 'EUR' },
+        idempotencyKey: 'k'.repeat(46),
+      }),
+    );
+    assert.ok(e instanceof PaymentInvalidError);
+    assert.equal(e.params['field'], 'idempotency-key');
+  });
+
+  test('[payment-t349] the metadata of a payment link goes on its order: at most 10 entries', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const link = { ...ORDER, returnUrl: 'https://velo.example/r' };
+    await payment.checkout({ ...link, metadata: { channel: 'web', 'rental-id': 'RN-7' } });
+    testMatch.like(api.requests()[before]?.body, {
+      order: { metadata: { channel: 'web', 'rental-id': 'RN-7' } },
+    });
+    const eleven = Object.fromEntries(
+      Array.from({ length: 11 }, (_, index) => [`k${String(index)}`, 'v']),
+    );
+    for (const metadata of [eleven, { 'a.b': 'x' }, { a: 'x'.repeat(256) }]) {
+      const e = await testTool.rejectionOf(payment.checkout({ ...link, metadata }));
+      assert.ok(e instanceof PaymentInvalidError);
+      assert.equal(e.params['field'], 'metadata');
+    }
+    assert.equal(api.requests().length, before + 1);
   });
 
   test('[payment-t235] statuses: refunded money and a failed card', async () => {
@@ -259,6 +311,369 @@ describe('notifications', () => {
       await testTool.rejectionCodeOf(none.verify(notificationOf(UPDATED))),
       'leyyo.payment.square.missing-webhook-secret',
     );
+  });
+});
+
+describe('disputes', () => {
+  test('[payment-t416] reads a dispute: every state, the reason code, the deadline while it is open', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const read = await payment.getDispute('D1');
+    const [request] = api.requests().slice(before);
+    assert.equal(`${String(request?.method)} ${String(request?.path)}`, 'GET /v2/disputes/D1');
+    testMatch.same(read, {
+      id: 'D1',
+      paymentId: 'P1',
+      status: 'needs-response',
+      providerStatus: 'EVIDENCE_REQUIRED',
+      amount: { value: 1050, currency: 'EUR' },
+      reason: 'NO_KNOWLEDGE',
+      respondBy: new Date('2026-12-31T00:00:00.000Z'),
+    });
+    const cases: readonly (readonly [string, string, boolean])[] = [
+      ['INQUIRY_EVIDENCE_REQUIRED', 'inquiry', true],
+      ['INQUIRY_PROCESSING', 'under-review', false],
+      ['INQUIRY_CLOSED', 'won', false],
+      ['EVIDENCE_REQUIRED', 'needs-response', true],
+      ['PROCESSING', 'under-review', false],
+      ['WON', 'won', false],
+      ['LOST', 'lost', false],
+      ['ACCEPTED', 'lost', false],
+      // A state the driver does not know.
+      ['WAITING_THIRD_PARTY', 'under-review', false],
+    ];
+    for (const [state, status, isOpen] of cases) {
+      api.next.push(disputeOf('D1', state));
+      const dispute = await payment.getDispute('D1');
+      assert.equal(dispute.status, status, state);
+      assert.equal(dispute.providerStatus, state);
+      assert.equal(dispute.respondBy !== undefined, isOpen, state);
+    }
+    // Only what Square tells is set.
+    api.next.push({ status: 200, body: { dispute: { id: 'D2', state: 'WON' } } });
+    testMatch.same(await payment.getDispute('D2'), {
+      id: 'D2',
+      status: 'won',
+      providerStatus: 'WON',
+    });
+    api.next.push({ status: 200, body: { dispute: { id: 'D1' } } });
+    await assert.rejects(payment.getDispute('D1'), PaymentProviderError);
+    api.next.push(errorOf(404, 'INVALID_REQUEST_ERROR', 'NOT_FOUND'));
+    await assert.rejects(payment.getDispute('D404'), PaymentNotFoundError);
+  });
+
+  test('[payment-t417] accepting a dispute is one call without a body or a key', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const accepted = await payment.answerDispute({
+      disputeId: 'D1',
+      action: 'accept',
+      idempotencyKey: 'accept-1',
+    });
+    const requests = api.requests().slice(before);
+    testMatch.same(
+      requests.map((r) => `${r.method} ${r.path}`),
+      ['POST /v2/disputes/D1/accept'],
+    );
+    testMatch.same(requests[0]?.body, {});
+    testMatch.like(accepted, { id: 'D1', status: 'lost', providerStatus: 'ACCEPTED' });
+    assert.equal(accepted.respondBy, undefined);
+  });
+
+  test('[payment-t418] contesting uploads the evidence as a text with the key, then submits it', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const evidence = 'The bike was handed over on 2026-11-20; the rider signed the form.';
+    const contested = await payment.answerDispute({
+      disputeId: 'D1',
+      action: 'contest',
+      evidence,
+      idempotencyKey: 'contest-1',
+    });
+    const requests = api.requests().slice(before);
+    testMatch.same(
+      requests.map((r) => `${r.method} ${r.path}`),
+      ['POST /v2/disputes/D1/evidence-text', 'POST /v2/disputes/D1/submit-evidence'],
+    );
+    testMatch.same(requests[0]?.body, {
+      idempotency_key: 'contest-1',
+      evidence_type: 'GENERIC_EVIDENCE',
+      evidence_text: evidence,
+    });
+    testMatch.same(requests[1]?.body, {});
+    testMatch.like(contested, { id: 'D1', status: 'under-review', providerStatus: 'PROCESSING' });
+    // Square's limits: a text of 500 characters, a key of 45.
+    const sent = api.requests().length;
+    const cases: readonly (readonly [string, string, string])[] = [
+      ['evidence', 'e'.repeat(501), 'contest-2'],
+      ['idempotency-key', evidence, 'k'.repeat(46)],
+    ];
+    for (const [field, text, idempotencyKey] of cases) {
+      const e = await testTool.rejectionOf(
+        payment.answerDispute({
+          disputeId: 'D1',
+          action: 'contest',
+          evidence: text,
+          idempotencyKey,
+        }),
+      );
+      assert.ok(e instanceof PaymentInvalidError, `${field}: ${String(e)}`);
+      assert.equal(e.params['field'], field);
+    }
+    assert.equal(api.requests().length, sent);
+    await payment.answerDispute({ disputeId: 'D1', action: 'contest', evidence: 'e'.repeat(500) });
+    assert.equal(api.requests().length, sent + 2);
+    // A failed upload submits nothing.
+    api.next.push(errorOf(400, 'INVALID_REQUEST_ERROR', 'BAD_REQUEST'));
+    await assert.rejects(
+      payment.answerDispute({ disputeId: 'D1', action: 'contest', evidence }),
+      PaymentRejectedError,
+    );
+    assert.equal(api.requests().length, sent + 3);
+  });
+
+  test('[payment-t419] the events of a dispute name it and its state, never the status of the payment', async () => {
+    const payment = await connected();
+    const [created] = await payment.verify(notificationOf(DISPUTED));
+    testMatch.same(created, {
+      id: 'e-9',
+      type: 'dispute.created',
+      occurredAt: new Date('2026-12-01T10:00:00Z'),
+      disputeId: 'D1',
+      disputeStatus: 'needs-response',
+      paymentId: 'P1',
+      amount: { value: 1050, currency: 'EUR' },
+    });
+    const cases: readonly (readonly [string, string, string | undefined])[] = [
+      ['dispute.state.updated', 'WON', 'won'],
+      ['dispute.state.updated', 'LOST', 'lost'],
+      ['dispute.state.updated', 'ACCEPTED', 'lost'],
+      ['dispute.state.updated', 'INQUIRY_EVIDENCE_REQUIRED', 'inquiry'],
+      ['dispute.evidence.created', 'EVIDENCE_REQUIRED', 'needs-response'],
+      ['dispute.evidence.deleted', 'PROCESSING', 'under-review'],
+      // A state the driver does not know is not guessed in an event.
+      ['dispute.state.updated', 'WAITING_THIRD_PARTY', undefined],
+    ];
+    for (const [type, state, disputeStatus] of cases) {
+      const dispute = { ...DISPUTED.data.object.dispute, state };
+      const [event] = await payment.verify(
+        notificationOf({ ...DISPUTED, type, data: { ...DISPUTED.data, object: { dispute } } }),
+      );
+      assert.equal(event?.type, type);
+      assert.equal(event.disputeId, 'D1');
+      assert.equal(event.disputeStatus, disputeStatus, state);
+      assert.equal(event.status, undefined);
+    }
+    // The id of the event's data stands in for a dispute without one.
+    const [bare] = await payment.verify(
+      notificationOf({
+        type: 'dispute.state.updated',
+        data: { id: 'D7', object: { dispute: {} } },
+      }),
+    );
+    testMatch.same(bare, { type: 'dispute.state.updated', disputeId: 'D7' });
+  });
+});
+
+describe('saved customers and methods', () => {
+  test("[payment-t420] a customer with the application's id as reference_id; deleting disables its cards first", async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const saved = await payment.saveCustomer({
+      customer: {
+        id: 'C-1',
+        email: 'rider@velo.example',
+        name: 'Deniz Rider',
+        phone: '+12025550142',
+        ip: '192.0.2.7',
+        address: { line: '1 Canal St', city: 'Ghent', country: 'BE', postalCode: '9000' },
+      },
+      idempotencyKey: 'customer-1',
+    });
+    const [request] = api.requests().slice(before);
+    assert.equal(`${String(request?.method)} ${String(request?.path)}`, 'POST /v2/customers');
+    testMatch.same(request?.body, {
+      idempotency_key: 'customer-1',
+      reference_id: 'C-1',
+      given_name: 'Deniz Rider',
+      email_address: 'rider@velo.example',
+      phone_number: '+12025550142',
+      address: {
+        address_line_1: '1 Canal St',
+        locality: 'Ghent',
+        postal_code: '9000',
+        country: 'BE',
+      },
+    });
+    assert.equal(saved.reference, 'C-1');
+    // Square needs a name, an e-mail address or a phone.
+    const sent = api.requests().length;
+    const e = await testTool.rejectionOf(payment.saveCustomer({ customer: { id: 'C-2' } }));
+    assert.ok(e instanceof PaymentInvalidError, String(e));
+    assert.equal(e.params['field'], 'customer');
+    assert.equal(api.requests().length, sent);
+    api.next.push({ status: 200, body: {} });
+    await assert.rejects(
+      payment.saveCustomer({ customer: { email: 'rider@velo.example' } }),
+      PaymentProviderError,
+    );
+    const first = await payment.saveMethod({
+      customerId: saved.id,
+      paymentMethod: 'cnon:card-nonce-ok',
+    });
+    const second = await payment.saveMethod({
+      customerId: saved.id,
+      paymentMethod: 'cnon:card-nonce-ok',
+    });
+    const start = api.requests().length;
+    await payment.deleteCustomer(saved.id);
+    const requests = api.requests().slice(start);
+    testMatch.same(
+      requests.map((r) => `${r.method} ${r.url}`),
+      [
+        `GET /v2/cards?customer_id=${saved.id}`,
+        `POST /v2/cards/${encodeURIComponent(first.id)}/disable`,
+        `POST /v2/cards/${encodeURIComponent(second.id)}/disable`,
+        `DELETE /v2/customers/${saved.id}`,
+      ],
+    );
+    testMatch.same(await payment.listMethods(saved.id), []);
+  });
+
+  test('[payment-t421] a card on file of a customer from a token, never from a card number', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const saved = await payment.saveMethod({
+      customerId: 'C7',
+      paymentMethod: 'cnon:card-nonce-ok',
+      idempotencyKey: 'card-1',
+    });
+    const [request] = api.requests().slice(before);
+    assert.equal(`${String(request?.method)} ${String(request?.path)}`, 'POST /v2/cards');
+    testMatch.same(request?.body, {
+      idempotency_key: 'card-1',
+      source_id: 'cnon:card-nonce-ok',
+      card: { customer_id: 'C7' },
+    });
+    // Only what a receipt shows.
+    testMatch.same(saved, {
+      id: saved.id,
+      customerId: 'C7',
+      kind: 'card',
+      brand: 'VISA',
+      last4: '1111',
+      expiryMonth: 11,
+      expiryYear: 2030,
+    });
+    assert.ok(saved.id.startsWith('ccof:'));
+    const sent = api.requests().length;
+    const cases: readonly (readonly [string, string, string])[] = [
+      ['payment-method', '4111111111111111', 'card-2'],
+      ['payment-method', 'not a token', 'card-2'],
+      ['idempotency-key', 'cnon:card-nonce-ok', 'k'.repeat(46)],
+    ];
+    for (const [field, paymentMethod, idempotencyKey] of cases) {
+      const e = await testTool.rejectionOf(
+        payment.saveMethod({ customerId: 'C7', paymentMethod, idempotencyKey }),
+      );
+      assert.ok(e instanceof PaymentInvalidError, `${field}: ${String(e)}`);
+      assert.equal(e.params['field'], field);
+    }
+    assert.equal(api.requests().length, sent);
+    // A card the bank refuses, and an answer without a card.
+    api.next.push(errorOf(400, 'PAYMENT_METHOD_ERROR', 'CARD_DECLINED'));
+    await assert.rejects(
+      payment.saveMethod({ customerId: 'C7', paymentMethod: 'cnon:card-nonce-declined' }),
+      PaymentDeclinedError,
+    );
+    api.next.push({ status: 200, body: {} });
+    await assert.rejects(
+      payment.saveMethod({ customerId: 'C7', paymentMethod: 'cnon:card-nonce-ok' }),
+      PaymentProviderError,
+    );
+  });
+
+  test('[payment-t422] lists the cards of a customer page by page; forgetting one disables it', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    api.next.push(
+      {
+        status: 200,
+        body: {
+          cards: [{ id: 'ccof:a', customer_id: 'C7', card_brand: 'VISA', last_4: '1111' }],
+          cursor: 'page-2',
+        },
+      },
+      {
+        status: 200,
+        body: {
+          cards: [
+            { id: 'ccof:b', customer_id: 'C7', exp_month: 2, exp_year: 2031 },
+            // Without an id it is no method.
+            { card_brand: 'MASTERCARD' },
+          ],
+        },
+      },
+    );
+    const listed = await payment.listMethods('C7');
+    testMatch.same(
+      api
+        .requests()
+        .slice(before)
+        .map((r) => `${r.method} ${r.url}`),
+      ['GET /v2/cards?customer_id=C7', 'GET /v2/cards?customer_id=C7&cursor=page-2'],
+    );
+    testMatch.same(listed, [
+      { id: 'ccof:a', customerId: 'C7', kind: 'card', brand: 'VISA', last4: '1111' },
+      { id: 'ccof:b', customerId: 'C7', kind: 'card', expiryMonth: 2, expiryYear: 2031 },
+    ]);
+    // At most ten pages, whatever Square answers.
+    const start = api.requests().length;
+    for (let page = 0; page < 12; page++) {
+      api.next.push({ status: 200, body: { cards: [], cursor: 'more' } });
+    }
+    await payment.listMethods('C7');
+    assert.equal(api.requests().length, start + 10);
+    api.next.length = 0;
+    const sent = api.requests().length;
+    await payment.deleteMethod({ methodId: 'ccof:a', customerId: 'C7' });
+    const [request] = api.requests().slice(sent);
+    assert.equal(
+      `${String(request?.method)} ${String(request?.path)}`,
+      'POST /v2/cards/ccof%3Aa/disable',
+    );
+    testMatch.same(request?.body, {});
+    assert.equal(api.requests().length, sent + 1);
+  });
+
+  test('[payment-t423] a card on file is charged with its customer, and refused without one', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const e = await testTool.rejectionOf(payment.create({ ...ORDER, paymentMethod: 'ccof:a' }));
+    assert.ok(e instanceof PaymentInvalidError, String(e));
+    assert.equal(e.params['field'], 'customer-id');
+    assert.equal(api.requests().length, before);
+    await payment.create({
+      ...ORDER,
+      paymentMethod: 'ccof:a',
+      customerId: 'C7',
+      idempotencyKey: 'order-1002',
+    });
+    testMatch.same(api.requests()[before]?.body, {
+      idempotency_key: 'order-1002',
+      source_id: 'ccof:a',
+      amount_money: { amount: 1050, currency: 'EUR' },
+      autocomplete: true,
+      location_id: 'LVELO',
+      reference_id: 'R-1001',
+      customer_id: 'C7',
+    });
+    // A token of the browser may name its customer too.
+    await payment.create({ ...ORDER, paymentMethod: 'cnon:card-nonce-ok', customerId: 'C7' });
+    testMatch.like(api.requests()[before + 1]?.body, {
+      source_id: 'cnon:card-nonce-ok',
+      customer_id: 'C7',
+    });
   });
 });
 

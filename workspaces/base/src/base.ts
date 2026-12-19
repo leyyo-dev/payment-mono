@@ -15,7 +15,15 @@ import {
   type HookSet,
   type SourceSettings,
 } from '@leyyo/core';
-import type { Payment, PaymentCheckout, PaymentEvent, PaymentRefund } from './answer.ts';
+import type {
+  Payment,
+  PaymentCheckout,
+  PaymentDispute,
+  PaymentEvent,
+  PaymentRefund,
+  PaymentSavedCustomer,
+  PaymentSavedMethod,
+} from './answer.ts';
 import { PaymentAuthenticationError } from './payment-authentication.error.ts';
 import { PaymentConflictError } from './payment-conflict.error.ts';
 import { PaymentCurrencyMismatchError } from './payment-currency-mismatch.error.ts';
@@ -40,6 +48,10 @@ import type {
   PaymentCaptureRequest,
   PaymentCheckoutRequest,
   PaymentCreateRequest,
+  PaymentCustomerSaveRequest,
+  PaymentDisputeAnswerRequest,
+  PaymentMethodDeleteRequest,
+  PaymentMethodSaveRequest,
   PaymentNotification,
   PaymentNotificationAnswer,
   PaymentRefundRequest,
@@ -47,6 +59,10 @@ import type {
   WireCapture,
   WireCheckout,
   WireCreate,
+  WireCustomerSave,
+  WireDisputeAnswer,
+  WireMethodDelete,
+  WireMethodSave,
   WireNotification,
   WireRefund,
 } from './request.ts';
@@ -100,8 +116,23 @@ const UNREPORTED: readonly PaymentErrorClass[] = [
   PaymentSignatureError,
 ];
 
-/** The operations that change something: they carry an idempotency key. */
-const CHANGING: readonly PaymentOperation[] = ['create', 'checkout', 'capture', 'cancel', 'refund'];
+/** The operations that change something and carry an idempotency key. */
+const KEYED: readonly PaymentOperation[] = [
+  'create',
+  'checkout',
+  'capture',
+  'cancel',
+  'refund',
+  'answer-dispute',
+  'save-customer',
+  'save-method',
+];
+
+/**
+ * The operations that change something: the keyed ones and the deletes, which are safe to repeat
+ * by themselves. A failure of the provider's side on one of them leaves its outcome unknown.
+ */
+const CHANGING: readonly PaymentOperation[] = [...KEYED, 'delete-customer', 'delete-method'];
 
 /**
  * The network codes of a connection that broke once it was made: reset, aborted or closed by the
@@ -244,6 +275,13 @@ const NEEDS: Readonly<Record<PaymentOperation, PaymentFeature>> = {
   cancel: 'cancel',
   refund: 'refund',
   verify: 'verify',
+  'get-dispute': 'get-dispute',
+  'answer-dispute': 'answer-dispute',
+  'save-customer': 'saved-customers',
+  'delete-customer': 'saved-customers',
+  'save-method': 'saved-methods',
+  'list-methods': 'saved-methods',
+  'delete-method': 'saved-methods',
 };
 
 /**
@@ -308,11 +346,11 @@ export abstract class PaymentBase<
   abstract readonly features: readonly PaymentFeature[];
   /**
    * The operations whose idempotency key the provider takes, so that a call again with the same
-   * key does the work once: every operation that changes something by default. A driver whose
+   * key does the work once: every operation that changes something and carries a key by default. A driver whose
    * provider has no keys (Paddle, PayTR, iyzico) lists none, one with keys for some operations
    * only (Razorpay's refunds) lists those. Only the errors of these carry `idempotencyKey`.
    */
-  readonly idempotentOperations: readonly PaymentOperation[] = CHANGING;
+  readonly idempotentOperations: readonly PaymentOperation[] = KEYED;
   /**
    * The answer the provider requires to its notifications (PayTR's plain `OK`); `undefined` when
    * any 2xx will do, so the route answers as it likes.
@@ -458,6 +496,10 @@ export abstract class PaymentBase<
       (signal, native) => {
         const wire = wireBuilder.create(keyed, this._paymentWire);
         this._paymentCheckCapture(wire.capture, 'create');
+        if (wire.customerId !== undefined && !this.supports('saved-customers')) {
+          // A provider's customer id means nothing to a driver that keeps no customers.
+          this.refuse('create', 'customer-id');
+        }
         return this.createPayment?.(native, wire, signal) ?? this._paymentMissing('create');
       },
       keyed.idempotencyKey,
@@ -585,6 +627,142 @@ export abstract class PaymentBase<
           wireBuilder.notification(notification, this._paymentWire),
           signal,
         ) ?? this._paymentMissing('verify'),
+    );
+  }
+
+  /**
+   * Reads a dispute (a chargeback, a claim, an inquiry) by the provider's id, which a notification
+   * of it carries (`PaymentEvent.disputeId`).
+   * @throws {PaymentUnsupportedError} for a driver that cannot read disputes;
+   * {PaymentNotFoundError} when the provider knows no such dispute; the other mapped error classes.
+   */
+  getDispute(disputeId: string): Promise<PaymentDispute> {
+    return this._paymentRun(
+      'get-dispute',
+      (signal, native) =>
+        this.readDispute?.(
+          native,
+          wireBuilder.paymentId(disputeId, this._paymentWire, 'get-dispute', 'dispute-id'),
+          signal,
+        ) ?? this._paymentMissing('get-dispute'),
+    );
+  }
+
+  /**
+   * Answers a dispute: `accept` gives the money back without a fight, `contest` sends the
+   * `evidence` (text) and lets the bank decide. An answer cannot be taken back, and most providers
+   * take only one. Files of evidence go through the provider's API (`native`) before it.
+   * @throws {PaymentInvalidError} for a wrong request (`contest` without `evidence`), before
+   * anything is sent; {PaymentUnsupportedError}; {PaymentRejectedError} for a dispute that takes no
+   * answer any more; the other mapped error classes.
+   */
+  answerDispute(request: PaymentDisputeAnswerRequest): Promise<PaymentDispute> {
+    const keyed = this._paymentKeyed(request);
+    return this._paymentRun(
+      'answer-dispute',
+      (signal, native) =>
+        this.answerPaymentDispute?.(
+          native,
+          wireBuilder.disputeAnswer(keyed, this._paymentWire),
+          signal,
+        ) ?? this._paymentMissing('answer-dispute'),
+      keyed.idempotencyKey,
+    );
+  }
+
+  /**
+   * Keeps a customer at the provider, the owner of saved payment methods: its id goes into
+   * `saveMethod`, `listMethods` and `create` (`customerId`). Personal data that stays at the
+   * provider until `deleteCustomer`.
+   * @throws {PaymentInvalidError}, {PaymentUnsupportedError} and the mapped error classes.
+   */
+  saveCustomer(request: PaymentCustomerSaveRequest): Promise<PaymentSavedCustomer> {
+    const keyed = this._paymentKeyed(request);
+    return this._paymentRun(
+      'save-customer',
+      (signal, native) =>
+        this.saveProviderCustomer?.(
+          native,
+          wireBuilder.customerSave(keyed, this._paymentWire),
+          signal,
+        ) ?? this._paymentMissing('save-customer'),
+      keyed.idempotencyKey,
+    );
+  }
+
+  /**
+   * Deletes a customer at the provider, with its saved payment methods (the right to erasure).
+   * @throws {PaymentNotFoundError} for an unknown customer; {PaymentUnsupportedError} and the
+   * other mapped error classes.
+   */
+  deleteCustomer(customerId: string): Promise<void> {
+    return this._paymentRun(
+      'delete-customer',
+      (signal, native) =>
+        this.deleteProviderCustomer?.(
+          native,
+          wireBuilder.paymentId(customerId, this._paymentWire, 'delete-customer', 'customer-id'),
+          signal,
+        ) ?? this._paymentMissing('delete-customer'),
+    );
+  }
+
+  /**
+   * Saves a payment method at the provider from the token its browser component made, so the
+   * customer pays again without typing it: `create` takes the saved method's `id` as
+   * `paymentMethod`. The customer must have agreed to it. Never a card number.
+   * @see PCI DSS 4.0.1
+   * @throws {PaymentInvalidError} for a wrong request, or without the `customerId` a driver with
+   * `saved-customers` needs; {PaymentUnsupportedError}; {PaymentDeclinedError} for a method the
+   * provider or the bank refuses; the other mapped error classes.
+   */
+  saveMethod(request: PaymentMethodSaveRequest): Promise<PaymentSavedMethod> {
+    const keyed = this._paymentKeyed(request);
+    return this._paymentRun(
+      'save-method',
+      (signal, native) => {
+        const wire = wireBuilder.methodSave(keyed, this._paymentWire);
+        this._paymentCheckOwner(wire.customerId, 'save-method');
+        return (
+          this.savePaymentMethod?.(native, wire, signal) ?? this._paymentMissing('save-method')
+        );
+      },
+      keyed.idempotencyKey,
+    );
+  }
+
+  /**
+   * Lists the saved payment methods of a customer: the provider's customer id for a driver with
+   * `saved-customers`, else the id the provider keeps its methods under (PayPal: the merchant's
+   * own customer id).
+   * @throws {PaymentUnsupportedError} and the mapped error classes.
+   */
+  listMethods(customerId: string): Promise<readonly PaymentSavedMethod[]> {
+    return this._paymentRun(
+      'list-methods',
+      (signal, native) =>
+        this.listPaymentMethods?.(
+          native,
+          wireBuilder.paymentId(customerId, this._paymentWire, 'list-methods', 'customer-id'),
+          signal,
+        ) ?? this._paymentMissing('list-methods'),
+    );
+  }
+
+  /**
+   * Forgets a saved payment method at the provider.
+   * @throws {PaymentNotFoundError} for an unknown method; {PaymentUnsupportedError} and the other
+   * mapped error classes.
+   */
+  deleteMethod(request: PaymentMethodDeleteRequest): Promise<void> {
+    return this._paymentRun(
+      'delete-method',
+      (signal, native) =>
+        this.deletePaymentMethod?.(
+          native,
+          wireBuilder.methodDelete(request, this._paymentWire),
+          signal,
+        ) ?? this._paymentMissing('delete-method'),
     );
   }
 
@@ -1022,7 +1200,7 @@ export abstract class PaymentBase<
     if (!this.supports('get') || this.readPayment === undefined) {
       return undefined;
     }
-    return (await this.readPayment(native, paymentId, signal)).amount.currency;
+    return (await this.readPayment(native, paymentId, signal)).amount?.currency;
   }
 
   /** `create` of a driver with the `create` feature. `signal` aborts at `callTimeoutMs`. */
@@ -1057,6 +1235,55 @@ export abstract class PaymentBase<
     wire: WireNotification,
     signal: AbortSignal,
   ): Promise<readonly PaymentEvent[]>;
+
+  /** `getDispute` of a driver with the `get-dispute` feature. */
+  protected readDispute?(
+    native: N,
+    disputeId: string,
+    signal: AbortSignal,
+  ): Promise<PaymentDispute>;
+
+  /** `answerDispute` of a driver with the `answer-dispute` feature. */
+  protected answerPaymentDispute?(
+    native: N,
+    wire: WireDisputeAnswer,
+    signal: AbortSignal,
+  ): Promise<PaymentDispute>;
+
+  /** `saveCustomer` of a driver with the `saved-customers` feature. */
+  protected saveProviderCustomer?(
+    native: N,
+    wire: WireCustomerSave,
+    signal: AbortSignal,
+  ): Promise<PaymentSavedCustomer>;
+
+  /** `deleteCustomer` of a driver with the `saved-customers` feature. */
+  protected deleteProviderCustomer?(
+    native: N,
+    customerId: string,
+    signal: AbortSignal,
+  ): Promise<void>;
+
+  /** `saveMethod` of a driver with the `saved-methods` feature. */
+  protected savePaymentMethod?(
+    native: N,
+    wire: WireMethodSave,
+    signal: AbortSignal,
+  ): Promise<PaymentSavedMethod>;
+
+  /** `listMethods` of a driver with the `saved-methods` feature. */
+  protected listPaymentMethods?(
+    native: N,
+    customerId: string,
+    signal: AbortSignal,
+  ): Promise<readonly PaymentSavedMethod[]>;
+
+  /** `deleteMethod` of a driver with the `saved-methods` feature. */
+  protected deletePaymentMethod?(
+    native: N,
+    wire: WireMethodDelete,
+    signal: AbortSignal,
+  ): Promise<void>;
 
   /**
    * A driver that lists a feature without its method.
@@ -1116,6 +1343,16 @@ export abstract class PaymentBase<
   private _paymentCheckCapture(capture: string, op: PaymentOperation): void {
     if (capture === 'manual' && !this.supports('capture')) {
       this.refuse(op, 'capture');
+    }
+  }
+
+  /**
+   * A driver that keeps customers saves a method below one of them.
+   * @throws {PaymentInvalidError} with the field `customer-id`.
+   */
+  private _paymentCheckOwner(customerId: string | undefined, op: PaymentOperation): void {
+    if (customerId === undefined && this.supports('saved-customers')) {
+      this.refuse(op, 'customer-id');
     }
   }
 

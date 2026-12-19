@@ -14,6 +14,8 @@ import {
   type Payment,
   type PaymentAmount,
   type PaymentCheckout,
+  type PaymentDispute,
+  type PaymentDisputeStatus,
   type PaymentErrorClass,
   type PaymentEvent,
   type PaymentFeature,
@@ -24,6 +26,7 @@ import {
   type PaymentStatus,
   type WireCapture,
   type WireCheckout,
+  type WireDisputeAnswer,
   type WireNotification,
   type WireRefund,
   type PaymentOperation,
@@ -78,6 +81,18 @@ interface RazorpayRefund {
   readonly currency?: string;
 }
 
+/** A Dispute, with what the driver reads. */
+interface RazorpayDispute {
+  readonly id?: string;
+  readonly payment_id?: string;
+  readonly amount?: number;
+  readonly currency?: string;
+  readonly reason_code?: string;
+  readonly respond_by?: number | null;
+  readonly status?: string;
+  readonly phase?: string;
+}
+
 /** An event of a webhook: the entities it carries under `payload`. */
 interface RazorpayEvent {
   readonly event?: string;
@@ -86,6 +101,7 @@ interface RazorpayEvent {
     readonly payment?: { readonly entity?: RazorpayPayment };
     readonly refund?: { readonly entity?: RazorpayRefund };
     readonly payment_link?: { readonly entity?: RazorpayLink };
+    readonly dispute?: { readonly entity?: RazorpayDispute };
   };
 }
 
@@ -117,6 +133,22 @@ const LINK_STATUSES: Readonly<Record<string, PaymentStatus>> = {
   cancelled: 'canceled',
 };
 
+/**
+ * The statuses of a Dispute. `open` waits for the merchant (an inquiry in the `retrieval` phase,
+ * see `RETRIEVAL`); `closed` ended without the money taken back (the transaction's details were
+ * given, or the customer was refunded before), so it is `won`.
+ */
+const DISPUTE_STATUSES: Readonly<Record<string, PaymentDisputeStatus>> = {
+  open: 'needs-response',
+  under_review: 'under-review',
+  won: 'won',
+  lost: 'lost',
+  closed: 'won',
+};
+
+/** The phase of a Dispute in which the bank only asks about the transaction. */
+const RETRIEVAL = 'retrieval';
+
 /** The note key of the reference of an order. */
 const REFERENCE_KEY = 'reference';
 /** The most notes Razorpay keeps, and the longest value. */
@@ -138,7 +170,8 @@ const CONTACT = /^\+?\d{7,13}$/;
  * `short_url`), `get`, `capture` and `refund` work on Payments; notifications are verified with
  * `X-Razorpay-Signature`. Razorpay has no server-side payment with a token (its Orders need its
  * own checkout script in the browser) and no void of an authorized payment, so `create` and
- * `cancel` are not features. Opening makes no call.
+ * `cancel` are not features. A Dispute is read and accepted; contesting one needs an uploaded
+ * document, so `contest` is refused. Opening makes no call.
  */
 export class PaymentRazorpay extends PaymentBase<HttpClient, PaymentRazorpayOptions> {
   readonly features: readonly PaymentFeature[] = [
@@ -148,8 +181,13 @@ export class PaymentRazorpay extends PaymentBase<HttpClient, PaymentRazorpayOpti
     'refund',
     'partial-refund',
     'verify',
+    'get-dispute',
+    'answer-dispute',
   ];
-  /** Razorpay takes a key for refunds only (`X-Refund-Idempotency`). */
+  /**
+   * Razorpay takes a key for refunds only (`X-Refund-Idempotency`); the calls of a Dispute have
+   * none.
+   */
   override readonly idempotentOperations: readonly PaymentOperation[] = ['refund'];
 
   /** The setup of a Razorpay connection; `main` without a name. */
@@ -309,6 +347,42 @@ export class PaymentRazorpay extends PaymentBase<HttpClient, PaymentRazorpayOpti
     };
   }
 
+  protected override async readDispute(
+    native: HttpClient,
+    disputeId: string,
+    signal: AbortSignal,
+  ): Promise<PaymentDispute> {
+    const { body } = await native.get<RazorpayDispute>(
+      `v1/disputes/${encodeURIComponent(disputeId)}`,
+      { signal, retry: false },
+    );
+    return this._disputeOf(body, 'get-dispute');
+  }
+
+  /**
+   * `accept` is `POST /v1/disputes/{id}/accept` without a body (Razorpay refuses one), answered
+   * with the Dispute, `lost`. It has no idempotency key: a call again is refused by Razorpay, as
+   * a `lost` Dispute takes no action.
+   * @throws {PaymentInvalidError} `action` for `contest`: Razorpay submits a contest
+   * (`PATCH /v1/disputes/{id}/contest`) only with at least one document uploaded through its
+   * Documents API, never with the text (`summary`) alone.
+   */
+  protected override async answerPaymentDispute(
+    native: HttpClient,
+    wire: WireDisputeAnswer,
+    signal: AbortSignal,
+  ): Promise<PaymentDispute> {
+    if (wire.action !== 'accept') {
+      this.refuse('answer-dispute', 'action');
+    }
+    const { body } = await native.post<RazorpayDispute>(
+      `v1/disputes/${encodeURIComponent(wire.disputeId)}/accept`,
+      undefined,
+      { signal, retry: false },
+    );
+    return this._disputeOf(body, 'answer-dispute');
+  }
+
   /**
    * Verifies `X-Razorpay-Signature`: the hex HMAC-SHA256 of the raw body with the webhook's
    * secret. Razorpay signs no timestamp; `x-razorpay-event-id` is the event's id.
@@ -445,6 +519,14 @@ export class PaymentRazorpay extends PaymentBase<HttpClient, PaymentRazorpayOpti
       : undefined;
   }
 
+  /** The reference of an order in the notes of its Payment (an empty list without notes). */
+  private _referenceOf(payment: RazorpayPayment | undefined): string | undefined {
+    const notes = payment?.notes;
+    return notes === undefined || Array.isArray(notes)
+      ? undefined
+      : (notes as Readonly<Record<string, string>>)[REFERENCE_KEY];
+  }
+
   /**
    * A Payment, mapped: `captured` with refunds is `partially-refunded` or `refunded`.
    * @throws {PaymentProviderError} for an answer without an id, a status or an amount.
@@ -462,10 +544,7 @@ export class PaymentRazorpay extends PaymentBase<HttpClient, PaymentRazorpayOpti
           ? 'refunded'
           : 'partially-refunded'
         : (STATUSES[status] ?? 'pending');
-    const notes = Array.isArray(payment.notes)
-      ? undefined
-      : (payment.notes as Readonly<Record<string, string>> | undefined);
-    const reference = notes?.[REFERENCE_KEY];
+    const reference = this._referenceOf(payment);
     const failure = payment.error_reason ?? payment.error_code;
     return {
       id,
@@ -479,9 +558,71 @@ export class PaymentRazorpay extends PaymentBase<HttpClient, PaymentRazorpayOpti
     };
   }
 
-  /** An event of a webhook: its payment, refund or Payment Link. */
+  /**
+   * Where a Dispute stands: its status, an `open` one of the `retrieval` phase as `inquiry`; a
+   * status the driver does not know is `under-review`.
+   */
+  private _disputeStatusOf(dispute: RazorpayDispute): PaymentDisputeStatus {
+    const mapped = DISPUTE_STATUSES[dispute.status ?? ''] ?? 'under-review';
+    return mapped === 'needs-response' && dispute.phase === RETRIEVAL ? 'inquiry' : mapped;
+  }
+
+  /**
+   * A Dispute, mapped: Razorpay's reason code, and the time to answer by while it is open.
+   * @throws {PaymentProviderError} for an answer without an id or a status.
+   */
+  private _disputeOf(dispute: RazorpayDispute, op: PaymentOperation): PaymentDispute {
+    const { id, status, payment_id: paymentId, reason_code: reason, respond_by: due } = dispute;
+    if (typeof id !== 'string' || typeof status !== 'string') {
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op });
+    }
+    const mapped = this._disputeStatusOf(dispute);
+    const amount = this._moneyOf(dispute.amount, dispute.currency);
+    const isOpen = mapped === 'needs-response' || mapped === 'inquiry';
+    return {
+      id,
+      ...(typeof paymentId === 'string' ? { paymentId } : {}),
+      status: mapped,
+      providerStatus: status,
+      ...(amount === undefined ? {} : { amount }),
+      ...(typeof reason === 'string' ? { reason } : {}),
+      ...(isOpen && typeof due === 'number' && due > 0 ? { respondBy: new Date(due * 1000) } : {}),
+    };
+  }
+
+  /**
+   * An event of a Dispute (`payment.dispute.*`): the Dispute, where it stands, its payment and
+   * the disputed amount; never the status of the payment the event carries beside it.
+   */
+  private _disputeEventOf(
+    type: string,
+    dispute: RazorpayDispute,
+    event: RazorpayEvent,
+    id: string | undefined,
+  ): PaymentEvent {
+    const payment = event.payload?.payment?.entity;
+    const paymentId = dispute.payment_id ?? payment?.id;
+    const amount = this._moneyOf(dispute.amount, dispute.currency);
+    const reference = this._referenceOf(payment);
+    return {
+      ...(id === undefined ? {} : { id }),
+      type,
+      ...(event.created_at === undefined ? {} : { occurredAt: new Date(event.created_at * 1000) }),
+      ...(paymentId === undefined ? {} : { paymentId }),
+      ...(dispute.id === undefined ? {} : { disputeId: dispute.id }),
+      ...(dispute.status === undefined ? {} : { disputeStatus: this._disputeStatusOf(dispute) }),
+      ...(amount === undefined ? {} : { amount }),
+      ...(reference === undefined ? {} : { reference }),
+    };
+  }
+
+  /** An event of a webhook: its payment, refund, Payment Link or Dispute. */
   private _eventOf(event: RazorpayEvent, id: string | undefined): PaymentEvent {
     const type = event.event ?? 'unknown';
+    const dispute = event.payload?.dispute?.entity;
+    if (dispute !== undefined) {
+      return this._disputeEventOf(type, dispute, event, id);
+    }
     const payment = event.payload?.payment?.entity;
     const refund = event.payload?.refund?.entity;
     const link = event.payload?.payment_link?.entity;

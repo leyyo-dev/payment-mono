@@ -26,10 +26,13 @@ import {
 import { attachFetch, useFakeApi } from './fake-api.ts';
 import {
   answerOf,
+  DISPUTED,
+  disputeOf,
   errorOf,
   formOf,
   intentOf,
   KEYS,
+  methodOf,
   notificationOf,
   SUCCEEDED,
 } from './stripe-api.ts';
@@ -398,6 +401,238 @@ describe('errors', () => {
     api.next.push(errorOf(402, 'card_error', 'expired_card'));
     const second = await testTool.rejectionOf(payment.get('pi_1'));
     assert.equal((second as PaymentDeclinedError).params['reason'], 'expired_card');
+  });
+});
+
+describe('disputes', () => {
+  test('[payment-t390] getDispute reads the dispute and maps every status', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const dispute = await payment.getDispute('dp_1');
+    const [request] = since(before);
+    assert.equal(request?.method, 'GET');
+    assert.equal(request.path, '/v1/disputes/dp_1');
+    testMatch.same(dispute, {
+      id: 'dp_1',
+      paymentId: 'pi_1',
+      status: 'needs-response',
+      providerStatus: 'needs_response',
+      amount: { value: 1050, currency: 'EUR' },
+      reason: 'fraudulent',
+      respondBy: new Date(1_800_000_000_000),
+    });
+    const statuses = [
+      ['warning_needs_response', 'inquiry', true],
+      ['warning_under_review', 'under-review', false],
+      ['warning_closed', 'won', false],
+      ['under_review', 'under-review', false],
+      ['won', 'won', false],
+      ['lost', 'lost', false],
+      ['newer_status', 'under-review', false],
+    ] as const;
+    for (const [given, status, hasDeadline] of statuses) {
+      api.next.push(disputeOf('dp_1', given));
+      const read = await payment.getDispute('dp_1');
+      assert.equal(read.status, status, given);
+      assert.equal(read.providerStatus, given);
+      assert.equal(read.respondBy !== undefined, hasDeadline, given);
+    }
+    api.next.push(errorOf(404, 'invalid_request_error', 'resource_missing'));
+    await assert.rejects(payment.getDispute('dp_9'), PaymentNotFoundError);
+    api.next.push({ status: 200, body: { id: 'dp_1' } });
+    await assert.rejects(payment.getDispute('dp_1'), PaymentProviderError);
+  });
+
+  test('[payment-t391] accept closes the dispute; contest submits the text as evidence, each with the key', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const lost = await payment.answerDispute({
+      disputeId: 'dp_1',
+      action: 'accept',
+      idempotencyKey: 'dispute-1-accept',
+    });
+    const contested = await payment.answerDispute({
+      disputeId: 'dp_2',
+      action: 'contest',
+      evidence: 'The bike was handed over on the day.',
+      idempotencyKey: 'dispute-2-contest',
+    });
+    const [close, submit] = since(before);
+    assert.equal(close?.method, 'POST');
+    assert.equal(close.path, '/v1/disputes/dp_1/close');
+    assert.equal(close.headers['idempotency-key'], 'dispute-1-accept');
+    assert.equal(close.text, '');
+    assert.equal(submit?.path, '/v1/disputes/dp_2');
+    assert.equal(submit.headers['idempotency-key'], 'dispute-2-contest');
+    testMatch.same(formOf(submit), {
+      'evidence[uncategorized_text]': 'The bike was handed over on the day.',
+      submit: 'true',
+    });
+    testMatch.like(lost, { id: 'dp_1', status: 'lost', providerStatus: 'lost' });
+    testMatch.like(contested, { id: 'dp_2', status: 'under-review' });
+    assert.equal(lost.respondBy, undefined);
+    // A dispute that takes no answer any more.
+    api.next.push(errorOf(400, 'invalid_request_error', 'dispute_evidence_submission_closed'));
+    const e = await testTool.rejectionOf(
+      payment.answerDispute({ disputeId: 'dp_1', action: 'accept', idempotencyKey: 'again' }),
+    );
+    assert.ok(e instanceof PaymentRejectedError);
+    assert.equal(e.params['idempotencyKey'], 'again');
+  });
+
+  test('[payment-t392] an event of a dispute is not read as its charge', async () => {
+    const payment = await connected();
+    const [created] = await payment.verify(notificationOf(DISPUTED));
+    testMatch.same(created, {
+      id: 'evt_2',
+      type: 'charge.dispute.created',
+      occurredAt: new Date(1_700_000_100_000),
+      paymentId: 'pi_1',
+      disputeId: 'dp_1',
+      disputeStatus: 'needs-response',
+      amount: { value: 1050, currency: 'EUR' },
+    });
+    const closed = {
+      ...DISPUTED,
+      type: 'charge.dispute.closed',
+      data: { object: { ...DISPUTED.data.object, status: 'won' } },
+    };
+    const [won] = await payment.verify(notificationOf(closed));
+    testMatch.like(won, { disputeId: 'dp_1', disputeStatus: 'won' });
+    assert.equal(won?.status, undefined);
+    const unknown = {
+      ...DISPUTED,
+      type: 'charge.dispute.updated',
+      data: { object: { ...DISPUTED.data.object, status: 'newer_status' } },
+    };
+    const [updated] = await payment.verify(notificationOf(unknown));
+    assert.equal(updated?.disputeId, 'dp_1');
+    assert.equal(updated.disputeStatus, undefined);
+    // A refund of a charge still tells the payment's status.
+    const [paid] = await payment.verify(notificationOf(SUCCEEDED));
+    assert.equal(paid?.disputeId, undefined);
+  });
+});
+
+describe('saved customers and methods', () => {
+  test('[payment-t393] saveCustomer keeps the own id in the metadata; deleteCustomer deletes it', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const saved = await payment.saveCustomer({
+      customer: {
+        id: 'C-1',
+        name: 'Deniz Rider',
+        email: 'rider@velo.example',
+        phone: '+905550000000',
+        ip: '192.0.2.1',
+        nationalId: '00000000000',
+        address: { line: 'Bisiklet Sk. 1', city: 'Izmir', country: 'TR', postalCode: '35000' },
+      },
+      idempotencyKey: 'customer-C-1',
+    });
+    await payment.deleteCustomer(saved.id);
+    const [create, remove] = since(before);
+    assert.equal(create?.path, '/v1/customers');
+    assert.equal(create.headers['idempotency-key'], 'customer-C-1');
+    // The IP address and the national id stay with the application.
+    testMatch.same(formOf(create), {
+      name: 'Deniz Rider',
+      email: 'rider@velo.example',
+      phone: '+905550000000',
+      'address[line1]': 'Bisiklet Sk. 1',
+      'address[city]': 'Izmir',
+      'address[postal_code]': '35000',
+      'address[country]': 'TR',
+      'metadata[reference]': 'C-1',
+    });
+    testMatch.same(saved, { id: saved.id, reference: 'C-1' });
+    assert.equal(remove?.method, 'DELETE');
+    assert.equal(remove.path, `/v1/customers/${saved.id}`);
+    const plain = await payment.saveCustomer({ customer: { email: 'rider@velo.example' } });
+    assert.equal(plain.reference, undefined);
+    api.next.push(errorOf(404, 'invalid_request_error', 'resource_missing'));
+    await assert.rejects(payment.deleteCustomer('cus_9'), PaymentNotFoundError);
+  });
+
+  test('[payment-t394] saveMethod attaches a PaymentMethod and answers only what a receipt shows', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    for (const token of ['tok_visa', 'card_1', '4242424242424242']) {
+      const e = await testTool.rejectionOf(
+        payment.saveMethod({ customerId: 'cus_1', paymentMethod: token }),
+      );
+      assert.ok(e instanceof PaymentInvalidError, token);
+      assert.equal(e.params['field'], 'payment-method');
+    }
+    assert.equal(api.requests().length, before);
+    const saved = await payment.saveMethod({
+      customerId: 'cus_1',
+      paymentMethod: 'pm_card_visa',
+      idempotencyKey: 'save-1',
+    });
+    const [attach] = since(before);
+    assert.equal(attach?.path, '/v1/payment_methods/pm_card_visa/attach');
+    assert.equal(attach.headers['idempotency-key'], 'save-1');
+    testMatch.same(formOf(attach), { customer: 'cus_1' });
+    testMatch.same(saved, {
+      id: 'pm_card_visa',
+      customerId: 'cus_1',
+      kind: 'card',
+      brand: 'visa',
+      last4: '4242',
+      expiryMonth: 8,
+      expiryYear: 2030,
+    });
+    api.next.push(errorOf(402, 'card_error', 'card_declined'));
+    await assert.rejects(
+      payment.saveMethod({ customerId: 'cus_1', paymentMethod: 'pm_card_visa' }),
+      PaymentDeclinedError,
+    );
+  });
+
+  test('[payment-t395] listMethods reads every page; deleteMethod detaches; create pays with the customer', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const debit = {
+      id: 'pm_2',
+      type: 'sepa_debit',
+      customer: 'cus_1',
+      sepa_debit: { last4: '3000', fingerprint: 'fp_y' },
+    };
+    api.next.push(
+      { status: 200, body: { has_more: true, data: [methodOf('pm_1', 'cus_1')] } },
+      { status: 200, body: { has_more: false, data: [debit, { id: 'pm_3', customer: 'cus_1' }] } },
+    );
+    const listed = await payment.listMethods('cus_1');
+    const [first, second] = since(before);
+    assert.equal(first?.method, 'GET');
+    assert.equal(first.path, '/v1/customers/cus_1/payment_methods');
+    testMatch.same(Object.fromEntries(first.query), { limit: '100' });
+    testMatch.same(Object.fromEntries(second?.query ?? []), {
+      limit: '100',
+      starting_after: 'pm_1',
+    });
+    testMatch.same(listed.slice(1), [
+      { id: 'pm_2', customerId: 'cus_1', kind: 'sepa_debit', last4: '3000' },
+      { id: 'pm_3', customerId: 'cus_1', kind: 'unknown' },
+    ]);
+    const mark = api.requests().length;
+    await payment.deleteMethod({ methodId: 'pm_1', customerId: 'cus_1' });
+    await payment.create({
+      amount: { value: 1050, currency: 'EUR' },
+      reference: 'R-1003',
+      customerId: 'cus_1',
+      paymentMethod: 'pm_2',
+    });
+    const [detach, charge] = since(mark);
+    assert.equal(detach?.method, 'POST');
+    assert.equal(detach.path, '/v1/payment_methods/pm_1/detach');
+    assert.ok(charge !== undefined);
+    testMatch.like(formOf(charge), {
+      customer: 'cus_1',
+      payment_method: 'pm_2',
+      confirm: 'true',
+    });
   });
 });
 

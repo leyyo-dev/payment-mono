@@ -2,7 +2,20 @@ import { metricFactory, testResets, type MetricCounter, type MetricHistogram } f
 
 /** An operation of a payment connection, as metrics and errors name it. */
 export type PaymentOperation =
-  'create' | 'checkout' | 'get' | 'capture' | 'cancel' | 'refund' | 'verify';
+  | 'create'
+  | 'checkout'
+  | 'get'
+  | 'capture'
+  | 'cancel'
+  | 'refund'
+  | 'verify'
+  | 'get-dispute'
+  | 'answer-dispute'
+  | 'save-customer'
+  | 'delete-customer'
+  | 'save-method'
+  | 'list-methods'
+  | 'delete-method';
 
 /**
  * How an operation ended: `ok`, or the error class it failed with (`invalid`, `unsupported`,

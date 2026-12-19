@@ -1,5 +1,6 @@
 import { createHash, generateKeyPairSync, verify, constants } from 'node:crypto';
 import type { TestHttpReply, TestHttpRequest } from '@leyyo/test';
+import { SNS_CERTIFICATE } from './sns.ts';
 
 /** A key pair made for the tests (never a real one). */
 const PAIR = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -102,6 +103,16 @@ export function errorOf(status: number, reasonCode: string): TestHttpReply {
 
 /** How the fake answers every request: by the method and the path (`/v2/...`). */
 export function answerOf(request: TestHttpRequest): TestHttpReply {
+  // Amazon SNS: its certificate and a subscription's confirmation, without a signature.
+  if (request.path === '/SimpleNotificationService-velo.pem') {
+    return { headers: { 'content-type': 'text/plain' }, body: SNS_CERTIFICATE };
+  }
+  if (request.path === '/' && request.method === 'GET') {
+    return {
+      headers: { 'content-type': 'text/xml' },
+      body: '<ConfirmSubscriptionResponse><ConfirmSubscriptionResult><SubscriptionArn>arn:aws:sns:us-east-1:123456789012:velo-ipn:1</SubscriptionArn></ConfirmSubscriptionResult></ConfirmSubscriptionResponse>',
+    };
+  }
   if (!isSigned(request)) {
     return errorOf(403, 'InvalidRequestSignature');
   }
@@ -131,6 +142,16 @@ export function answerOf(request: TestHttpRequest): TestHttpReply {
       });
     }
     return chargeOf('Captured');
+  }
+  if (path.startsWith('refunds/')) {
+    return {
+      body: {
+        refundId: path.slice('refunds/'.length),
+        chargeId: CHARGE,
+        refundAmount: { amount: '3.00', currencyCode: 'USD' },
+        statusDetails: { state: 'Refunded', reasonCode: null },
+      },
+    };
   }
   if (path === 'refunds') {
     return {
