@@ -15,6 +15,12 @@ export interface PaymentMercadopagoOptions extends PaymentOptions {
   readonly webhookSecret?: string | undefined;
   /** `notification_url` of every preference and payment: where Mercado Pago posts its notifications. */
   readonly notificationUrl?: string | undefined;
+  /**
+   * The identification type of the account's country that `customer.nationalId` is (`CPF` in
+   * Brazil, `DNI` in Argentina, `RUT` in Chile; `GET /v1/identification_types` lists the ones of
+   * the account). Without it a national id is not sent.
+   */
+  readonly identificationType?: string | undefined;
   /** The address of the API; `https://api.mercadopago.com` when missing (a proxy, a test server). */
   readonly baseUrl?: string | undefined;
 }
@@ -40,6 +46,9 @@ export class PaymentMercadopagoConfig implements PaymentMercadopagoOptions {
   @Field('leyyo.core.PlainText | undefined')
   @Sealed()
   notificationUrl: string | undefined;
+  /** `PAYMENT_MERCADOPAGO_IDENTIFICATION_TYPE`: the identification type a national id is sent as (`CPF`). */
+  @Field('leyyo.core.PlainText | undefined')
+  identificationType: string | undefined;
   /** `PAYMENT_MERCADOPAGO_BASE_URL`: the address of the API; `https://api.mercadopago.com` when missing. */
   @Field('leyyo.core.PlainText | undefined')
   @Sealed()

@@ -18,6 +18,7 @@ import {
   type PaymentHook,
   type PaymentOperation,
   type PaymentRefund,
+  type PaymentSavedMethod,
   type PaymentSettings,
   type PaymentStatus,
   type WireAmount,
@@ -25,6 +26,8 @@ import {
   type WireCapture,
   type WireCheckout,
   type WireCreate,
+  type WireMethodDelete,
+  type WireMethodSave,
   type WireNotification,
   type WireOrder,
   type WireRefund,
@@ -68,6 +71,20 @@ interface AdyenModification {
   readonly paymentPspReference?: string;
   readonly status?: string;
   readonly amount?: AdyenAmount;
+}
+
+/**
+ * A stored payment method (`/storedPaymentMethods`), with what the driver reads: never more of a
+ * card than its brand, its last four digits and its expiry.
+ */
+interface AdyenStoredMethod {
+  readonly id?: string;
+  readonly type?: string;
+  readonly brand?: string;
+  readonly lastFour?: string;
+  readonly expiryMonth?: string;
+  readonly expiryYear?: string;
+  readonly shopperReference?: string;
 }
 
 /** An item of a standard notification. */
@@ -153,6 +170,18 @@ const REVERSAL = 'CANCEL_OR_REFUND';
  */
 const RAW_CARD = ['number', 'cvc', 'expiryMonth', 'expiryYear'];
 
+/** The values of `recurringProcessingModel`. */
+const STORED_MODELS = ['CardOnFile', 'UnscheduledCardOnFile', 'Subscription'];
+/** The one of a card the customer pays with again. */
+const DEFAULT_STORED_MODEL = 'CardOnFile';
+
+/** The id of a stored payment method, given alone as the `paymentMethod` of `create`. */
+const STORED_ID = /^[A-Za-z0-9]{8,64}$/;
+
+/** `shopperReference`: 3 to 256 characters, the merchant's own id of the customer. */
+const MIN_SHOPPER = 3;
+const MAX_SHOPPER = 256;
+
 /** Adyen's limits of `metadata`: 20 keys of 20 characters, values of 80. */
 const MAX_METADATA = 20;
 const MAX_METADATA_KEY = 20;
@@ -168,7 +197,9 @@ const MAX_SESSION_MS = 24 * 60 * 60 * 1000;
  * refunds are modifications Adyen answers `received` and finishes later; a cancel and a refund of
  * the whole payment (a reversal) are answered without an amount. The Checkout API reads no
  * payment, so there is no `get`; the outcome comes with the notification, verified by its HMAC
- * signature. Opening makes no call.
+ * signature. A payment method is stored under the merchant's own id of the customer
+ * (`shopperReference`; Adyen keeps no customers) from the same data of Drop-in or Components,
+ * listed and deleted (`/storedPaymentMethods`), and paid with its id. Opening makes no call.
  */
 export class PaymentAdyen extends PaymentBase<HttpClient, PaymentAdyenOptions> {
   readonly features: readonly PaymentFeature[] = [
@@ -180,6 +211,7 @@ export class PaymentAdyen extends PaymentBase<HttpClient, PaymentAdyenOptions> {
     'refund',
     'partial-refund',
     'verify',
+    'saved-methods',
   ];
 
   /** The setup of an Adyen connection; `main` without a name. */
@@ -209,10 +241,24 @@ export class PaymentAdyen extends PaymentBase<HttpClient, PaymentAdyenOptions> {
 
   /**
    * Creates the client; makes no call. Test environment without `livePrefix`.
-   * @throws {DeveloperError} `leyyo.payment.adyen.missing-key`.
+   * @throws {DeveloperError} `leyyo.payment.adyen.missing-key`,
+   * `leyyo.payment.adyen.wrong-stored-method-model`.
    */
   protected open(): Promise<HttpClient> {
-    const { apiKey, merchantAccount, livePrefix, baseUrl, callTimeoutMs } = this.resolved();
+    const { apiKey, merchantAccount, livePrefix, baseUrl, callTimeoutMs, storedMethodModel } =
+      this.resolved();
+    if (storedMethodModel !== undefined && !STORED_MODELS.includes(storedMethodModel)) {
+      throw new DeveloperError(
+        'leyyo.payment.adyen.wrong-stored-method-model',
+        'The stored method model of an Adyen connection is none of the three Adyen has',
+        {
+          connection: this.name,
+          driver: this.tech,
+          hint: 'Adyen takes CardOnFile, UnscheduledCardOnFile or Subscription as recurringProcessingModel.',
+          fix: 'Give PAYMENT_ADYEN_STORED_METHOD_MODEL one of them, or leave it out for CardOnFile.',
+        },
+      );
+    }
     if (apiKey === '' || merchantAccount === '') {
       throw new DeveloperError(
         'leyyo.payment.adyen.missing-key',
@@ -255,7 +301,12 @@ export class PaymentAdyen extends PaymentBase<HttpClient, PaymentAdyenOptions> {
     wire: WireCreate,
     signal: AbortSignal,
   ): Promise<Payment> {
-    const method = this._methodOf(wire.paymentMethod);
+    const given = wire.paymentMethod;
+    // The id of a stored method alone is a card paid without its security code.
+    const method =
+      given !== undefined && STORED_ID.test(given)
+        ? { type: 'scheme', storedPaymentMethodId: given }
+        : this._methodOf(given, 'create');
     if (wire.returnUrl === undefined) {
       // 3-D Secure and redirect methods come back to it.
       this.refuse('create', 'return-url');
@@ -266,6 +317,7 @@ export class PaymentAdyen extends PaymentBase<HttpClient, PaymentAdyenOptions> {
     const body = {
       ...this._orderOf(wire, 'create'),
       paymentMethod: method,
+      ...this._storedOf(method, wire),
       returnUrl: wire.returnUrl,
       channel: 'Web',
       ...(wire.capture === 'manual' ? { additionalData: { manualCapture: 'true' } } : {}),
@@ -392,6 +444,92 @@ export class PaymentAdyen extends PaymentBase<HttpClient, PaymentAdyenOptions> {
   }
 
   /**
+   * `POST /storedPaymentMethods` (Checkout API v70 and later): stores the payment method of
+   * Drop-in or Components, without a payment, under `customerId`, the merchant's own id of the
+   * customer (`shopperReference`), with the `recurringProcessingModel` of the option
+   * `storedMethodModel`.
+   * @throws {PaymentInvalidError} `customer-id` without an id of 3 to 256 characters,
+   * `payment-method` for what is no data of Drop-in (a raw card, a stored method's id).
+   */
+  protected override async savePaymentMethod(
+    native: HttpClient,
+    wire: WireMethodSave,
+    signal: AbortSignal,
+  ): Promise<PaymentSavedMethod> {
+    const shopper = this._shopperOf(wire.customerId, 'save-method', 'customer-id');
+    const method = this._methodOf(wire.paymentMethod, 'save-method');
+    if ('storedPaymentMethodId' in method) {
+      this.refuse('save-method', 'payment-method');
+    }
+    const body = {
+      merchantAccount: this.resolved().merchantAccount,
+      shopperReference: shopper,
+      paymentMethod: method,
+      recurringProcessingModel: this._modelOf(),
+    };
+    const answer = await this._post<AdyenStoredMethod>(
+      native,
+      'storedPaymentMethods',
+      body,
+      signal,
+      wire,
+    );
+    const saved = this._storedMethodOf(answer, shopper);
+    if (saved === undefined) {
+      throw new PaymentProviderError({
+        connection: this.name,
+        driver: this.tech,
+        op: 'save-method',
+      });
+    }
+    return saved;
+  }
+
+  /**
+   * `GET /storedPaymentMethods` of a `shopperReference`: `customerId` is the merchant's own id of
+   * the customer.
+   * @throws {PaymentInvalidError} `customer-id` for an id that is no `shopperReference`.
+   */
+  protected override async listPaymentMethods(
+    native: HttpClient,
+    customerId: string,
+    signal: AbortSignal,
+  ): Promise<readonly PaymentSavedMethod[]> {
+    const shopper = this._shopperOf(customerId, 'list-methods', 'customer-id');
+    const { body } = await native.get<{ storedPaymentMethods?: readonly AdyenStoredMethod[] }>(
+      `${PAYMENT_ADYEN_API_VERSION}/storedPaymentMethods`,
+      {
+        query: { merchantAccount: this.resolved().merchantAccount, shopperReference: shopper },
+        signal,
+        retry: false,
+      },
+    );
+    return (body.storedPaymentMethods ?? [])
+      .map((i) => this._storedMethodOf(i, shopper))
+      .filter((i) => i !== undefined);
+  }
+
+  /**
+   * `DELETE /storedPaymentMethods/{id}`, which needs the `shopperReference` of the method.
+   * @throws {PaymentInvalidError} `customer-id` without it.
+   */
+  protected override async deletePaymentMethod(
+    native: HttpClient,
+    wire: WireMethodDelete,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const shopper = this._shopperOf(wire.customerId, 'delete-method', 'customer-id');
+    await native.delete(
+      `${PAYMENT_ADYEN_API_VERSION}/storedPaymentMethods/${encodeURIComponent(wire.methodId)}`,
+      {
+        query: { merchantAccount: this.resolved().merchantAccount, shopperReference: shopper },
+        signal,
+        retry: false,
+      },
+    );
+  }
+
+  /**
    * Verifies a standard notification: every item's `additionalData.hmacSignature`, the base64
    * HMAC-SHA256 (key: the hex HMAC key) of `pspReference:originalReference:merchantAccountCode:
    * merchantReference:value:currency:eventCode:success`; the basic authentication of the webhook
@@ -473,7 +611,10 @@ export class PaymentAdyen extends PaymentBase<HttpClient, PaymentAdyenOptions> {
    * Components (encrypted card fields, a wallet's token), never a card in clear.
    * @throws {PaymentInvalidError} `payment-method` without it, for another text, for a raw card.
    */
-  private _methodOf(given: string | undefined): Readonly<Record<string, unknown>> {
+  private _methodOf(
+    given: string | undefined,
+    op: PaymentOperation,
+  ): Readonly<Record<string, unknown>> {
     let method: unknown;
     try {
       method = given === undefined ? undefined : JSON.parse(given);
@@ -486,9 +627,72 @@ export class PaymentAdyen extends PaymentBase<HttpClient, PaymentAdyenOptions> {
       typeof (method as { type?: unknown }).type === 'string' &&
       RAW_CARD.every((k) => !(k in method));
     if (!isValid) {
-      this.refuse('create', 'payment-method');
+      this.refuse(op, 'payment-method');
     }
     return method as Readonly<Record<string, unknown>>;
+  }
+
+  /**
+   * What a payment with a stored method adds: the `shopperReference` it was stored under (the
+   * application's own `customer.id`), `ContAuth` and the `recurringProcessingModel`; nothing for
+   * another payment method.
+   * @throws {PaymentInvalidError} `customer` without a `customer.id` of 3 to 256 characters.
+   */
+  private _storedOf(
+    method: Readonly<Record<string, unknown>>,
+    wire: WireCreate,
+  ): Readonly<Record<string, unknown>> {
+    if (typeof method['storedPaymentMethodId'] !== 'string') {
+      return {};
+    }
+    return {
+      shopperReference: this._shopperOf(wire.customer?.id, 'create', 'customer'),
+      shopperInteraction: 'ContAuth',
+      recurringProcessingModel: this._modelOf(),
+    };
+  }
+
+  /**
+   * A `shopperReference`: 3 to 256 characters.
+   * @throws {PaymentInvalidError} with the field given.
+   */
+  private _shopperOf(id: string | undefined, op: PaymentOperation, field: string): string {
+    if (id === undefined || id.length < MIN_SHOPPER || id.length > MAX_SHOPPER) {
+      this.refuse(op, field);
+    }
+    return id;
+  }
+
+  /** `recurringProcessingModel`: the option `storedMethodModel`, `CardOnFile` without it. */
+  private _modelOf(): string {
+    return this.resolved().storedMethodModel ?? DEFAULT_STORED_MODEL;
+  }
+
+  /**
+   * A stored payment method as a saved method: its type (`scheme` for a card), its brand, the
+   * last four digits and the expiry, nothing else; `undefined` without an id.
+   */
+  private _storedMethodOf(
+    stored: AdyenStoredMethod,
+    shopper: string,
+  ): PaymentSavedMethod | undefined {
+    const { id, type, brand, lastFour } = stored;
+    if (typeof id !== 'string' || id === '') {
+      return undefined;
+    }
+    const month = Number(stored.expiryMonth);
+    const year = Number(stored.expiryYear);
+    return {
+      id,
+      customerId: stored.shopperReference ?? shopper,
+      kind: typeof type === 'string' ? type : 'scheme',
+      ...(typeof brand === 'string' ? { brand } : {}),
+      ...(typeof lastFour === 'string' && /^[0-9]{4}$/.test(lastFour) ? { last4: lastFour } : {}),
+      ...(stored.expiryMonth !== undefined && Number.isInteger(month) && month >= 1 && month <= 12
+        ? { expiryMonth: month }
+        : {}),
+      ...(stored.expiryYear !== undefined && Number.isInteger(year) ? { expiryYear: year } : {}),
+    };
   }
 
   /** The fields of a payment and of a session that an order fills. */

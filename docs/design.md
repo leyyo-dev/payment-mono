@@ -391,6 +391,8 @@ webhook setup, its errors, the documents it relied on and its live test. In shor
     - Not built: Mollie (its chargebacks have no event that names them and no answer), Mercado
       Pago (its chargebacks topic and `GET /v1/chargebacks/{id}` were not confirmed), iyzico,
       Craftgate, PayTR, Amazon Pay and WeChat Pay (no dispute API or notification found).
+      Changed 2026-12-23 (decision 25): Amazon Pay reads and answers, Mercado Pago names a
+      chargeback in its events.
 
 22. **Saved customers and methods, still without a card number** (2026-12-19, payment-16):
     - Two features, since providers differ: `saved-customers` (the provider keeps a customer:
@@ -417,6 +419,59 @@ webhook setup, its errors, the documents it relied on and its live test. In shor
     - Not built: Craftgate's card storage (`POST /payment/v1/cards` takes the card number, which
       decision 4 rules out; its stored cards are still charged as `cardUserKey:cardToken`),
       Adyen's and Checkout.com's stored payment methods, Mercado Pago's customers and cards,
-      iyzico's card storage.
+      iyzico's card storage. Changed 2026-12-23 (decision 24): Adyen, Checkout.com and Mercado
+      Pago are built.
     - A delete carries no idempotency key (it is safe to repeat), but a 500, 502 or 503 on it is
       an unknown outcome like any other change.
+
+23. **Saved methods where the provider differs from the contract** (2026-12-23, payment-16; the
+    choices below are the agent's of that round, not the user's):
+    - Checkout.com fits as it is: `saved-customers` (`/customers`; the own id in the metadata as
+      `reference`; a delete takes the instruments along) and `saved-methods` (`/instruments` from
+      a `tok_`, the customer's `instruments`, a `src_` id paid with `customer.id`). No
+      idempotency key: these endpoints are not among the ones that take `Cko-Idempotency-Key`.
+    - Adyen keeps no customers: a stored payment method lives under `shopperReference`, the
+      merchant's own id. So it has `saved-methods` only, `customerId` of `saveMethod`,
+      `listMethods` and `deleteMethod` is that own id, and a payment with a stored method takes
+      its shopper from `customer.id`, since the base refuses `customerId` on `create` for a
+      driver without customers. A fake `saveCustomer` that calls nothing was not taken: a feature
+      says what the provider keeps. The option `storedMethodModel` is Adyen's
+      `recurringProcessingModel` (`CardOnFile` by default).
+    - Mercado Pago keeps customers and cards (`saved-customers`, `saved-methods`), but a saved
+      card is not paid by its id: Mercado Pago keeps no security code, so its card form makes a
+      new token from the card and the code typed again, and `create` takes that token with
+      `customerId`. The driver lists `saved-methods` all the same: the cards are kept, listed and
+      erased through the same calls, and the README says how to pay. Its customer has no field
+      for the own id (no `reference`, like Braintree); `deleteCustomer` deletes the cards first.
+      `DELETE /v1/customers/{id}` comes from Mercado Pago's SDK, its reference does not list it.
+    - `paymentSuite` got two options for them: `methodOwnerOnSave` (the owner passed to
+      `saveMethod` and `deleteMethod` by a driver without customers) and `savedPaymentMethod`
+      (what `create` takes when it is not the saved method's id).
+    - Not built: iyzico (`POST /cardstorage/card` takes the card number, which decision 4 rules
+      out; saving a card through its Checkout Form is on request and not in its public docs, and
+      neither the initialize nor the retrieve of the form documents `cardUserKey`), Craftgate
+      (as before: its card API takes the card number).
+    - Mercado Pago's national id (payment-24): the option `identificationType` names the type
+      `customer.nationalId` is sent as. The type is not guessed from the country or the length:
+      Mercado Pago's docs list the types only per account (`GET /v1/identification_types`).
+
+24. **Disputes of the drivers left: only what the provider's docs settle** (2026-12-23,
+    payment-15; the agent's choices of that round):
+    - Amazon Pay: `get-dispute` and `answer-dispute` over its Dispute API
+      (`GET /v2/disputes/{id}`, `PATCH` for an accept, `POST .../contest` with a text of the
+      evidence type `Other`), mapped from `state`, `reasonCode` and `resolution` by its state
+      table; `NoFault` stays `under-review`, since nothing says who keeps the money. No dispute
+      event: nothing says that the `ObjectId` of a `CHARGEBACK` notification is a dispute's id.
+    - Mercado Pago: a notification of `topic_chargebacks_wh` is an event with `disputeId` and
+      `paymentId` and no `disputeStatus`. No `get-dispute`: `GET /v1/chargebacks/{id}` has no
+      status, and its docs give `coverage_applied` two meanings (the outcome in the guide, the
+      coverage in the reference, whose example has it `true` while the documentation is still
+      `pending`). No `answer-dispute`: an answer is files only.
+    - Adyen stays with events only: its Disputes API reads no dispute, defends only with
+      documents under a defense reason code, and its live address is not in its docs; an accept
+      alone would answer a status the API never told.
+    - Mollie: the Chargebacks API has no status and no answer; the Disputes API and the
+      `chargeback.*` and `dispute.*` events are in private beta, on request.
+    - iyzico and PayTR have no dispute API or notification in their docs; Craftgate's docs need a
+      login; WeChat Pay's consumer complaints are a customer-service channel, not a dispute over
+      money taken back.

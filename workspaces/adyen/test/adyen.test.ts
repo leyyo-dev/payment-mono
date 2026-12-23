@@ -34,6 +34,7 @@ import {
   itemOf,
   KEYS,
   notificationOf,
+  storedOf,
 } from './adyen-api.ts';
 
 const api = useFakeApi((request) => answerOf(request, api.delivered));
@@ -267,6 +268,130 @@ describe('requests', () => {
       assert.equal(e.params['field'], field);
     }
     assert.equal(api.requests().length, before);
+  });
+});
+
+describe('saved methods', () => {
+  test("[payment-t478] a method of Drop-in is stored under the merchant's own id of the customer, listed and deleted with it", async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const saved = await payment.saveMethod({
+      customerId: 'C-1',
+      paymentMethod: CARD,
+      idempotencyKey: 'store-1',
+    });
+    const [request] = api.requests().slice(before);
+    assert.equal(
+      `${String(request?.method)} ${String(request?.path)}`,
+      'POST /v72/storedPaymentMethods',
+    );
+    assert.equal(request?.headers['idempotency-key'], 'store-1');
+    testMatch.same(request.body, {
+      merchantAccount: 'VeloECOM',
+      shopperReference: 'C-1',
+      paymentMethod: JSON.parse(CARD) as unknown,
+      recurringProcessingModel: 'CardOnFile',
+    });
+    // Never more of the card than a receipt shows.
+    testMatch.same(saved, {
+      id: saved.id,
+      customerId: 'C-1',
+      kind: 'scheme',
+      brand: 'visa',
+      last4: '1111',
+      expiryMonth: 3,
+      expiryYear: 2030,
+    });
+    // Adyen's own example of the answer has no brand.
+    api.next.push({ status: 201, body: storedOf('KHQC5N7G84BLNK43', 'C-1', { brand: undefined }) });
+    const plain = await payment.saveMethod({ customerId: 'C-1', paymentMethod: CARD });
+    assert.equal(plain.brand, undefined);
+    const sent = api.requests().length;
+    const cases: readonly (readonly [string, string | undefined, string])[] = [
+      ['customer-id', undefined, CARD],
+      ['customer-id', 'C1', CARD],
+      ['customer-id', 'c'.repeat(257), CARD],
+      ['payment-method', 'C-1', '4111111111111111'],
+      ['payment-method', 'C-1', JSON.stringify({ type: 'scheme', number: '4111111111111111' })],
+      ['payment-method', 'C-1', JSON.stringify({ type: 'scheme', storedPaymentMethodId: 'M5N7' })],
+    ];
+    for (const [field, customerId, paymentMethod] of cases) {
+      const e = await testTool.rejectionOf(payment.saveMethod({ customerId, paymentMethod }));
+      assert.ok(e instanceof PaymentInvalidError, String(e));
+      assert.equal(e.params['field'], field);
+    }
+    const orphan = await testTool.rejectionOf(payment.deleteMethod({ methodId: saved.id }));
+    assert.ok(orphan instanceof PaymentInvalidError, String(orphan));
+    assert.equal(orphan.params['field'], 'customer-id');
+    assert.equal(api.requests().length, sent);
+    api.next.push({ status: 201, body: {} });
+    await assert.rejects(
+      payment.saveMethod({ customerId: 'C-1', paymentMethod: CARD }),
+      PaymentProviderError,
+    );
+    const listed = await payment.listMethods('C-1');
+    assert.equal(
+      api.requests().at(-1)?.url,
+      '/v72/storedPaymentMethods?merchantAccount=VeloECOM&shopperReference=C-1',
+    );
+    assert.ok(listed.some((i) => i.id === saved.id));
+    await payment.deleteMethod({ methodId: saved.id, customerId: 'C-1' });
+    const last = api.requests().at(-1);
+    assert.equal(
+      `${String(last?.method)} ${String(last?.url)}`,
+      `DELETE /v72/storedPaymentMethods/${saved.id}?merchantAccount=VeloECOM&shopperReference=C-1`,
+    );
+    assert.ok(!(await payment.listMethods('C-1')).some((i) => i.id === saved.id));
+  });
+
+  test('[payment-t479] a payment with a stored method names its shopper, ContAuth and the model; a wrong model stops the open', async () => {
+    const payment = await connected({ storedMethodModel: 'UnscheduledCardOnFile' });
+    await payment.create({
+      ...ORDER,
+      customer: { id: 'C-1', email: 'rider@velo.example' },
+      paymentMethod: 'M5N7TQ4TG5PFWR50',
+    });
+    testMatch.like(api.requests().at(-1)?.body, {
+      paymentMethod: { type: 'scheme', storedPaymentMethodId: 'M5N7TQ4TG5PFWR50' },
+      shopperReference: 'C-1',
+      shopperInteraction: 'ContAuth',
+      recurringProcessingModel: 'UnscheduledCardOnFile',
+    });
+    // Drop-in's data of a stored card carries the security code the customer typed.
+    const oneClick = {
+      type: 'scheme',
+      storedPaymentMethodId: 'M5N7TQ4TG5PFWR50',
+      encryptedSecurityCode: 'test_737',
+    };
+    await payment.create({
+      ...ORDER,
+      customer: { id: 'C-1' },
+      paymentMethod: JSON.stringify(oneClick),
+    });
+    testMatch.like(api.requests().at(-1)?.body, {
+      paymentMethod: oneClick,
+      shopperReference: 'C-1',
+      shopperInteraction: 'ContAuth',
+    });
+    // Another payment names no shopper.
+    await payment.create({ ...ORDER, customer: { id: 'C-1' }, paymentMethod: CARD });
+    const other = api.requests().at(-1)?.body as Readonly<Record<string, unknown>>;
+    assert.equal(other['shopperReference'], undefined);
+    assert.equal(other['recurringProcessingModel'], undefined);
+    const sent = api.requests().length;
+    const e = await testTool.rejectionOf(
+      payment.create({ ...ORDER, paymentMethod: 'M5N7TQ4TG5PFWR50' }),
+    );
+    assert.ok(e instanceof PaymentInvalidError, String(e));
+    assert.equal(e.params['field'], 'customer');
+    assert.equal(api.requests().length, sent);
+    const wrong = PaymentAdyen.named('wrong')
+      .configure({ ...KEYS, storedMethodModel: 'Recurring' })
+      .attach();
+    assert.equal(
+      await testTool.rejectionCodeOf(wrong.connect()),
+      'leyyo.payment.adyen.wrong-stored-method-model',
+    );
   });
 });
 

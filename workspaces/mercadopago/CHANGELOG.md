@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.24 (2026-12-23)
+
+payment: saved cards on Checkout.com, Adyen and Mercado Pago; Amazon Pay disputes; the Mercado Pago chargeback event and identification type (payment-16, payment-15, payment-24)
+
 ## 0.1.23 (2026-12-19)
 
 payment: floors of the new exports

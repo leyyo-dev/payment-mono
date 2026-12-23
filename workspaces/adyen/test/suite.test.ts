@@ -28,6 +28,10 @@ paymentSuite(1, async () => {
   return {
     payment,
     paymentMethod: CARD,
+    // Adyen keeps no customers: methods are stored under the merchant's own id of the customer,
+    // the `customer.id` of the suite's payments.
+    methodOwner: 'C-1',
+    methodOwnerOnSave: true,
     // Adyen's captures and refunds always carry their amount.
     explicitAmounts: true,
     // Hosted Checkout and the payments come back to the return URL only.

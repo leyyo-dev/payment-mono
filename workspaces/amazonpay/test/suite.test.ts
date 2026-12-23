@@ -1,7 +1,7 @@
 import { PaymentAmazonpay } from '@leyyo/payment-amazonpay';
 import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment-testing';
 import { attachFetch, useFakeApi, type FakeAnswer } from './fake-api.ts';
-import { answerOf, CHARGE, errorOf, KEYS, SESSION } from './amazonpay-api.ts';
+import { answerOf, CHARGE, DISPUTE, errorOf, KEYS, SESSION } from './amazonpay-api.ts';
 import { ipnOf } from './sns.ts';
 
 /** Amazon Pay's answer for each failure the suite asks for. */
@@ -37,6 +37,8 @@ paymentSuite(1, async () => {
     },
     calls: () => api.requests().length,
     notification: () => ipnOf('CHARGE', CHARGE),
+    // A dispute the fake waits for an answer to; a text is enough to contest it.
+    disputeId: DISPUTE,
     // A space in the body still parses as the same JSON: change a signed field instead.
     tampered: () => {
       const { headers, body } = ipnOf('CHARGE', CHARGE);

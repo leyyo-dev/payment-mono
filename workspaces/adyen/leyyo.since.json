@@ -8,6 +8,7 @@
   "leyyo.payment.adyen.PaymentAdyenConfig.insecure": "2.0.0",
   "leyyo.payment.adyen.PaymentAdyenConfig.livePrefix": "2.0.0",
   "leyyo.payment.adyen.PaymentAdyenConfig.merchantAccount": "2.0.0",
+  "leyyo.payment.adyen.PaymentAdyenConfig.storedMethodModel": "2.0.0",
   "leyyo.payment.adyen.PaymentAdyenConfig.webhookPassword": "2.0.0",
   "leyyo.payment.adyen.PaymentAdyenConfig.webhookUser": "2.0.0"
 }

@@ -20,6 +20,8 @@ import {
   type PaymentHook,
   type PaymentOperation,
   type PaymentRefund,
+  type PaymentSavedCustomer,
+  type PaymentSavedMethod,
   type PaymentSettings,
   type PaymentStatus,
   type WireAmount,
@@ -27,7 +29,10 @@ import {
   type WireCapture,
   type WireCheckout,
   type WireCreate,
+  type WireCustomerSave,
   type WireDisputeAnswer,
+  type WireMethodDelete,
+  type WireMethodSave,
   type WireNotification,
   type WireOrder,
   type WireRefund,
@@ -87,6 +92,21 @@ interface CkoDispute {
   readonly reason_code?: string;
   readonly evidence_required_by?: string;
   readonly payment?: { readonly id?: string };
+}
+
+/**
+ * A payment instrument of the Instruments API and of a customer's `instruments`, with what the
+ * driver reads: never more of a card than its scheme, its last four digits and its expiry.
+ * Checkout.com's examples show `last4` as a number in places, its schema as a string.
+ */
+interface CkoInstrument {
+  readonly id?: string;
+  readonly type?: string;
+  readonly scheme?: string;
+  readonly last4?: string | number;
+  readonly expiry_month?: number;
+  readonly expiry_year?: number;
+  readonly customer?: { readonly id?: string };
 }
 
 /**
@@ -195,10 +215,18 @@ const MAX_EVIDENCE = 500;
 const CODES: Readonly<Partial<Record<string, PaymentErrorClass>>> = {
   payment_not_found: PaymentNotFoundError,
   idempotency_key_reused: PaymentConflictError,
+  // A customer with this e-mail address is kept already (422).
+  customer_email_already_exists: PaymentConflictError,
 };
 
 /** A token of Frames or Flow (`tok_...`) or a stored source (`src_...`). */
 const SOURCE = /^(tok|src)_[A-Za-z0-9]+$/;
+
+/** A token of Frames or Flow, the only thing an instrument is saved from. */
+const TOKEN = /^tok_[A-Za-z0-9]+$/;
+
+/** The longest value of a customer's metadata Checkout.com keeps. */
+const MAX_CUSTOMER_METADATA = 100;
 
 /**
  * A secret key of the previous platform (ABC): `sk_test_` or `sk_` and a UUID, as Checkout.com's
@@ -241,6 +269,8 @@ const MAX_AMOUNT = 999_999_999;
  * (`tok_...`) or a stored source (`src_...`), `checkout` a Hosted Payments Page; capture, void and
  * refund are actions that Checkout.com answers with `202 Accepted`. A dispute is read, accepted
  * and contested with text evidence through the Disputes API, which takes no idempotency key.
+ * Customers (`/customers`) and their instruments (`/instruments`, from a token) are kept in
+ * Checkout.com's vault, without a key either; a saved instrument is paid with its `src_...` id.
  * Notifications are verified with `Cko-Signature`. Opening makes no call.
  */
 export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutcomOptions> {
@@ -256,10 +286,13 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
     'verify',
     'get-dispute',
     'answer-dispute',
+    'saved-customers',
+    'saved-methods',
   ];
   /**
-   * The Disputes API takes no `Cko-Idempotency-Key` (Checkout.com lists the endpoints that do:
-   * payments, their actions and transfers), so an answer to a dispute is not here.
+   * The Disputes API, the customers and the instruments take no `Cko-Idempotency-Key`
+   * (Checkout.com lists the endpoints that do: payments, their actions and transfers), so an
+   * answer to a dispute, a saved customer and a saved method are not here.
    */
   override readonly idempotentOperations: readonly PaymentOperation[] = [
     'create',
@@ -355,6 +388,8 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
         ? { type: 'token', token: source }
         : { type: 'id', id: source },
       ...this._orderOf(wire, 'create'),
+      // The customer kept at Checkout.com, the owner of a saved instrument.
+      ...(wire.customerId === undefined ? {} : { customer: { id: wire.customerId } }),
       capture: wire.capture === 'automatic',
       success_url: wire.returnUrl,
       failure_url: wire.cancelUrl ?? wire.returnUrl,
@@ -518,6 +553,114 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
   }
 
   /**
+   * `POST /customers`: Checkout.com keeps the e-mail address (required) and the name; the
+   * application's own id goes into the metadata (`reference`), since a customer has no field for
+   * it. The phone is not sent (Checkout.com takes it as a country code and a number). No
+   * idempotency key: a second customer with the same address is refused
+   * (`customer_email_already_exists`, a conflict).
+   * @throws {PaymentInvalidError} `customer` without an e-mail address or with an own id above
+   * 100 characters.
+   */
+  protected override async saveProviderCustomer(
+    native: HttpClient,
+    wire: WireCustomerSave,
+    signal: AbortSignal,
+  ): Promise<PaymentSavedCustomer> {
+    const { id, email, name } = wire.customer;
+    if (email === undefined || (id !== undefined && id.length > MAX_CUSTOMER_METADATA)) {
+      this.refuse('save-customer', 'customer');
+    }
+    const body = {
+      email,
+      name,
+      ...(id === undefined ? {} : { metadata: { reference: id } }),
+    };
+    const { body: answer } = await native.post<{ id?: string }>('customers', body, {
+      signal,
+      retry: false,
+    });
+    if (typeof answer.id !== 'string') {
+      throw new PaymentProviderError({
+        connection: this.name,
+        driver: this.tech,
+        op: 'save-customer',
+      });
+    }
+    return { id: answer.id, ...(id === undefined ? {} : { reference: id }) };
+  }
+
+  /** `DELETE /customers/{id}`: the customer and all of its instruments. */
+  protected override async deleteProviderCustomer(
+    native: HttpClient,
+    customerId: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    await native.delete(`customers/${encodeURIComponent(customerId)}`, { signal, retry: false });
+  }
+
+  /**
+   * `POST /instruments` of the type `token`: an instrument of the customer from a token of Frames
+   * or Flow. Checkout.com answers `201`, or `200` with the instrument it keeps already for the
+   * same card and customer, so saving twice gives one instrument.
+   * @throws {PaymentInvalidError} `payment-method` for what is no `tok_...` (a card number, a
+   * saved `src_...`).
+   */
+  protected override async savePaymentMethod(
+    native: HttpClient,
+    wire: WireMethodSave,
+    signal: AbortSignal,
+  ): Promise<PaymentSavedMethod> {
+    if (!TOKEN.test(wire.paymentMethod)) {
+      this.refuse('save-method', 'payment-method');
+    }
+    const body = {
+      type: 'token',
+      token: wire.paymentMethod,
+      customer: { id: wire.customerId },
+    };
+    const { body: answer } = await native.post<CkoInstrument>('instruments', body, {
+      signal,
+      retry: false,
+    });
+    const method = this._methodOf(answer, wire.customerId);
+    if (method === undefined) {
+      throw new PaymentProviderError({
+        connection: this.name,
+        driver: this.tech,
+        op: 'save-method',
+      });
+    }
+    return method;
+  }
+
+  /** The `instruments` of `GET /customers/{id}`: Checkout.com has no list of its own. */
+  protected override async listPaymentMethods(
+    native: HttpClient,
+    customerId: string,
+    signal: AbortSignal,
+  ): Promise<readonly PaymentSavedMethod[]> {
+    const { body } = await native.get<{ instruments?: readonly CkoInstrument[] }>(
+      `customers/${encodeURIComponent(customerId)}`,
+      { signal, retry: false },
+    );
+    return (body.instruments ?? [])
+      .map((i) => this._methodOf(i, customerId))
+      .filter((i) => i !== undefined);
+  }
+
+  /** `DELETE /instruments/{id}`; the customer id is not needed. */
+  protected override async deletePaymentMethod(
+    native: HttpClient,
+    wire: WireMethodDelete,
+    signal: AbortSignal,
+  ): Promise<void> {
+    await native.delete(`instruments/${encodeURIComponent(wire.methodId)}`, {
+      signal,
+      retry: false,
+    });
+  }
+
+  /**
    * Verifies `Cko-Signature`: the HMAC-SHA256 of the raw body with the webhook's signature key, as
    * hex. Checkout.com signs no timestamp, so there is no replay window to check.
    * @throws {DeveloperError} `leyyo.payment.checkoutcom.missing-webhook-secret`.
@@ -643,6 +786,31 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
       ...(amount === undefined ? {} : { amount }),
       ...(typeof dispute.reason_code === 'string' ? { reason: dispute.reason_code } : {}),
       ...(due === undefined || Number.isNaN(due.getTime()) ? {} : { respondBy: due }),
+    };
+  }
+
+  /**
+   * An instrument as a saved method: its type (`card`), its scheme, the last four digits and the
+   * expiry, nothing else of the card; `undefined` without an id.
+   */
+  private _methodOf(
+    instrument: CkoInstrument,
+    customerId: string | undefined,
+  ): PaymentSavedMethod | undefined {
+    const { id, type, scheme, last4, expiry_month: month, expiry_year: year } = instrument;
+    if (typeof id !== 'string') {
+      return undefined;
+    }
+    const owner = instrument.customer?.id ?? customerId;
+    const digits = typeof last4 === 'number' ? String(last4).padStart(4, '0') : last4;
+    return {
+      id,
+      ...(owner === undefined ? {} : { customerId: owner }),
+      kind: typeof type === 'string' ? type : 'card',
+      ...(typeof scheme === 'string' ? { brand: scheme } : {}),
+      ...(typeof digits === 'string' && /^[0-9]{4}$/.test(digits) ? { last4: digits } : {}),
+      ...(typeof month === 'number' ? { expiryMonth: month } : {}),
+      ...(typeof year === 'number' ? { expiryYear: year } : {}),
     };
   }
 

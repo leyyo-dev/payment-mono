@@ -96,6 +96,48 @@ export function chargeOf(
   };
 }
 
+/** A dispute the fake knows (made up). */
+export const DISPUTE = 'P01-1111111-1111111-B123456';
+
+/** A Dispute as Amazon Pay answers it (`GET /v2/disputes/{id}`). */
+export function disputeOf(
+  state = 'ActionRequired',
+  details: Readonly<Record<string, unknown>> = { reasonCode: 'MerchantResponseRequired' },
+  extra: Readonly<Record<string, unknown>> = {},
+): TestHttpReply {
+  return {
+    body: {
+      disputeId: DISPUTE,
+      chargeId: CHARGE,
+      disputeType: 'Chargeback',
+      disputeAmount: { amount: '10.50', currencyCode: 'USD' },
+      filingReason: 'ProductNotReceived',
+      statusDetails: { state, resolution: null, ...details },
+      merchantResponseDeadline: '20261231T180000Z',
+      resolutionAuthority: 'AmazonPay',
+      creationTimestamp: '20261215T152031Z',
+      releaseEnvironment: 'Sandbox',
+      ...extra,
+    },
+  };
+}
+
+/** Where the dispute of the fake stands after an answer; as filed before. */
+let answered: TestHttpReply | undefined;
+
+/** The Dispute API of the fake: a read, an accept (`PATCH`) and a contest. */
+function disputeAnswerOf(method: string, path: string): TestHttpReply {
+  if (method === 'PATCH') {
+    answered = disputeOf('Resolved', {
+      reasonCode: 'MerchantAcceptedDispute',
+      resolution: 'BuyerWon',
+    });
+  } else if (path.endsWith('/contest')) {
+    answered = disputeOf('UnderReview', { reasonCode: null });
+  }
+  return answered ?? disputeOf();
+}
+
 /** Amazon Pay's error answer: `{ reasonCode, message }`. */
 export function errorOf(status: number, reasonCode: string): TestHttpReply {
   return { status, body: { reasonCode, message: 'fake' } };
@@ -131,6 +173,9 @@ export function answerOf(request: TestHttpRequest): TestHttpReply {
       return sessionOf('Completed');
     }
     return sessionOf('Completed');
+  }
+  if (path.startsWith('disputes/')) {
+    return disputeAnswerOf(method, path);
   }
   if (path.startsWith('charges/')) {
     if (path.endsWith('/capture')) {

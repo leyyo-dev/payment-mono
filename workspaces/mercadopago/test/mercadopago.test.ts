@@ -23,7 +23,7 @@ import {
   type PaymentMercadopagoOptions,
 } from '@leyyo/payment-mercadopago';
 import { attachFetch, useFakeApi } from './fake-api.ts';
-import { answerOf, errorOf, KEYS, notificationOf, paymentOf } from './mercadopago-api.ts';
+import { answerOf, cardOf, errorOf, KEYS, notificationOf, paymentOf } from './mercadopago-api.ts';
 
 const api = useFakeApi((request) => answerOf(request, api.delivered));
 
@@ -233,6 +233,186 @@ describe('requests', () => {
   });
 });
 
+describe('saved customers and methods', () => {
+  test('[payment-t475] a customer with its e-mail address and no key; a taken address is a conflict; deleting deletes its cards first', async () => {
+    const payment = await connected({ identificationType: 'CPF' });
+    const before = api.requests().length;
+    const saved = await payment.saveCustomer({
+      customer: {
+        id: 'C-1',
+        email: 'rider@velo.example',
+        name: 'Deniz Rider',
+        nationalId: '19119119100',
+      },
+      idempotencyKey: 'customer-1',
+    });
+    const [request] = api.requests().slice(before);
+    assert.equal(`${String(request?.method)} ${String(request?.path)}`, 'POST /v1/customers');
+    // Mercado Pago lists no idempotency key for its customers.
+    assert.equal(request?.headers['x-idempotency-key'], undefined);
+    testMatch.same(request?.body, {
+      email: 'rider@velo.example',
+      first_name: 'Deniz Rider',
+      identification: { type: 'CPF', number: '19119119100' },
+    });
+    // Its customer has no field for the application's own id.
+    testMatch.same(saved, { id: saved.id });
+    const sent = api.requests().length;
+    const e = await testTool.rejectionOf(payment.saveCustomer({ customer: { id: 'C-2' } }));
+    assert.ok(e instanceof PaymentInvalidError, String(e));
+    assert.equal(e.params['field'], 'customer');
+    assert.equal(api.requests().length, sent);
+    api.next.push({
+      status: 400,
+      body: {
+        message: 'the customer already exist',
+        error: 'bad_request',
+        status: 400,
+        cause: [{ code: '101', description: 'the customer already exist' }],
+      },
+    });
+    const taken = await testTool.rejectionOf(
+      payment.saveCustomer({ customer: { email: 'rider@velo.example' } }),
+    );
+    assert.ok(taken instanceof PaymentConflictError, String(taken));
+    assert.equal(taken.params['idempotencyKey'], undefined);
+    api.next.push({ status: 201, body: {} });
+    await assert.rejects(
+      payment.saveCustomer({ customer: { email: 'rider@velo.example' } }),
+      PaymentProviderError,
+    );
+    const first = await payment.saveMethod({ customerId: saved.id, paymentMethod: 'velotoken1' });
+    const second = await payment.saveMethod({ customerId: saved.id, paymentMethod: 'velotoken2' });
+    const start = api.requests().length;
+    await payment.deleteCustomer(saved.id);
+    testMatch.same(
+      api
+        .requests()
+        .slice(start)
+        .map((r) => `${r.method} ${r.path}`),
+      [
+        `GET /v1/customers/${saved.id}/cards`,
+        `DELETE /v1/customers/${saved.id}/cards/${first.id}`,
+        `DELETE /v1/customers/${saved.id}/cards/${second.id}`,
+        `DELETE /v1/customers/${saved.id}`,
+      ],
+    );
+  });
+
+  test('[payment-t476] a card of a customer from a card token, listed, deleted below its customer; paid with a new token and the customer as the payer', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const saved = await payment.saveMethod({ customerId: '77-velo', paymentMethod: 'velotoken' });
+    const [request] = api.requests().slice(before);
+    assert.equal(
+      `${String(request?.method)} ${String(request?.path)}`,
+      'POST /v1/customers/77-velo/cards',
+    );
+    assert.equal(request?.headers['x-idempotency-key'], undefined);
+    testMatch.same(request?.body, { token: 'velotoken' });
+    // Never more of the card than a receipt shows.
+    testMatch.same(saved, {
+      id: saved.id,
+      customerId: '77-velo',
+      kind: 'credit_card',
+      brand: 'master',
+      last4: '5682',
+      expiryMonth: 11,
+      expiryYear: 2030,
+    });
+    // The id and the digits come as numbers in Mercado Pago's own example of this answer.
+    api.next.push({
+      status: 200,
+      body: cardOf('x', '77-velo', { id: 1562188766852, last_four_digits: 82 }),
+    });
+    const numeric = await payment.saveMethod({ customerId: '77-velo', paymentMethod: 'velotoken' });
+    testMatch.like(numeric, { id: '1562188766852', last4: '0082' });
+    const sent = api.requests().length;
+    for (const paymentMethod of ['4235647728025682', 'visa:velotoken', '4235 6477 2802 5682']) {
+      const e = await testTool.rejectionOf(
+        payment.saveMethod({ customerId: '77-velo', paymentMethod }),
+      );
+      assert.ok(e instanceof PaymentInvalidError, String(e));
+      assert.equal(e.params['field'], 'payment-method');
+    }
+    const orphan = await testTool.rejectionOf(payment.deleteMethod({ methodId: saved.id }));
+    assert.ok(orphan instanceof PaymentInvalidError, String(orphan));
+    assert.equal(orphan.params['field'], 'customer-id');
+    assert.equal(api.requests().length, sent);
+    api.next.push({ status: 201, body: {} });
+    await assert.rejects(
+      payment.saveMethod({ customerId: '77-velo', paymentMethod: 'velotoken' }),
+      PaymentProviderError,
+    );
+    const listed = await payment.listMethods('77-velo');
+    assert.equal(api.requests().at(-1)?.path, '/v1/customers/77-velo/cards');
+    testMatch.same(
+      listed.map((i) => i.id),
+      [saved.id],
+    );
+    // The card form makes a new token from the saved card and the security code typed again.
+    await payment.create({ ...ORDER, paymentMethod: 'master:velonewtoken', customerId: '77-velo' });
+    testMatch.like(api.requests().at(-1)?.body, {
+      token: 'velonewtoken',
+      payment_method_id: 'master',
+      payer: { type: 'customer', id: '77-velo' },
+    });
+    // The id of a saved card alone is no token.
+    const bare = await testTool.rejectionOf(
+      payment.create({ ...ORDER, paymentMethod: saved.id, customerId: '77-velo' }),
+    );
+    assert.ok(bare instanceof PaymentInvalidError, String(bare));
+    assert.equal(bare.params['field'], 'payment-method');
+    await payment.deleteMethod({ methodId: saved.id, customerId: '77-velo' });
+    const last = api.requests().at(-1);
+    assert.equal(
+      `${String(last?.method)} ${String(last?.path)}`,
+      `DELETE /v1/customers/77-velo/cards/${saved.id}`,
+    );
+    testMatch.same(await payment.listMethods('77-velo'), []);
+    api.next.push(errorOf(404, 'not_found'));
+    await assert.rejects(
+      payment.deleteMethod({ methodId: '1', customerId: '77-velo' }),
+      PaymentNotFoundError,
+    );
+  });
+
+  test('[payment-t477] a national id goes as the identification type of the option, and nowhere without it', async () => {
+    const typed = await connected({ identificationType: 'CPF' });
+    const customer = {
+      email: 'rider@velo.example',
+      name: 'Deniz Rider',
+      nationalId: '19119119100',
+    };
+    await typed.create({ ...ORDER, customer, paymentMethod: 'visa:velotoken' });
+    testMatch.like(api.requests().at(-1)?.body, {
+      payer: {
+        email: 'rider@velo.example',
+        identification: { type: 'CPF', number: '19119119100' },
+      },
+    });
+    await typed.checkout({ ...ORDER, customer, returnUrl: 'https://velo.example/done' });
+    testMatch.like(api.requests().at(-1)?.body, {
+      payer: { identification: { type: 'CPF', number: '19119119100' } },
+    });
+    payments.$testReset();
+    const plain = await connected();
+    await plain.create({ ...ORDER, customer, paymentMethod: 'visa:velotoken' });
+    testMatch.same((api.requests().at(-1)?.body as { payer?: unknown }).payer, {
+      email: 'rider@velo.example',
+    });
+    payments.$testReset();
+    const wrong = await connected({ identificationType: 'C P F' });
+    const sent = api.requests().length;
+    const e = await testTool.rejectionOf(
+      wrong.create({ ...ORDER, customer, paymentMethod: 'visa:velotoken' }),
+    );
+    assert.ok(e instanceof PaymentInvalidError, String(e));
+    assert.equal(e.params['field'], 'customer');
+    assert.equal(api.requests().length, sent);
+  });
+});
+
 describe('notifications', () => {
   test('[payment-t166] a signed notification is verified and its payment read from the API', async () => {
     const payment = await connected();
@@ -271,6 +451,42 @@ describe('notifications', () => {
     const [unread] = await payment.verify({ ...lettered, query: { 'data.id': 'A1B2' } });
     testMatch.like(unread, { type: 'payment.updated' });
     assert.equal(unread?.paymentId, undefined);
+  });
+
+  test('[payment-t482] a notification of a chargeback names the dispute by its exact id and its payment, never a status; nothing is read', async () => {
+    const payment = await connected();
+    // The body of Mercado Pago's own example, with the id as a number of 18 digits.
+    const id = '217000061307271123';
+    const body = `{"actions":["changed_case_status"],"api_version":"v1","application_id":9007201037432480,"data":{"checkout":"PRO","date_updated":"0001-01-01T00:00:00Z","id":${id},"payment_id":81034165129,"product_id":"BC32A57TRPP001U8NHHG","site_id":"MLA","transaction_intent_id":""},"date_created":"2024-07-02T22:03:24-04:00","id":114544942708,"live_mode":true,"type":"topic_chargebacks_wh","user_id":425424311,"version":1720427447}`;
+    const signed = notificationOf(id);
+    const before = api.requests().length;
+    const events = await payment.verify({
+      headers: signed.headers,
+      body,
+      query: { 'data.id': id, type: 'topic_chargebacks_wh' },
+    });
+    testMatch.same(events, [
+      {
+        id: '114544942708',
+        type: 'changed_case_status',
+        occurredAt: new Date('2024-07-02T22:03:24-04:00'),
+        disputeId: id,
+        paymentId: '81034165129',
+      },
+    ]);
+    assert.equal(api.requests().length, before);
+    // Without a query the id still comes whole from the body.
+    const [alone] = await payment.verify({ headers: signed.headers, body });
+    assert.equal(alone?.disputeId, id);
+    // A body that names another chargeback than the signed one is refused.
+    await assert.rejects(
+      payment.verify({
+        headers: signed.headers,
+        body: body.replace(id, '217000061307271124'),
+        query: { 'data.id': id, type: 'topic_chargebacks_wh' },
+      }),
+      PaymentSignatureError,
+    );
   });
 
   test('[payment-t167] another id, another request id, a wrong secret, no secret configured', async () => {

@@ -32,9 +32,66 @@ export function errorOf(
   return { status, body: { status, errorCode, message: 'fake', errorType } };
 }
 
+/** A stored payment method as Adyen answers it (`/storedPaymentMethods`). */
+export function storedOf(
+  id: string,
+  shopperReference: string,
+  extra: Readonly<Record<string, unknown>> = {},
+): Readonly<Record<string, unknown>> {
+  return {
+    expiryMonth: '03',
+    expiryYear: '2030',
+    holderName: 'Deniz Rider',
+    id,
+    brand: 'visa',
+    lastFour: '1111',
+    shopperReference,
+    type: 'scheme',
+    ...extra,
+  };
+}
+
+/** The stored payment methods the fake keeps, by their shopper. */
+const stored = new Map<string, string[]>();
+
+/** The stored payment methods of the fake: stored, listed, deleted. */
+function storedAnswerOf(request: TestHttpRequest, count: number): TestHttpReply | undefined {
+  const { path, method } = request;
+  const found = /^\/v72\/storedPaymentMethods(?:\/([^/?]+))?$/.exec(path);
+  if (found === null) {
+    return undefined;
+  }
+  if (method === 'POST') {
+    const shopper = (request.body as { shopperReference?: string }).shopperReference ?? 'none';
+    const id = `STORED${String(count).padStart(6, '0')}`;
+    stored.set(shopper, [...(stored.get(shopper) ?? []), id]);
+    return { status: 201, body: storedOf(id, shopper) };
+  }
+  const shopper = new URL(request.url, 'http://fake').searchParams.get('shopperReference') ?? '';
+  if (method === 'DELETE') {
+    stored.set(
+      shopper,
+      (stored.get(shopper) ?? []).filter((i) => i !== found[1]),
+    );
+    return { status: 204 };
+  }
+  return {
+    status: 200,
+    body: {
+      merchantAccount: KEYS.merchantAccount,
+      shopperReference: shopper,
+      storedPaymentMethods: (stored.get(shopper) ?? []).map((i) => storedOf(i, shopper)),
+    },
+  };
+}
+
 /** How the fake answers every request: by the path. */
 export function answerOf(request: TestHttpRequest, count: number): TestHttpReply {
   const { path } = request;
+  const storedAnswer = storedAnswerOf(request, count);
+  if (storedAnswer !== undefined) {
+    return storedAnswer;
+  }
   const body = request.body as {
     amount?: unknown;
     reference?: string;

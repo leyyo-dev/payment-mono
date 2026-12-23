@@ -29,6 +29,9 @@ paymentSuite(1, async () => {
     payment,
     currency: 'BRL',
     paymentMethod: 'visa:velotesttoken',
+    // A card is saved from the card token alone, and paid with a new token of the card form.
+    methodToken: 'velotesttoken',
+    savedPaymentMethod: () => 'master:velosavedtoken',
     paymentId: '1001',
     failNext: (failure) => {
       api.next.push(FAILURES[failure]);

@@ -608,3 +608,69 @@ if (event?.status === 'returned' || event?.status === 'failed') {
 **payment-u472** payment-t454, payment-t455, payment-t456, payment-t457, payment-t458,
 payment-t459, payment-t460, payment-t461, payment-t462, payment-t463, payment-t464, payment-t465,
 payment-t466, payment-t467, payment-t468, payment-t469, payment-t470
+
+## Saved cards where the provider keeps them its own way (2026-12-23)
+
+**Situation.** The rental shop moves its Brazilian riders to Mercado Pago and its European ones to
+Adyen or Checkout.com, and wants the saved cards to keep working through the same calls.
+
+**In NestJS.** Checkout.com has customers and instruments, Adyen only a shopper reference of the
+merchant's own, Mercado Pago customers whose cards need the security code again; each needs its
+own service, and each tempts the application to keep more of a card than it may.
+
+**What Leyyo offers.** The same `saveMethod`, `listMethods` and `deleteMethod`. Checkout.com adds
+`saveCustomer` and `deleteCustomer`; Adyen takes the application's own id of the customer as
+`customerId`; Mercado Pago lists the cards and pays with a new token of its card form. What a
+provider cannot do is refused before the call, and its README says how to pay again.
+
+```ts
+// Adyen: the rider's own id is the owner; the stored method's id pays.
+const card = await adyen.saveMethod({ customerId: rider.id, paymentMethod: dropInData });
+await adyen.create({
+  amount,
+  reference,
+  returnUrl,
+  customer: { id: rider.id },
+  paymentMethod: card.id,
+});
+
+// Mercado Pago: the card form makes a token from the saved card and the code typed again.
+await mercadopago.create({ amount, reference, customerId, paymentMethod: `master:${newToken}` });
+```
+
+**What it brings.**
+
+- One list of saved cards (brand, last four digits, expiry) for six providers.
+- No customer record invented where the provider keeps none.
+- A Brazilian CPF or an Argentine DNI goes to Mercado Pago with one option, not guessed.
+
+**payment-u487** payment-t473, payment-t474, payment-t475, payment-t476, payment-t477,
+payment-t478, payment-t479
+
+## A dispute at Amazon Pay, a chargeback at Mercado Pago (2026-12-23)
+
+**Situation.** A buyer disputes an Amazon Pay charge, and a bank takes back a Mercado Pago
+payment; support wants both in the same queue as the Stripe disputes.
+
+**In NestJS.** Amazon Pay's states, reason codes and resolutions are mapped by hand; Mercado
+Pago's chargeback id is a number too long for `JSON.parse`, so the id in the queue is wrong by a
+few digits and the chargeback is never found again.
+
+**What Leyyo offers.** `getDispute` and `answerDispute` for Amazon Pay with the status list of
+every driver. Mercado Pago's chargeback notification is an event with the exact `disputeId` and
+its `paymentId`; it has no status, because Mercado Pago tells none.
+
+```ts
+const dispute = await amazonpay.getDispute(disputeId);
+if (dispute.status === 'needs-response') {
+  await amazonpay.answerDispute({ disputeId, action: 'contest', evidence });
+}
+```
+
+**What it brings.**
+
+- Amazon Pay disputes are answered from the same code as the others.
+- A chargeback's id is never rounded.
+- Nothing is told that the provider did not tell: no guessed outcome.
+
+**payment-u488** payment-t480, payment-t481, payment-t482

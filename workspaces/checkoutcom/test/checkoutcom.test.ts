@@ -29,6 +29,7 @@ import {
   DISPUTED,
   disputeOf,
   errorOf,
+  instrumentOf,
   KEYS,
   notificationOf,
   paymentOf,
@@ -476,6 +477,121 @@ describe('disputes', () => {
     assert.equal(captured?.disputeId, undefined);
     assert.equal(captured?.disputeStatus, undefined);
     assert.equal(captured?.status, 'succeeded');
+  });
+});
+
+describe('saved customers and methods', () => {
+  test("[payment-t473] a customer with its e-mail address, the application's id in the metadata; no key; a taken address is a conflict", async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const saved = await payment.saveCustomer({
+      customer: {
+        id: 'C-1',
+        email: 'rider@velo.example',
+        name: 'Deniz Rider',
+        phone: '+12025550142',
+      },
+      idempotencyKey: 'customer-1',
+    });
+    const [request] = api.requests().slice(before);
+    assert.equal(`${String(request?.method)} ${String(request?.path)}`, 'POST /customers');
+    // Checkout.com lists no idempotency key for its customers.
+    assert.equal(request?.headers['cko-idempotency-key'], undefined);
+    testMatch.same(request?.body, {
+      email: 'rider@velo.example',
+      name: 'Deniz Rider',
+      metadata: { reference: 'C-1' },
+    });
+    assert.ok(saved.id.startsWith('cus_'));
+    assert.equal(saved.reference, 'C-1');
+    // Checkout.com requires the e-mail address.
+    const sent = api.requests().length;
+    const e = await testTool.rejectionOf(
+      payment.saveCustomer({ customer: { id: 'C-2', name: 'Deniz Rider' } }),
+    );
+    assert.ok(e instanceof PaymentInvalidError, String(e));
+    assert.equal(e.params['field'], 'customer');
+    assert.equal(api.requests().length, sent);
+    api.next.push(errorOf(422, ['customer_email_already_exists']));
+    const taken = await testTool.rejectionOf(
+      payment.saveCustomer({ customer: { email: 'rider@velo.example' } }),
+    );
+    assert.ok(taken instanceof PaymentConflictError, String(taken));
+    // A failed save names no key to repeat it with.
+    assert.equal(taken.params['idempotencyKey'], undefined);
+    api.next.push({ status: 201, body: {} });
+    await assert.rejects(
+      payment.saveCustomer({ customer: { email: 'rider@velo.example' } }),
+      PaymentProviderError,
+    );
+    await payment.deleteCustomer(saved.id);
+    const last = api.requests().at(-1);
+    assert.equal(`${String(last?.method)} ${String(last?.path)}`, `DELETE /customers/${saved.id}`);
+    api.next.push({ status: 404 });
+    await assert.rejects(payment.deleteCustomer('cus_gone'), PaymentNotFoundError);
+  });
+
+  test('[payment-t474] an instrument of a customer from a token, listed from the customer, paid by its id, deleted', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const saved = await payment.saveMethod({ customerId: 'cus_7', paymentMethod: 'tok_velotest' });
+    const [request] = api.requests().slice(before);
+    assert.equal(`${String(request?.method)} ${String(request?.path)}`, 'POST /instruments');
+    assert.equal(request?.headers['cko-idempotency-key'], undefined);
+    testMatch.same(request?.body, {
+      type: 'token',
+      token: 'tok_velotest',
+      customer: { id: 'cus_7' },
+    });
+    // Never more of the card than a receipt shows.
+    testMatch.same(saved, {
+      id: saved.id,
+      customerId: 'cus_7',
+      kind: 'card',
+      brand: 'VISA',
+      last4: '4242',
+      expiryMonth: 6,
+      expiryYear: 2030,
+    });
+    // The instrument Checkout.com keeps already comes with 200; last4 as its examples show it.
+    api.next.push({ status: 200, body: instrumentOf('src_kept', { last4: 42 }) });
+    const kept = await payment.saveMethod({ customerId: 'cus_7', paymentMethod: 'tok_velotest' });
+    testMatch.like(kept, { id: 'src_kept', customerId: 'cus_7', last4: '0042' });
+    const sent = api.requests().length;
+    for (const paymentMethod of ['4242424242424242', 'src_velo', 'tok velo']) {
+      const e = await testTool.rejectionOf(
+        payment.saveMethod({ customerId: 'cus_7', paymentMethod }),
+      );
+      assert.ok(e instanceof PaymentInvalidError, String(e));
+      assert.equal(e.params['field'], 'payment-method');
+    }
+    assert.equal(api.requests().length, sent);
+    api.next.push({ status: 201, body: {} });
+    await assert.rejects(
+      payment.saveMethod({ customerId: 'cus_7', paymentMethod: 'tok_velotest' }),
+      PaymentProviderError,
+    );
+    const listed = await payment.listMethods('cus_7');
+    assert.equal(api.requests().at(-1)?.path, '/customers/cus_7');
+    testMatch.same(
+      listed.map((i) => i.id),
+      [saved.id],
+    );
+    assert.equal(listed[0]?.customerId, 'cus_7');
+    await payment.create({ ...ORDER, paymentMethod: saved.id, customerId: 'cus_7' });
+    testMatch.like(api.requests().at(-1)?.body, {
+      source: { type: 'id', id: saved.id },
+      customer: { id: 'cus_7' },
+    });
+    await payment.deleteMethod({ methodId: saved.id, customerId: 'cus_7' });
+    const last = api.requests().at(-1);
+    assert.equal(
+      `${String(last?.method)} ${String(last?.path)}`,
+      `DELETE /instruments/${saved.id}`,
+    );
+    testMatch.same(await payment.listMethods('cus_7'), []);
+    api.next.push({ status: 404 });
+    await assert.rejects(payment.deleteMethod({ methodId: 'src_gone' }), PaymentNotFoundError);
   });
 });
 

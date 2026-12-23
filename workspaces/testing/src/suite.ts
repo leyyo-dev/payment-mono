@@ -27,6 +27,7 @@ import {
   type PaymentErrorClass,
   type PaymentFeature,
   type PaymentNotification,
+  type PaymentSavedMethod,
 } from '@leyyo/payment';
 
 /** A failure the suite asks a driver to fake, by the error class it must come out as. */
@@ -128,6 +129,17 @@ export interface PaymentSuiteTarget {
    * `saved-customers` (PayPal: the merchant's own customer id).
    */
   readonly methodOwner?: string;
+  /**
+   * Whether `saveMethod` and `deleteMethod` take `methodOwner` as their `customerId`, for a
+   * driver without `saved-customers` whose provider keeps methods under the merchant's own id of
+   * the customer (Adyen's `shopperReference`).
+   */
+  readonly methodOwnerOnSave?: boolean;
+  /**
+   * What `create` takes to pay with a saved method when it is not the method's id: Mercado Pago
+   * pays with a new token its card form makes from the saved card and the security code.
+   */
+  readonly savedPaymentMethod?: (saved: PaymentSavedMethod) => string;
   /** Removes what the suite left behind, after the connection was closed. */
   readonly dispose?: () => Promise<void>;
 }
@@ -654,7 +666,12 @@ export function paymentSuite(_file: number, create: PaymentSuiteFactory): void {
         ? (await payment.saveCustomer({ customer: opened().customer ?? CUSTOMER })).id
         : undefined;
       const owned = customerId === undefined ? {} : { customerId };
-      const saved = await payment.saveMethod({ ...owned, paymentMethod: token });
+      // The owner a driver without customers still needs to save and to forget a method.
+      const kept =
+        customerId === undefined && opened().methodOwnerOnSave === true
+          ? { customerId: methodOwner }
+          : owned;
+      const saved = await payment.saveMethod({ ...kept, paymentMethod: token });
       assert.notEqual(saved.id, '');
       assert.equal(typeof saved.kind, 'string');
       // Never more of a card than a receipt shows.
@@ -671,11 +688,11 @@ export function paymentSuite(_file: number, create: PaymentSuiteFactory): void {
         const paid = await payment.create({
           ...request({}, 'create'),
           ...owned,
-          paymentMethod: saved.id,
+          paymentMethod: opened().savedPaymentMethod?.(saved) ?? saved.id,
         });
         assertPayment(paid);
       }
-      await payment.deleteMethod({ ...owned, methodId: saved.id });
+      await payment.deleteMethod({ ...kept, methodId: saved.id });
     });
 
     test(`[payment-t383] refuses a customer id it cannot use, before the call`, async (context) => {

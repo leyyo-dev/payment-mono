@@ -16,6 +16,8 @@ import {
   paymentCurrencyTool,
   type Payment,
   type PaymentAmount,
+  type PaymentDispute,
+  type PaymentDisputeStatus,
   type PaymentErrorClass,
   type PaymentEvent,
   type PaymentFeature,
@@ -27,6 +29,7 @@ import {
   type WireCancel,
   type WireCapture,
   type WireCreate,
+  type WireDisputeAnswer,
   type WireNotification,
   type WireRefund,
   type PaymentTransport,
@@ -103,6 +106,20 @@ interface AmazonRefund {
   readonly statusDetails?: AmazonStatus | null;
 }
 
+/** A Dispute (`GET /v2/disputes/{id}`), with what the driver reads. */
+interface AmazonDispute {
+  readonly disputeId?: string;
+  readonly chargeId?: string | null;
+  readonly disputeAmount?: AmazonPrice | null;
+  readonly filingReason?: string | null;
+  readonly merchantResponseDeadline?: string | null;
+  readonly statusDetails?: {
+    readonly state?: string;
+    readonly reasonCode?: string | null;
+    readonly resolution?: string | null;
+  } | null;
+}
+
 /** The message of an instant payment notification, inside the SNS message. */
 interface AmazonNotification {
   readonly ObjectType?: string;
@@ -124,6 +141,18 @@ const CHARGE_ID = /^[A-Z0-9]{3}-\d{7}-\d{7}-C\d{6}$/;
 
 /** An idempotency key Amazon Pay takes as it is: 1 to 32 letters and digits. */
 const PLAIN_KEY = /^[A-Za-z0-9]{1,32}$/;
+
+/** How a decided dispute (`Resolved`, `Closed`) ended, by its `resolution`. */
+const DISPUTE_RESOLUTIONS: Readonly<Record<string, PaymentDisputeStatus>> = {
+  BuyerWon: 'lost',
+  MerchantWon: 'won',
+};
+
+/** The reason code of a dispute that waits for the buyer, not for the merchant. */
+const WAITS_FOR_BUYER = 'BuyerAdditionalEvidencesRequired';
+
+/** A timestamp of Amazon Pay in the basic form of ISO 8601 (`20190716T162300Z`). */
+const BASIC_TIME = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/;
 
 /** The statuses of a refund. */
 const REFUND_STATUSES: Readonly<Record<string, PaymentRefundStatus>> = {
@@ -159,7 +188,8 @@ const ERROR_CLASSES: Readonly<Record<string, PaymentErrorClass>> = {
  * button, which makes the Checkout Session in the browser; `create` takes its id, sets the amount
  * and the result page (`PATCH`) and answers the redirect to Amazon Pay; `capture` completes the
  * session after the buyer came back, or captures an authorized charge; `cancel` and `refund` work
- * on the session's charge. The session's id stays the payment's id. Opening makes no call.
+ * on the session's charge. The session's id stays the payment's id. A dispute is read, accepted
+ * and contested with a text through the Dispute API. Opening makes no call.
  */
 export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, PaymentAmazonpayOptions> {
   readonly features: readonly PaymentFeature[] = [
@@ -171,6 +201,8 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
     'refund',
     'partial-refund',
     'verify',
+    'get-dispute',
+    'answer-dispute',
   ];
 
   /** The setup of an Amazon Pay connection; `main` without a name. */
@@ -528,6 +560,51 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
     return [await this._eventOf(native, parsed, signal)];
   }
 
+  /** `GET /v2/disputes/{id}`. */
+  protected override async readDispute(
+    native: PaymentAmazonpayNative,
+    disputeId: string,
+    signal: AbortSignal,
+  ): Promise<PaymentDispute> {
+    return this._disputeOf(await this._readDispute(native, disputeId, signal), 'get-dispute');
+  }
+
+  /**
+   * `accept` is `PATCH /v2/disputes/{id}` to `Resolved` with the reason `MerchantAcceptedDispute`
+   * and the resolution `BuyerWon`, as the state table of Amazon Pay's Dispute API has it;
+   * `contest` is `POST /v2/disputes/{id}/contest` with the text as one evidence of the type
+   * `Other`, with the idempotency key (a `PATCH` goes without one, as Amazon Pay recommends). The
+   * dispute is read after either, so the answer is the dispute as it stands.
+   */
+  protected override async answerPaymentDispute(
+    native: PaymentAmazonpayNative,
+    wire: WireDisputeAnswer,
+    signal: AbortSignal,
+  ): Promise<PaymentDispute> {
+    const path = `disputes/${encodeURIComponent(wire.disputeId)}`;
+    if (wire.action === 'accept') {
+      const body = {
+        statusDetails: {
+          state: 'Resolved',
+          reasonCode: 'MerchantAcceptedDispute',
+          resolution: 'BuyerWon',
+        },
+      };
+      // No key on a PATCH, as Amazon Pay recommends.
+      await this._call<object>(native, 'PATCH', path, signal, body);
+    } else {
+      const body = {
+        merchantEvidences: [{ evidenceType: 'Other', evidenceText: wire.evidence }],
+      };
+      const key = this._keyFor(wire.idempotencyKey);
+      await this._call<object>(native, 'POST', `${path}/contest`, signal, body, key);
+    }
+    return this._disputeOf(
+      await this._readDispute(native, wire.disputeId, signal),
+      'answer-dispute',
+    );
+  }
+
   protected override errorReasonOf(e: unknown): string | undefined {
     if (!(e instanceof BaseError)) {
       return undefined;
@@ -711,6 +788,76 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
       this.refuse(op, 'payment-id');
     }
     return id;
+  }
+
+  private _readDispute(
+    native: PaymentAmazonpayNative,
+    disputeId: string,
+    signal: AbortSignal,
+  ): Promise<AmazonDispute> {
+    return this._call<AmazonDispute>(
+      native,
+      'GET',
+      `disputes/${encodeURIComponent(disputeId)}`,
+      signal,
+    );
+  }
+
+  /**
+   * A dispute, mapped from its state: `ActionRequired` waits for the merchant (`needs-response`)
+   * unless its reason says it waits for the buyer; `UnderReview` is `under-review`; a decided one
+   * (`Resolved`, `Closed`) is `lost` when the buyer won and `won` when the merchant did. Anything
+   * else (the resolution `NoFault`, a state the driver does not know) is `under-review`.
+   * @throws {PaymentProviderError} for an answer without an id or a state.
+   */
+  private _disputeOf(dispute: AmazonDispute, op: string): PaymentDispute {
+    const { disputeId: id, statusDetails: details } = dispute;
+    const state = details?.state;
+    if (typeof id !== 'string' || typeof state !== 'string') {
+      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op });
+    }
+    const status = this._disputeStatusOf(state, details?.reasonCode, details?.resolution);
+    const amount = this._moneyOf(dispute.disputeAmount);
+    const due =
+      status === 'needs-response' ? this._timeOf(dispute.merchantResponseDeadline) : undefined;
+    return {
+      id,
+      ...(typeof dispute.chargeId === 'string' ? { paymentId: dispute.chargeId } : {}),
+      status,
+      providerStatus: state,
+      ...(amount === undefined ? {} : { amount }),
+      ...(typeof dispute.filingReason === 'string' ? { reason: dispute.filingReason } : {}),
+      ...(due === undefined ? {} : { respondBy: due }),
+    };
+  }
+
+  /** Where a dispute stands, from its state, its reason code and its resolution. */
+  private _disputeStatusOf(
+    state: string,
+    reasonCode: string | null | undefined,
+    resolution: string | null | undefined,
+  ): PaymentDisputeStatus {
+    if (state === 'ActionRequired') {
+      return reasonCode === WAITS_FOR_BUYER ? 'under-review' : 'needs-response';
+    }
+    if (state === 'Resolved' || state === 'Closed') {
+      return DISPUTE_RESOLUTIONS[resolution ?? ''] ?? 'under-review';
+    }
+    return 'under-review';
+  }
+
+  /** A timestamp of Amazon Pay, in the basic or the extended form; `undefined` when unreadable. */
+  private _timeOf(text: string | null | undefined): Date | undefined {
+    if (typeof text !== 'string') {
+      return undefined;
+    }
+    const basic = BASIC_TIME.exec(text);
+    const time = new Date(
+      basic === null
+        ? text
+        : `${basic[1] ?? ''}-${basic[2] ?? ''}-${basic[3] ?? ''}T${basic[4] ?? ''}:${basic[5] ?? ''}:${basic[6] ?? ''}Z`,
+    );
+    return Number.isNaN(time.getTime()) ? undefined : time;
   }
 
   /**

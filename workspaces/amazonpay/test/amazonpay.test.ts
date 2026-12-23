@@ -31,6 +31,8 @@ import {
   answerOf,
   CHARGE,
   chargeOf,
+  DISPUTE,
+  disputeOf,
   errorOf,
   isSigned,
   KEYS,
@@ -257,6 +259,116 @@ describe('requests', () => {
       chargeOf('Captured', { refundedAmount: { amount: '10.50', currencyCode: 'USD' } }),
     );
     await assert.rejects(payment.refund({ paymentId: SESSION }), PaymentRejectedError);
+  });
+});
+
+describe('disputes', () => {
+  test('[payment-t480] a dispute is read from the Dispute API and mapped by its state, its reason and its resolution', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    api.next.push(disputeOf());
+    const dispute = await payment.getDispute(DISPUTE);
+    const [request] = since(before);
+    assert.equal(
+      `${String(request?.method)} ${String(request?.path)}`,
+      `GET /v2/disputes/${DISPUTE}`,
+    );
+    assert.ok(request !== undefined && isSigned(request));
+    testMatch.same(dispute, {
+      id: DISPUTE,
+      paymentId: CHARGE,
+      status: 'needs-response',
+      providerStatus: 'ActionRequired',
+      amount: { value: 1050, currency: 'USD' },
+      reason: 'ProductNotReceived',
+      respondBy: new Date('2026-12-31T18:00:00Z'),
+    });
+    const cases: readonly (readonly [string, Readonly<Record<string, unknown>>, string])[] = [
+      ['ActionRequired', { reasonCode: 'MerchantAdditionalEvidencesRequired' }, 'needs-response'],
+      ['ActionRequired', { reasonCode: 'BuyerAdditionalEvidencesRequired' }, 'under-review'],
+      ['UnderReview', {}, 'under-review'],
+      ['Resolved', { reasonCode: 'MerchantAcceptedDispute', resolution: 'BuyerWon' }, 'lost'],
+      ['Resolved', { reasonCode: 'BuyerCancelled', resolution: 'MerchantWon' }, 'won'],
+      ['Closed', { reasonCode: 'InvestigatorResolved', resolution: 'MerchantWon' }, 'won'],
+      ['Closed', { reasonCode: 'InvestigatorResolved', resolution: 'BuyerWon' }, 'lost'],
+      // Not told who keeps the money: left open.
+      ['Resolved', { reasonCode: 'InvestigatorResolved', resolution: 'NoFault' }, 'under-review'],
+      ['Escalated', {}, 'under-review'],
+    ];
+    for (const [state, details, status] of cases) {
+      api.next.push(disputeOf(state, details));
+      const read = await payment.getDispute(DISPUTE);
+      assert.equal(read.status, status, `${state} ${JSON.stringify(details)}`);
+      assert.equal(read.providerStatus, state);
+      // The deadline matters only while the merchant may answer.
+      assert.equal(read.respondBy !== undefined, status === 'needs-response');
+    }
+    api.next.push(disputeOf('ActionRequired', {}, { merchantResponseDeadline: 'soon' }));
+    assert.equal((await payment.getDispute(DISPUTE)).respondBy, undefined);
+    api.next.push({ body: { disputeId: DISPUTE } });
+    await assert.rejects(payment.getDispute(DISPUTE), PaymentProviderError);
+    api.next.push(errorOf(404, 'ResourceNotFound'));
+    await assert.rejects(payment.getDispute('P01-0000000-0000000-B000000'), PaymentNotFoundError);
+  });
+
+  test('[payment-t481] an accepted dispute is a PATCH to Resolved for the buyer, a contested one a text of the type Other; the dispute is read after', async () => {
+    const payment = await connected();
+    let before = api.requests().length;
+    const accepted = await payment.answerDispute({
+      disputeId: DISPUTE,
+      action: 'accept',
+      idempotencyKey: 'accept1',
+    });
+    let requests = since(before);
+    testMatch.same(
+      requests.map((r) => `${r.method} ${r.path}`),
+      [`PATCH /v2/disputes/${DISPUTE}`, `GET /v2/disputes/${DISPUTE}`],
+    );
+    // A PATCH goes without the key, as every PATCH of the driver.
+    assert.equal(requests[0]?.headers['x-amz-pay-idempotency-key'], undefined);
+    testMatch.same(requests[0]?.body, {
+      statusDetails: {
+        state: 'Resolved',
+        reasonCode: 'MerchantAcceptedDispute',
+        resolution: 'BuyerWon',
+      },
+    });
+    testMatch.like(accepted, { id: DISPUTE, status: 'lost', providerStatus: 'Resolved' });
+    before = api.requests().length;
+    const contested = await payment.answerDispute({
+      disputeId: DISPUTE,
+      action: 'contest',
+      evidence: 'The bike was handed over on the day.',
+      idempotencyKey: 'contest1',
+    });
+    requests = since(before);
+    testMatch.same(
+      requests.map((r) => `${r.method} ${r.path}`),
+      [`POST /v2/disputes/${DISPUTE}/contest`, `GET /v2/disputes/${DISPUTE}`],
+    );
+    assert.equal(requests[0]?.headers['x-amz-pay-idempotency-key'], 'contest1');
+    testMatch.same(requests[0].body, {
+      merchantEvidences: [
+        { evidenceType: 'Other', evidenceText: 'The bike was handed over on the day.' },
+      ],
+    });
+    testMatch.like(contested, {
+      id: DISPUTE,
+      status: 'under-review',
+      providerStatus: 'UnderReview',
+    });
+    // A failed contest names the key to repeat it with.
+    api.next.push(errorOf(500, 'InternalServerError'));
+    const e = await testTool.rejectionOf(
+      payment.answerDispute({
+        disputeId: DISPUTE,
+        action: 'contest',
+        evidence: 'The bike was handed over on the day.',
+        idempotencyKey: 'contest2',
+      }),
+    );
+    assert.ok(e instanceof BaseError, String(e));
+    assert.equal(e.params['idempotencyKey'], 'contest2');
   });
 });
 

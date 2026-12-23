@@ -83,9 +83,75 @@ function disputeAnswerOf(method: string, id: string, action: string | undefined)
   return { status: 204 };
 }
 
+/** An instrument as Checkout.com answers it (`POST /instruments`, a customer's `instruments`). */
+export function instrumentOf(
+  id: string,
+  extra: Readonly<Record<string, unknown>> = {},
+): Readonly<Record<string, unknown>> {
+  return {
+    type: 'card',
+    id,
+    fingerprint: 'vnsdrvikkvre3dtrjjvlm5du4q',
+    expiry_month: 6,
+    expiry_year: 2030,
+    scheme: 'VISA',
+    last4: '4242',
+    bin: '424242',
+    card_type: 'CREDIT',
+    ...extra,
+  };
+}
+
+/** The instruments the fake keeps, by their customer. */
+const instruments = new Map<string, string[]>();
+
+/** The customers of the fake's vault. */
+function customerAnswerOf(request: TestHttpRequest, count: number): TestHttpReply | undefined {
+  const { path, method } = request;
+  if (path === '/customers' && method === 'POST') {
+    return { status: 201, body: { id: `cus_${String(count)}` } };
+  }
+  const customer = /^\/customers\/([^/]+)$/.exec(path)?.[1];
+  if (customer === undefined) {
+    return undefined;
+  }
+  if (method === 'DELETE') {
+    instruments.delete(customer);
+    return { status: 204 };
+  }
+  const kept = (instruments.get(customer) ?? []).map((i) => instrumentOf(i));
+  return { status: 200, body: { id: customer, email: CUSTOMER.email, instruments: kept } };
+}
+
+/** The instruments of the fake's vault. */
+function instrumentAnswerOf(request: TestHttpRequest, count: number): TestHttpReply | undefined {
+  const { path, method } = request;
+  if (path === '/instruments' && method === 'POST') {
+    const owner = (request.body as { customer?: { id?: string } }).customer?.id ?? 'cus_0';
+    const id = `src_${String(count)}`;
+    instruments.set(owner, [...(instruments.get(owner) ?? []), id]);
+    return { status: 201, body: instrumentOf(id, { customer: { id: owner } }) };
+  }
+  const instrument = /^\/instruments\/([^/]+)$/.exec(path)?.[1];
+  if (instrument === undefined || method !== 'DELETE') {
+    return undefined;
+  }
+  for (const [owner, ids] of instruments) {
+    instruments.set(
+      owner,
+      ids.filter((i) => i !== instrument),
+    );
+  }
+  return { status: 204 };
+}
+
 /** How the fake answers every request: by the path. */
 export function answerOf(request: TestHttpRequest, count: number): TestHttpReply {
   const { path, method } = request;
+  const vault = customerAnswerOf(request, count) ?? instrumentAnswerOf(request, count);
+  if (vault !== undefined) {
+    return vault;
+  }
   const dispute = /^\/disputes\/([^/]+)(?:\/(accept|evidence))?$/.exec(path);
   if (dispute !== null) {
     return disputeAnswerOf(method, dispute[1] ?? 'dsp_0', dispute[2]);

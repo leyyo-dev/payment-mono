@@ -78,21 +78,25 @@ README says why).
 | Amazon Pay   |   ✓    |    ·     |  ✓  |    ✓    |        ✓        |   ✓    |   ✓    |       ✓        |   ✓    |
 | WeChat Pay   |   ·    |    ✓     |  ✓  |    ·    |        ·        |   ✓    |   ✓    |       ✓        |   ✓    |
 
-PayPal's `create` pays with a saved method only. Disputes and what is kept at the provider
-(2026-12-19; `event` means the driver's `verify` names a dispute in its events, `accept` that
+PayPal's `create` pays with a saved method only. Adyen keeps methods under the merchant's own
+id of the customer; Mercado Pago pays a saved card with a new token of its card form, and its
+dispute event names the chargeback without a status (2026-12-23). Disputes and what is kept at
+the provider (2026-12-19; `event` means the driver's `verify` names a dispute in its events, `accept` that
 `answerDispute` takes only that action):
 
 | Driver       | dispute events | get-dispute | answer-dispute | saved-customers | saved-methods |
 | ------------ | :------------: | :---------: | :------------: | :-------------: | :-----------: |
 | Stripe       |       ✓        |      ✓      |       ✓        |        ✓        |       ✓       |
-| Adyen        |       ✓        |      ·      |       ·        |        ·        |       ·       |
+| Adyen        |       ✓        |      ·      |       ·        |        ·        |       ✓       |
 | PayPal       |       ✓        |      ✓      |     accept     |        ·        |       ✓       |
-| Checkout.com |       ✓        |      ✓      |       ✓        |        ·        |       ·       |
+| Checkout.com |       ✓        |      ✓      |       ✓        |        ✓        |       ✓       |
 | Mollie       |       ·        |      ·      |       ·        |        ✓        |       ·       |
 | Square       |       ✓        |      ✓      |       ✓        |        ✓        |       ✓       |
 | Braintree    |       ✓        |      ✓      |       ✓        |        ✓        |       ✓       |
 | Razorpay     |       ✓        |      ✓      |     accept     |        ·        |       ·       |
+| Mercado Pago |       ✓        |      ·      |       ·        |        ✓        |       ✓       |
 | Paddle       |       ✓        |      ·      |       ·        |        ·        |       ·       |
+| Amazon Pay   |       ·        |      ✓      |       ✓        |        ·        |       ·       |
 
 The other drivers have none of them yet. The decisions of the base and of each driver are in
 `docs/design.md`; the providers without a driver (Alipay+, the Turkish banks' virtual POS), the

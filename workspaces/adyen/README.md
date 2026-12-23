@@ -54,18 +54,19 @@ FetchProvider.create().client({ timeoutMs: 30_000 }).attach();
 PaymentAdyen.configure(PAYMENT_ADYEN_CONFIG); // `main`, PAYMENT_ADYEN_*
 ```
 
-| Option            | `PAYMENT_ADYEN_*`  | Default                           | What it is                                                                                                   |
-| ----------------- | ------------------ | --------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `apiKey`          | `API_KEY`          | required                          | the API key of the web service user, sent in `X-API-Key`                                                     |
-| `merchantAccount` | `MERCHANT_ACCOUNT` | required                          | the merchant account of every payment                                                                        |
-| `livePrefix`      | `LIVE_PREFIX`      | none: the test environment        | the live URL prefix (Customer Area, Developers, API URLs)                                                    |
-| `hmacKey`         | `HMAC_KEY`         | none                              | the HMAC key of the webhook, hex; `verify` needs it                                                          |
-| `webhookUser`     | `WEBHOOK_USER`     | none                              | the user of the webhook's basic authentication, checked when given                                           |
-| `webhookPassword` | `WEBHOOK_PASSWORD` | none                              | its password                                                                                                 |
-| `baseUrl`         | `BASE_URL`         | `https://checkout-test.adyen.com` | the address of the API, over the test or live one                                                            |
-| `insecure`        | `INSECURE_REASON`  | none                              | `{ reason }`: the exception from the transport policy of `@leyyo/core` for an `http://` baseUrl off loopback |
-| `callTimeoutMs`   | `CALL_TIMEOUT_MS`  | 1 minute                          | one call; also the client's limit; `0` for none                                                              |
-| `eager`           | `EAGER`            | off                               | open the connection at start, not on its first operation; `PAYMENT_EAGER` wins over it                       |
+| Option              | `PAYMENT_ADYEN_*`     | Default                           | What it is                                                                                                       |
+| ------------------- | --------------------- | --------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `apiKey`            | `API_KEY`             | required                          | the API key of the web service user, sent in `X-API-Key`                                                         |
+| `merchantAccount`   | `MERCHANT_ACCOUNT`    | required                          | the merchant account of every payment                                                                            |
+| `livePrefix`        | `LIVE_PREFIX`         | none: the test environment        | the live URL prefix (Customer Area, Developers, API URLs)                                                        |
+| `hmacKey`           | `HMAC_KEY`            | none                              | the HMAC key of the webhook, hex; `verify` needs it                                                              |
+| `webhookUser`       | `WEBHOOK_USER`        | none                              | the user of the webhook's basic authentication, checked when given                                               |
+| `webhookPassword`   | `WEBHOOK_PASSWORD`    | none                              | its password                                                                                                     |
+| `storedMethodModel` | `STORED_METHOD_MODEL` | `CardOnFile`                      | `recurringProcessingModel` of a saved method and of a payment with one (`UnscheduledCardOnFile`, `Subscription`) |
+| `baseUrl`           | `BASE_URL`            | `https://checkout-test.adyen.com` | the address of the API, over the test or live one                                                                |
+| `insecure`          | `INSECURE_REASON`     | none                              | `{ reason }`: the exception from the transport policy of `@leyyo/core` for an `http://` baseUrl off loopback     |
+| `callTimeoutMs`     | `CALL_TIMEOUT_MS`     | 1 minute                          | one call; also the client's limit; `0` for none                                                                  |
+| `eager`             | `EAGER`               | off                               | open the connection at start, not on its first operation; `PAYMENT_EAGER` wins over it                           |
 
 Since 2026-12-02 (common-1660) an `http://` `baseUrl` off loopback is refused when the connection is attached, or at start for a config (`leyyo.core.transport.refused`), not on its first call; `insecure: { reason }` (`PAYMENT_ADYEN_INSECURE_REASON`) or the trusted network of the deployment (`TRANSPORT_TRUSTED_HOSTS`) lets it through; loopback needs neither.
 
@@ -88,6 +89,7 @@ client sends no correlation id and no baggage. Opening makes no call.
 | `refund`, partial  | `POST /v72/payments/{pspReference}/refunds`, answered `received`       |
 | `refund`, whole    | without `amount`: `POST /v72/payments/{pspReference}/reversals`        |
 | `verify`           | `additionalData.hmacSignature` of every item, the webhook's basic auth |
+| `saved-methods`    | `POST`, `GET` and `DELETE /v72/storedPaymentMethods`                   |
 | `get`              | not supported (`PaymentUnsupportedError`)                              |
 
 - **No `get`**: the Checkout API reads no payment; the outcome comes with the notification
@@ -105,6 +107,28 @@ client sends no correlation id and no baggage. Opening makes no call.
   `CANCEL_OR_REFUND`. Adyen says not to reverse a payment with several partial captures, and a
   payment refunded in part has less left than a reversal gives back: give the amount there. Every
   answer is `pending` (`received`); the notification tells when it is done.
+- **Saved methods** (2026-12-23, payment-16, payment-t478, payment-t479): Adyen keeps no
+  customers; a stored payment method lives under `shopperReference`, the merchant's own id of the
+  customer (3 to 256 characters, no personal data). So the driver has `saved-methods` without
+  `saved-customers`, and `customerId` of `saveMethod`, `listMethods` and `deleteMethod` is that
+  own id (required: `customer-id`). `saveMethod` is `POST /storedPaymentMethods` with the same
+  JSON of Drop-in or Components as `create` (encrypted fields, never a card in clear) and
+  `recurringProcessingModel`; `listMethods` is `GET /storedPaymentMethods` of the shopper;
+  `deleteMethod` is `DELETE /storedPaymentMethods/{id}` with the shopper. A saved method has
+  Adyen's `type` (`scheme` for a card) as `kind`, the `brand` when Adyen answers it, `lastFour`
+  and the expiry. Paying again is `create` with the stored method's id as `paymentMethod`, or with
+  Drop-in's JSON of a stored card (`storedPaymentMethodId` and the `encryptedSecurityCode` the
+  customer typed), and `customer.id` as the shopper (required then: `customer`); the driver adds
+  `shopperReference`, `shopperInteraction: ContAuth` and `recurringProcessingModel`. The base
+  refuses `customerId` on `create` for a driver without customers, so the shopper of a payment is
+  `customer.id`. The option `storedMethodModel` sets `recurringProcessingModel` of both:
+  `CardOnFile` (the default: the customer pays with a saved card), `UnscheduledCardOnFile` or
+  `Subscription` (the merchant charges it); another value stops the open
+  (`leyyo.payment.adyen.wrong-stored-method-model`). To know: the API credential needs the role
+  "API tokenise payment details"; with `CardOnFile` Adyen wants the card's security code
+  (Drop-in's JSON) unless Support turned on `skipCvcForOneClick`; Adyen recommends storing with a
+  payment (`storePaymentMethod` of `/payments`, the token in the `recurring.token.created`
+  webhook), which goes through `native`, and that webhook is not read by `verify`.
 - **create**: the `paymentMethod` is the JSON text of `state.data.paymentMethod` of Drop-in or
   Components: encrypted card fields (`encryptedCardNumber`, ...) or a wallet's token (Apple Pay,
   Google Pay through Adyen), never a card in clear: a method with `number`, `cvc`, `expiryMonth` or
@@ -121,7 +145,8 @@ client sends no correlation id and no baggage. Opening makes no call.
   100 (Adyen keeps two digits), CVE and IDR divided by 100 (Adyen keeps none; a fraction is refused
   with `field: 'amount'`).
 - **Dropped**: the refund's `reason` (Adyen's `merchantRefundReason` is a fixed list), the
-  customer's id, name, phone and national id.
+  customer's name, phone and national id, and its id but for a payment with a stored method
+  (its `shopperReference`).
 - **Refused before the call** (`PaymentInvalidError` with the `field`):
 
   | What                                                                         | `field`          |
@@ -133,6 +158,8 @@ client sends no correlation id and no baggage. Opening makes no call.
   | more than 20 metadata keys, a key above 20 or a value above 80 characters    | `metadata`       |
   | an `expiresAt` more than 24 hours ahead                                      | `expires-at`     |
   | a capture without `amount`; an amount Adyen cannot take                      | `amount`         |
+  | `saveMethod` or `deleteMethod` without the shopper (`customerId`, 3 to 256)  | `customer-id`    |
+  | `create` with a stored method without `customer.id` (3 to 256 characters)    | `customer`       |
 
 - No retries (`docs/design.md`).
 
@@ -220,7 +247,18 @@ Relied on: [POST /sessions of Checkout API v72](https://docs.adyen.com/api-explo
 (CLP, CVE, IDR and ISK differ from ISO 4217), [response handling](https://docs.adyen.com/development-resources/response-handling)
 (`status`, `errorCode`, `message`, `errorType`) and
 [verify HMAC signatures](https://docs.adyen.com/development-resources/webhooks/secure-webhooks/verify-hmac-signatures)
-(the fields, the hex key, the documented example), read 2026-11-21.
+(the fields, the hex key, the documented example), read 2026-11-21. For stored payment methods,
+read 2026-12-23: [create tokens](https://docs.adyen.com/online-payments/tokenization/create-tokens)
+(`POST /storedPaymentMethods`, Checkout API v70 and later, its body and answer, the role),
+[make token payments](https://docs.adyen.com/online-payments/tokenization/make-token-payments)
+(`storedPaymentMethodId`, `shopperReference`, `ContAuth`, `recurringProcessingModel`, the
+security code of a one-click payment) and the API Explorer's
+[GET](https://docs.adyen.com/api-explorer/Checkout/72/get/storedPaymentMethods) and
+[DELETE /storedPaymentMethods](<https://docs.adyen.com/api-explorer/Checkout/72/delete/storedPaymentMethods/(storedPaymentMethodId)>).
+Assumed, to check on an account: the error answers of these three endpoints are not documented
+(only the status is mapped; Adyen's codes 800 "Contract not found" and 803 "PaymentDetail not
+found" get the class of their status); the id of a stored method given alone is sent as a card
+(`type: scheme`), another kind of stored method goes as Drop-in's JSON.
 
 ## Tests
 

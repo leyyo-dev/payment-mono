@@ -30,6 +30,12 @@ export interface PaymentAdyenOptions extends PaymentOptions {
   readonly webhookUser?: string | undefined;
   /** The password of the webhook's basic authentication. */
   readonly webhookPassword?: string | undefined;
+  /**
+   * `recurringProcessingModel` of a saved method and of a payment with one: `CardOnFile` (the
+   * customer pays with a saved card; the default), `UnscheduledCardOnFile` or `Subscription`
+   * (the merchant charges it).
+   */
+  readonly storedMethodModel?: string | undefined;
   /** The address of the API, over the test or live one (a proxy, a test server). */
   readonly baseUrl?: string | undefined;
 }
@@ -67,6 +73,9 @@ export class PaymentAdyenConfig implements PaymentAdyenOptions {
   @Secret()
   @Sealed()
   webhookPassword: string | undefined;
+  /** `PAYMENT_ADYEN_STORED_METHOD_MODEL`: `CardOnFile` (the default), `UnscheduledCardOnFile` or `Subscription`. */
+  @Field('leyyo.core.PlainText | undefined')
+  storedMethodModel: string | undefined;
   /** `PAYMENT_ADYEN_BASE_URL`: the address of the API, over the test or live one. */
   @Field('leyyo.core.PlainText | undefined')
   @Sealed()
