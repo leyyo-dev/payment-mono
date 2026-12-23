@@ -1,0 +1,14 @@
+{
+  "leyyo.payout.razorpay.PayoutRazorpayConfig": "2.0.0",
+  "leyyo.payout.razorpay.PayoutRazorpayConfig.accountNumber": "2.0.0",
+  "leyyo.payout.razorpay.PayoutRazorpayConfig.baseUrl": "2.0.0",
+  "leyyo.payout.razorpay.PayoutRazorpayConfig.callTimeoutMs": "2.0.0",
+  "leyyo.payout.razorpay.PayoutRazorpayConfig.eager": "2.0.0",
+  "leyyo.payout.razorpay.PayoutRazorpayConfig.insecure": "2.0.0",
+  "leyyo.payout.razorpay.PayoutRazorpayConfig.keyId": "2.0.0",
+  "leyyo.payout.razorpay.PayoutRazorpayConfig.keySecret": "2.0.0",
+  "leyyo.payout.razorpay.PayoutRazorpayConfig.mode": "2.0.0",
+  "leyyo.payout.razorpay.PayoutRazorpayConfig.purpose": "2.0.0",
+  "leyyo.payout.razorpay.PayoutRazorpayConfig.shouldQueueIfLowBalance": "2.0.0",
+  "leyyo.payout.razorpay.PayoutRazorpayConfig.webhookSecret": "2.0.0"
+}

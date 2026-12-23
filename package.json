@@ -39,7 +39,10 @@
     "workspaces/iyzico",
     "workspaces/amazonpay",
     "workspaces/wechatpay",
-    "workspaces/http"
+    "workspaces/http",
+    "workspaces/payout",
+    "workspaces/payout-paypal",
+    "workspaces/payout-razorpay"
   ],
   "engines": {
     "node": ">=24"

@@ -400,6 +400,9 @@ const TRANSACTION_KINDS: Readonly<Record<string, PaymentStatus | undefined>> = {
   transaction_disbursed: 'succeeded',
 };
 
+/** An entry of `merchantAccounts` as the environment writes it: `EUR:velo_eur`. */
+const ACCOUNT_ENTRY = /^([^:]+):(.+)$/;
+
 /** The longest `orderId` of a transaction. */
 const MAX_ORDER_ID = 255;
 
@@ -434,6 +437,12 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
     'saved-methods',
   ];
 
+  /**
+   * The merchant accounts by currency, read once when the connection opens: the default pair
+   * (`currency`, `merchantAccountId` or the gateway's default account) and `merchantAccounts`.
+   */
+  private _accounts: ReadonlyMap<string, string | undefined> | undefined;
+
   /** The setup of a Braintree connection; `main` without a name. */
   static create(name?: string): PaymentBraintreeSetup {
     return new PaymentBraintreeSetup(
@@ -460,11 +469,13 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
   }
 
   /**
-   * Creates the client and asks Braintree for the currency of the merchant account
-   * (`merchantAccountId`, or the default one), so a wrong `currency` is refused before anything
-   * is charged: Braintree charges in the account's currency whatever the request says.
+   * Creates the client and asks Braintree for the currency of every merchant account of the
+   * connection (`merchantAccountId` or the default one, and each of `merchantAccounts`), so a
+   * wrong currency is refused before anything is charged: Braintree charges in the account's
+   * currency whatever the request says.
    * @throws {DeveloperError} `leyyo.payment.braintree.missing-keys`,
-   * `leyyo.payment.braintree.unknown-currency`, `leyyo.payment.braintree.unknown-merchant-account`,
+   * `leyyo.payment.braintree.unknown-currency`, `leyyo.payment.braintree.merchant-accounts`,
+   * `leyyo.payment.braintree.unknown-merchant-account`,
    * `leyyo.payment.braintree.currency-mismatch`.
    */
   protected async open(): Promise<HttpClient> {
@@ -506,7 +517,11 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
       // 0 leaves the time to the client's provider.
       ...(timeoutMs === 0 ? {} : { timeoutMs }),
     });
-    await this._checkCurrency(native);
+    const accounts = this._accountsOf();
+    for (const [accountCurrency, merchantAccountId] of accounts) {
+      await this._checkCurrency(native, accountCurrency, merchantAccountId);
+    }
+    this._accounts = accounts;
     return native;
   }
 
@@ -525,14 +540,14 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
    * and needs nothing else: it belongs to its customer already, so `customerId` is not sent
    * (`transaction.customerId` is documented for a single-use payment method only).
    * @throws {PaymentInvalidError} `payment-method` without one (Braintree has no hosted page),
-   * `currency` other than the merchant account's, `reference` above 255 characters.
+   * `currency` that has no merchant account (neither `currency` nor one of `merchantAccounts`),
+   * `reference` above 255 characters.
    */
   protected override async createPayment(
     native: HttpClient,
     wire: WireCreate,
     signal: AbortSignal,
   ): Promise<Payment> {
-    const { merchantAccountId } = this.resolved();
     if (wire.metadata !== undefined) {
       // Custom fields must be made in the Control Panel first; unknown ones fail the call.
       this.refuse('create', 'metadata');
@@ -543,11 +558,13 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
     if (wire.paymentMethod === undefined) {
       this.refuse('create', 'payment-method');
     }
+    const amount = this._amountFor(wire.amount, 'create');
+    const merchantAccountId = this._accountsOf().get(wire.amount.currency);
     const input = {
       apiRequestKey: wire.idempotencyKey,
       paymentMethodId: wire.paymentMethod,
       transaction: {
-        amount: this._amountFor(wire.amount, 'create'),
+        amount,
         orderId: wire.reference,
         ...(merchantAccountId === undefined ? {} : { merchantAccountId }),
       },
@@ -835,11 +852,18 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
   }
 
   /**
-   * Every payment of the connection is in the merchant account's currency (`currency`), so the
-   * base checks a capture's or a refund's amount against it without reading the transaction.
+   * With one merchant account every payment of the connection is in its currency (`currency`),
+   * so the base checks a capture's or a refund's amount against it without reading the
+   * transaction; with `merchantAccounts` the transaction is read for its currency.
    */
-  protected override paymentCurrencyOf(): Promise<string | undefined> {
-    return Promise.resolve(this.resolved().currency);
+  protected override paymentCurrencyOf(
+    native: HttpClient,
+    paymentId: string,
+    signal: AbortSignal,
+  ): Promise<string | undefined> {
+    return this._accountsOf().size > 1
+      ? super.paymentCurrencyOf(native, paymentId, signal)
+      : Promise.resolve(this.resolved().currency);
   }
 
   protected errorClassOf(e: unknown): PaymentErrorClass | undefined {
@@ -858,13 +882,62 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
   }
 
   /**
-   * The currency of the merchant account against `currency`: `merchantAccountId`, or the
-   * merchant's default account when it is missing.
+   * The merchant accounts of the connection by currency: the default pair first (its id is
+   * `undefined` for the gateway's default account), then `merchantAccounts`, given as an object or
+   * as the text of the environment (`USD:velo_usd,GBP:velo_gbp`).
+   * @throws {DeveloperError} `leyyo.payment.braintree.merchant-accounts` for an entry that is no
+   * `currency:id`, a currency that is no ISO 4217 code, an empty id, a currency given twice or the
+   * default currency with another account than `merchantAccountId`.
+   */
+  private _accountsOf(): ReadonlyMap<string, string | undefined> {
+    if (this._accounts !== undefined) {
+      return this._accounts;
+    }
+    const { currency, merchantAccountId, merchantAccounts } = this.resolved();
+    const accounts = new Map<string, string | undefined>([[currency, merchantAccountId]]);
+    const entries: (readonly [string, string])[] =
+      typeof merchantAccounts === 'string'
+        ? merchantAccounts
+            .split(',')
+            .map((e) => e.trim())
+            .filter((e) => e !== '')
+            .map((e) => {
+              const match = ACCOUNT_ENTRY.exec(e);
+              return [match?.[1]?.trim() ?? '', match?.[2]?.trim() ?? ''] as const;
+            })
+        : Object.entries(merchantAccounts ?? {});
+    for (const [entryCurrency, id] of entries) {
+      const isDefault = entryCurrency === currency;
+      const isAllowed = isDefault ? id === merchantAccountId : !accounts.has(entryCurrency);
+      if (!paymentCurrencyTool.isKnown(entryCurrency) || id === '' || !isAllowed) {
+        throw new DeveloperError(
+          'leyyo.payment.braintree.merchant-accounts',
+          'The merchant accounts of a Braintree connection are one account id per ISO 4217 currency',
+          {
+            connection: this.name,
+            driver: this.tech,
+            currency: entryCurrency,
+            hint: 'Each entry is a currency and the id of its merchant account; a currency is given once, and the default currency keeps the account of merchantAccountId.',
+            fix: 'Give PAYMENT_BRAINTREE_MERCHANT_ACCOUNTS as USD:velo_usd,GBP:velo_gbp (in code { USD: "velo_usd", GBP: "velo_gbp" }), without the currency of PAYMENT_BRAINTREE_CURRENCY.',
+          },
+        );
+      }
+      accounts.set(entryCurrency, id);
+    }
+    return accounts;
+  }
+
+  /**
+   * The currency of a merchant account against the `currency` it is configured for:
+   * `merchantAccountId`, or the merchant's default account when it is missing.
    * @throws {DeveloperError} `leyyo.payment.braintree.unknown-merchant-account`,
    * `leyyo.payment.braintree.currency-mismatch`.
    */
-  private async _checkCurrency(native: HttpClient): Promise<void> {
-    const { currency, merchantAccountId } = this.resolved();
+  private async _checkCurrency(
+    native: HttpClient,
+    currency: string,
+    merchantAccountId: string | undefined,
+  ): Promise<void> {
     const input =
       merchantAccountId === undefined
         ? undefined
@@ -908,7 +981,7 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
           currency,
           accountCurrency: actual,
           hint: 'Braintree charges in the currency of the merchant account whatever the request says; the same digits in another currency would be charged.',
-          fix: `Give PAYMENT_BRAINTREE_CURRENCY=${actual}, or PAYMENT_BRAINTREE_MERCHANT_ACCOUNT_ID of an account in ${currency}.`,
+          fix: `Give PAYMENT_BRAINTREE_CURRENCY=${actual}, or PAYMENT_BRAINTREE_MERCHANT_ACCOUNT_ID (for another currency, the entry of PAYMENT_BRAINTREE_MERCHANT_ACCOUNTS) of an account in ${currency}.`,
         },
       );
     }
@@ -1264,11 +1337,12 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
   }
 
   /**
-   * An amount as Braintree takes it: decimal text, in the merchant account's currency.
-   * @throws {PaymentInvalidError} `currency` for another currency.
+   * An amount as Braintree takes it: decimal text, in the currency of one of the connection's
+   * merchant accounts.
+   * @throws {PaymentInvalidError} `currency` for a currency without a merchant account.
    */
   private _amountFor(amount: WireAmount, op: PaymentOperation): string {
-    if (amount.currency !== this.resolved().currency) {
+    if (!this._accountsOf().has(amount.currency)) {
       this.refuse(op, 'currency');
     }
     return amount.decimal;

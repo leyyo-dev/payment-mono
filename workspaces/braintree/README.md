@@ -52,24 +52,25 @@ FetchProvider.create().client({ timeoutMs: 30_000 }).attach();
 PaymentBraintree.configure(PAYMENT_BRAINTREE_CONFIG); // `main`, PAYMENT_BRAINTREE_*
 ```
 
-| Option              | `PAYMENT_BRAINTREE_*` | Default                              | What it is                                                                                                   |
-| ------------------- | --------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
-| `publicKey`         | `PUBLIC_KEY`          | required                             | the public key of the API key pair, the user of Basic                                                        |
-| `privateKey`        | `PRIVATE_KEY`         | required                             | the private key of the pair                                                                                  |
-| `currency`          | `CURRENCY`            | required                             | the ISO 4217 currency of the merchant account                                                                |
-| `merchantAccountId` | `MERCHANT_ACCOUNT_ID` | the gateway's default                | the merchant account of the transactions                                                                     |
-| `apiVersion`        | `API_VERSION`         | `2019-01-01`                         | `Braintree-Version` of every request                                                                         |
-| `baseUrl`           | `BASE_URL`            | `https://payments.braintree-api.com` | the API; `https://payments.sandbox.braintree-api.com` for the sandbox                                        |
-| `insecure`          | `INSECURE_REASON`     | none                                 | `{ reason }`: the exception from the transport policy of `@leyyo/core` for an `http://` baseUrl off loopback |
-| `callTimeoutMs`     | `CALL_TIMEOUT_MS`     | 1 minute                             | one call; also the client's limit; `0` for none                                                              |
-| `eager`             | `EAGER`               | off                                  | open the connection at start, not on its first operation; `PAYMENT_EAGER` wins over it                       |
+| Option              | `PAYMENT_BRAINTREE_*` | Default                              | What it is                                                                                                       |
+| ------------------- | --------------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `publicKey`         | `PUBLIC_KEY`          | required                             | the public key of the API key pair, the user of Basic                                                            |
+| `privateKey`        | `PRIVATE_KEY`         | required                             | the private key of the pair                                                                                      |
+| `currency`          | `CURRENCY`            | required                             | the ISO 4217 currency of the merchant account                                                                    |
+| `merchantAccountId` | `MERCHANT_ACCOUNT_ID` | the gateway's default                | the merchant account of the transactions in `currency`                                                           |
+| `merchantAccounts`  | `MERCHANT_ACCOUNTS`   | none                                 | the merchant accounts of other currencies: `{ USD: 'velo_usd' }`, in the environment `USD:velo_usd,GBP:velo_gbp` |
+| `apiVersion`        | `API_VERSION`         | `2019-01-01`                         | `Braintree-Version` of every request                                                                             |
+| `baseUrl`           | `BASE_URL`            | `https://payments.braintree-api.com` | the API; `https://payments.sandbox.braintree-api.com` for the sandbox                                            |
+| `insecure`          | `INSECURE_REASON`     | none                                 | `{ reason }`: the exception from the transport policy of `@leyyo/core` for an `http://` baseUrl off loopback     |
+| `callTimeoutMs`     | `CALL_TIMEOUT_MS`     | 1 minute                             | one call; also the client's limit; `0` for none                                                                  |
+| `eager`             | `EAGER`               | off                                  | open the connection at start, not on its first operation; `PAYMENT_EAGER` wins over it                           |
 
 Since 2026-12-02 (common-1660) an `http://` `baseUrl` off loopback is refused when the connection is attached, or at start for a config (`leyyo.core.transport.refused`), not on its first call; `insecure: { reason }` (`PAYMENT_BRAINTREE_INSECURE_REASON`) or the trusted network of the deployment (`TRANSPORT_TRUSTED_HOSTS`) lets it through; loopback needs neither.
 
 All but `callTimeoutMs` are sealed; `privateKey` is `@Secret()`. A missing key stops the connect
 (`leyyo.payment.braintree.missing-keys`), as does a currency that is no ISO 4217 code
 (`leyyo.payment.braintree.unknown-currency`). `PAYMENT_BRAINTREE_SANDBOX_URL` is exported. The
-client sends no correlation id and no baggage. Opening makes one call, the merchant account's
+client sends no correlation id and no baggage. Opening makes one call per merchant account, its
 currency (below), under `callTimeoutMs`; `connectTimeoutMs` and `webhookToleranceMs` are not used.
 `verify` uses the same key pair; Braintree has no separate webhook secret.
 
@@ -105,15 +106,24 @@ Drop-in UI and Hosted Fields run in the browser and give the nonce that `create`
   (`PROCESSOR_DECLINED`, `GATEWAY_REJECTED`, `FAILED`, `SETTLEMENT_DECLINED`) is
   `PaymentDeclinedError`.
 - **The currency is the merchant account's**: Braintree charges in it whatever the request says,
-  so a request in another currency than `currency` is refused with `field: 'currency'` before the
-  call. When the connection opens, the driver asks Braintree for the currency of the merchant
-  account (`merchantAccountId`, or the default account; `viewer.merchant.merchantAccounts`) and
-  refuses a `currency` that differs with the developer error
-  `leyyo.payment.braintree.currency-mismatch` (`unknown-merchant-account` when the keys see no
-  such account), so a wrong setting never charges the same digits in the account's real currency
-  (payment-t326).
-  This is one call at connect; with `eager` it runs at start. A business with several currencies
-  attaches one connection per merchant account.
+  so a request in a currency no merchant account of the connection has is refused with
+  `field: 'currency'` before the call. When the connection opens, the driver asks Braintree for
+  the currency of each merchant account (`viewer.merchant.merchantAccounts`) and refuses a
+  currency that differs with the developer error `leyyo.payment.braintree.currency-mismatch`
+  (`unknown-merchant-account` when the keys see no such account), so a wrong setting never
+  charges the same digits in the account's real currency (payment-t326). This is one call per
+  account at connect; with `eager` it runs at start.
+- **Several currencies on one connection** (2026-12-23, payment-22, payment-t451 to
+  payment-t453): `currency` and `merchantAccountId` are the default pair; `merchantAccounts` adds
+  one merchant account per other currency, as an object (`{ USD: 'velo_usd', GBP: 'velo_gbp' }`)
+  or as the text of `PAYMENT_BRAINTREE_MERCHANT_ACCOUNTS` (`USD:velo_usd,GBP:velo_gbp`). A charge
+  goes to the account of its currency; a currency that is neither the default nor in the map is
+  refused before the call. Each account's currency is checked at connect like the default one's.
+  With a map, `capture` and `refund` with an amount check its currency against the transaction's
+  own (one read more) instead of the default currency. An entry that is no `CURRENCY:id`, an
+  unknown ISO 4217 code, a currency given twice or the default currency with another id stops the
+  connect (`leyyo.payment.braintree.merchant-accounts`). `saveMethod` verifies a card on the
+  default account.
 - **cancel** voids an authorized or submitted transaction; a settled one is not voided but
   refunded, which is `refund`'s (`reverseTransaction`, which picks either, is not used).
 - **refund**: `amount`, `orderId` (the refund's reference), `description` (the reason).
@@ -124,7 +134,7 @@ Drop-in UI and Hosted Fields run in the browser and give the nonce that `create`
   | What                                                              | `field`          |
   | ----------------------------------------------------------------- | ---------------- |
   | no `paymentMethod` (there is no hosted page to fall back on)      | `payment-method` |
-  | a currency other than the merchant account's                      | `currency`       |
+  | a currency without a merchant account on the connection           | `currency`       |
   | `metadata`: custom fields must be made in the Control Panel first | `metadata`       |
   | a reference above 255 characters                                  | `reference`      |
 

@@ -1,0 +1,29 @@
+{
+  "leyyo.payout.PayoutStatus": {
+    "pending": "Pending",
+    "succeeded": "Succeeded",
+    "failed": "Failed",
+    "canceled": "Canceled",
+    "returned": "Returned"
+  },
+  "leyyo.payout.PayoutRecipientKind": {
+    "email": "E-mail address",
+    "phone": "Phone number",
+    "account-id": "Account at the provider",
+    "bank-account": "Bank account",
+    "saved": "Saved recipient"
+  },
+  "leyyo.payout.error": {
+    "PayoutAuthenticationError": "Payout connection {{connection}} was refused its credentials ({{op}})",
+    "PayoutConflictError": "Payout connection {{connection}} met a conflicting request ({{op}})",
+    "PayoutInvalidError": "Payout request for {{connection}} is invalid ({{field}})",
+    "PayoutNotFoundError": "Payout connection {{connection}} has no such payout ({{op}})",
+    "PayoutOutcomeUnknownError": "The outcome of {{op}} on payout connection {{connection}} is not known",
+    "PayoutProviderError": "Payout connection {{connection}} failed ({{op}})",
+    "PayoutQuotaError": "Payout connection {{connection}} reached a limit of the provider ({{op}})",
+    "PayoutRejectedError": "Payout connection {{connection}} was refused the request by the provider ({{op}})",
+    "PayoutSignatureError": "Notification for {{connection}} could not be verified ({{op}})",
+    "PayoutTimeoutError": "Payout connection {{connection}} did not answer in time ({{op}})",
+    "PayoutUnavailableError": "Payout connection {{connection}} is unavailable ({{op}})"
+  }
+}

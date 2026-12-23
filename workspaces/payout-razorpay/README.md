@@ -1,0 +1,176 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+                                                                  ░██
+                                                                  ░██
+░████████  ░██████ ░██    ░██░█████████████  ░███████ ░████████░████████
+░██    ░██      ░██░██    ░██░██   ░██   ░██░██    ░██░██    ░██  ░██
+░██    ░██ ░███████░██    ░██░██   ░██   ░██░█████████░██    ░██  ░██
+░███   ░██░██   ░██░██   ░███░██   ░██   ░██░██       ░██    ░██  ░██
+░██░█████  ░█████░██░█████░██░██   ░██   ░██ ░███████ ░██    ░██   ░████
+░██                       ░██
+░██                 ░███████
+
+                                                    ░██
+                                                    ░██
+░████████  ░██████ ░██    ░██ ░███████ ░██    ░██░████████
+░██    ░██      ░██░██    ░██░██    ░██░██    ░██   ░██
+░██    ░██ ░███████░██    ░██░██    ░██░██    ░██   ░██
+░███   ░██░██   ░██░██   ░███░██    ░██░██   ░███   ░██
+░██░█████  ░█████░██░█████░██ ░███████  ░█████░██    ░████
+░██                       ░██
+░██                 ░███████
+
+░██░████░██████  ░█████████░███████ ░██░████░████████  ░██████ ░██    ░██
+░███         ░██      ░███░██    ░██░███    ░██    ░██      ░██░██    ░██
+░██     ░███████    ░███  ░██    ░██░██     ░██    ░██ ░███████░██    ░██
+░██    ░██   ░██  ░███    ░██    ░██░██     ░███   ░██░██   ░██░██   ░███
+░██     ░█████░██░█████████░███████ ░██     ░██░█████  ░█████░██░█████░██
+                                            ░██                       ░██
+                                            ░██                 ░███████
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
+🟩 leyyo
+🟩 payment
+🟩 payout
+🟩 razorpay
+🟩 http
+🟩 experimental
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
+Stability: experimental, no stability promise yet.
+
+# @leyyo/payment-payout-razorpay
+
+The [RazorpayX](https://razorpay.com/docs/api/x/payouts/) driver of the Leyyo payouts: its Payouts
+API through `HttpClient` of `@leyyo/http`, without Razorpay's SDK, and its signed webhooks. It
+extends `PayoutBase` of `@leyyo/payment-payout`, so it has the same operations, setup, health
+check, metrics and errors as every payout driver. The application attaches an http-client provider
+(`@leyyo/http-fetch`, `@leyyo/http-axios`).
+
+```ts
+import { FetchProvider } from '@leyyo/http-fetch';
+import { PAYOUT_RAZORPAY_CONFIG, PayoutRazorpay } from '@leyyo/payment-payout-razorpay';
+
+FetchProvider.create().client({ timeoutMs: 30_000 }).attach();
+const payout = PayoutRazorpay.configure(PAYOUT_RAZORPAY_CONFIG).attach(); // `main`, PAYOUT_RAZORPAY_*
+
+const made = await payout.create({
+  amount: { value: 1000000, currency: 'INR' }, // paise
+  recipient: {
+    kind: 'bank-account',
+    name: 'Asha Rao',
+    accountNumber: '1121431121541121',
+    bankCode: 'HDFC0000053', // the IFSC
+  },
+  reference: 'W-1001',
+  idempotencyKey: 'w-1001',
+}); // { id: 'pout_...', status: 'pending', providerStatus: 'processing', ... }
+```
+
+| Option                    | `PAYOUT_RAZORPAY_*`           | Default                    | What it is                                                                                                   |
+| ------------------------- | ----------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `keyId`                   | `KEY_ID`                      | required                   | the Key ID (`rzp_test_...`, `rzp_live_...`)                                                                  |
+| `keySecret`               | `KEY_SECRET`                  | required                   | the Key Secret                                                                                               |
+| `accountNumber`           | `ACCOUNT_NUMBER`              | required                   | the RazorpayX account the payouts are paid from (never the recipient's)                                      |
+| `webhookSecret`           | `WEBHOOK_SECRET`              | none                       | the secret of the webhook set in the Dashboard                                                               |
+| `mode`                    | `MODE`                        | `IMPS`                     | how the money is sent: `IMPS`, `NEFT`, `RTGS`; `UPI` for a saved fund account of a VPA                       |
+| `purpose`                 | `PURPOSE`                     | `payout`                   | `refund`, `cashback`, `payout`, `salary`, `utility bill`, `vendor bill`, or one made in the Dashboard        |
+| `shouldQueueIfLowBalance` | `SHOULD_QUEUE_IF_LOW_BALANCE` | RazorpayX's (off)          | a payout the balance does not cover waits (`queued`) rather than fails                                       |
+| `baseUrl`                 | `BASE_URL`                    | `https://api.razorpay.com` | the address of the API (a proxy, a test)                                                                     |
+| `insecure`                | `INSECURE_REASON`             | none                       | `{ reason }`: the exception from the transport policy of `@leyyo/core` for an `http://` baseUrl off loopback |
+| `callTimeoutMs`           | `CALL_TIMEOUT_MS`             | 1 minute                   | one call; also the client's limit; `0` for none                                                              |
+| `eager`                   | `EAGER`                       | off                        | open the connection at start, not on its first operation; `PAYOUT_EAGER` wins over it                        |
+
+All but `callTimeoutMs` and `eager` are sealed; the two secrets are `@Secret()`. A Key ID that does
+not start with `rzp_` or an empty secret stops the connect (`leyyo.payout.razorpay.missing-key`),
+as does an empty account number (`leyyo.payout.razorpay.missing-account`); `verify` without
+`webhookSecret` is `leyyo.payout.razorpay.missing-webhook-secret`. Opening makes no call. The
+client sends no correlation id and no baggage. The mode and the purpose are the connection's: a
+business that pays by IMPS and by NEFT attaches two connections.
+
+## Operations
+
+| Operation | RazorpayX                                      |
+| --------- | ---------------------------------------------- |
+| `create`  | `POST /v1/payouts` with `X-Payout-Idempotency` |
+| `get`     | `GET /v1/payouts/:id`                          |
+| `verify`  | `X-Razorpay-Signature`                         |
+
+- **Recipients**: `saved` is a fund account made before (`fund_account_id`, `fa_...`), of a bank
+  account, a VPA or a card. `bank-account` uses the composite form: `fund_account` with
+  `account_type: 'bank_account'`, `bank_account` (`name`, `ifsc` from `bankCode`,
+  `account_number`) and a `contact` of the holder's name, so RazorpayX makes the contact and the
+  fund account in the same call. `email`, `phone` and `account-id` are refused before the call.
+  The composite form of a VPA or a card is not built; save the fund account and pay it as `saved`.
+- **Sent**: `account_number` (the option), `amount` in paise, `currency` `INR`, `mode`, `purpose`,
+  `queue_if_low_balance`, `reference_id` (the reference), `narration` (the note).
+- **Idempotency**: `X-Payout-Idempotency` is required by RazorpayX and is the idempotency key; a
+  call again with the key answers the first payout, the key with another body is refused. After a
+  `PayoutOutcomeUnknownError` or a timeout, repeat `create` with the key of the error.
+- **Refused before the call** (`PayoutInvalidError` with the `field`):
+
+  | What                                                                    | `field`     |
+  | ----------------------------------------------------------------------- | ----------- |
+  | a currency other than INR                                               | `currency`  |
+  | less than 100 paise                                                     | `amount`    |
+  | a note over 30 characters or with more than letters, digits and spaces  | `note`      |
+  | a holder's name outside 4 to 50 characters; a bank code that is no IFSC | `recipient` |
+  | a kind other than `saved` and `bank-account`                            | `recipient` |
+
+- No retries.
+
+## Statuses
+
+| Payout `status`                                | `PayoutStatus` |
+| ---------------------------------------------- | -------------- |
+| `queued`, `pending`, `scheduled`, `processing` | `pending`      |
+| `processed`                                    | `succeeded`    |
+| `reversed`                                     | `returned`     |
+| `cancelled`                                    | `canceled`     |
+| `rejected`, `failed`                           | `failed`       |
+
+`queued` waits for balance, `pending` for an approval in the Dashboard. `failure` is
+`status_details.reason` of a payout that is `failed`, `returned` or `canceled`. `fee` is `fees`
+(with the tax) once RazorpayX charged one. A status the driver does not know is `pending`, with
+RazorpayX's own in `providerStatus`.
+
+## Webhooks
+
+Add a webhook in the RazorpayX Dashboard with a secret and the events `payout.processed`,
+`payout.reversed`, `payout.failed`, `payout.rejected`, `payout.queued`, `payout.pending`,
+`payout.initiated` and `payout.updated`; give the secret as `webhookSecret`. Hand the raw body and
+the headers to `verify`. `X-Razorpay-Signature` is the hex HMAC-SHA256 of the raw body with the
+secret, compared in constant time; `x-razorpay-event-id` becomes the event's `id` (RazorpayX may
+deliver an event twice). Razorpay signs no timestamp, so a replayed notification verifies; read the
+payout with `get` before acting on one. An event has the payout of its `payload`: `payoutId`,
+`status`, `amount`, `reference`, `failure`. An event without a payout (`payout.downtime.started`)
+keeps its `id`, `type` and time only.
+
+## Errors
+
+| RazorpayX                                                                        | Error                       |
+| -------------------------------------------------------------------------------- | --------------------------- |
+| `error.description` "... does not exist" / "not found"                           | `PayoutNotFoundError`       |
+| 401                                                                              | `PayoutAuthenticationError` |
+| 409                                                                              | `PayoutConflictError`       |
+| 429                                                                              | `PayoutQuotaError`          |
+| another 4xx (`BAD_REQUEST_ERROR`: the balance, the fund account, the key reused) | `PayoutRejectedError`       |
+| 502, 503 of a read; RazorpayX not reached                                        | `PayoutUnavailableError`    |
+| a `create` answered 500, 502 or 503; the connection broke after it was sent      | `PayoutOutcomeUnknownError` |
+| 408, 504; the client's or the call's time limit                                  | `PayoutTimeoutError`        |
+| another 5xx (500 of a read); an answer without an id or a status                 | `PayoutProviderError`       |
+
+`reason` is `error.code`.
+
+Relied on: [create a payout, composite payouts, fetch a payout](https://razorpay.com/docs/api/x/payouts/),
+[payout idempotency](https://razorpay.com/docs/api/x/payout-idempotency/), [payout states](https://razorpay.com/docs/x/payouts/states-life-cycle/)
+and [RazorpayX webhooks](https://razorpay.com/docs/webhooks/payloads/x/payouts/), read on
+2026-12-23. Tested against a fake HTTP server only (payment-t467 to payment-t470); not run against
+RazorpayX's test mode.

@@ -1,0 +1,11 @@
+{
+  "leyyo.payout.paypal.PayoutPaypalConfig": "2.0.0",
+  "leyyo.payout.paypal.PayoutPaypalConfig.baseUrl": "2.0.0",
+  "leyyo.payout.paypal.PayoutPaypalConfig.callTimeoutMs": "2.0.0",
+  "leyyo.payout.paypal.PayoutPaypalConfig.clientId": "2.0.0",
+  "leyyo.payout.paypal.PayoutPaypalConfig.clientSecret": "2.0.0",
+  "leyyo.payout.paypal.PayoutPaypalConfig.eager": "2.0.0",
+  "leyyo.payout.paypal.PayoutPaypalConfig.emailSubject": "2.0.0",
+  "leyyo.payout.paypal.PayoutPaypalConfig.insecure": "2.0.0",
+  "leyyo.payout.paypal.PayoutPaypalConfig.webhookId": "2.0.0"
+}

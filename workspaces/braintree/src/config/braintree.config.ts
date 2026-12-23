@@ -27,6 +27,14 @@ export interface PaymentBraintreeOptions extends PaymentOptions {
   readonly currency: string;
   /** The merchant account of the transactions; the gateway's default when missing. */
   readonly merchantAccountId?: string | undefined;
+  /**
+   * The merchant accounts of the other currencies, by their ISO 4217 code:
+   * `{ USD: 'velo_usd', GBP: 'velo_gbp' }`, or the same as the text of the environment
+   * (`USD:velo_usd,GBP:velo_gbp`). A payment in one of them is charged on its account; `currency`
+   * and `merchantAccountId` stay the default pair, and a currency outside both is refused. Each
+   * account's currency is checked when the connection opens.
+   */
+  readonly merchantAccounts?: Readonly<Record<string, string>> | string | undefined;
   /** `Braintree-Version` of every request (`YYYY-MM-DD`); `2019-01-01` when missing. */
   readonly apiVersion?: string | undefined;
   /**
@@ -59,6 +67,13 @@ export class PaymentBraintreeConfig implements PaymentBraintreeOptions {
   @Field('leyyo.core.PlainText | undefined')
   @Sealed()
   merchantAccountId: string | undefined;
+  /**
+   * `PAYMENT_BRAINTREE_MERCHANT_ACCOUNTS`: the merchant accounts of the other currencies,
+   * `USD:velo_usd,GBP:velo_gbp`.
+   */
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  merchantAccounts: string | undefined;
   /** `PAYMENT_BRAINTREE_API_VERSION`: `Braintree-Version`; `2019-01-01` when missing. */
   @Field('leyyo.core.PlainText | undefined')
   @Sealed()

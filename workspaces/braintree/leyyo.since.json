@@ -7,6 +7,7 @@
   "leyyo.payment.braintree.PaymentBraintreeConfig.eager": "2.0.0",
   "leyyo.payment.braintree.PaymentBraintreeConfig.insecure": "2.0.0",
   "leyyo.payment.braintree.PaymentBraintreeConfig.merchantAccountId": "2.0.0",
+  "leyyo.payment.braintree.PaymentBraintreeConfig.merchantAccounts": "2.0.0",
   "leyyo.payment.braintree.PaymentBraintreeConfig.privateKey": "2.0.0",
   "leyyo.payment.braintree.PaymentBraintreeConfig.publicKey": "2.0.0"
 }

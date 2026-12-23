@@ -293,6 +293,94 @@ describe('merchant account', () => {
       .attach();
     await usdAccount.connect();
   });
+
+  test('[payment-t451] merchantAccounts: each currency is charged on its account, another currency is refused before the call', async () => {
+    const before = api.requests().length;
+    const payment = await connected({ merchantAccounts: { USD: 'velo_usd' } });
+    // One question per account at connect: the default one, then the account of USD.
+    testMatch.same(
+      since(before).map((r) => callOf(r)),
+      [
+        { operation: 'Account', variables: {} },
+        { operation: 'Account', variables: { input: { merchantAccountId: { is: 'velo_usd' } } } },
+      ],
+    );
+    const usd = { value: 2000, currency: 'USD' };
+    await payment.create({ ...ORDER, amount: usd, paymentMethod: 'nonce', idempotencyKey: 'k1' });
+    await payment.create({ ...ORDER, paymentMethod: 'nonce', idempotencyKey: 'k2' });
+    const charges = since(before)
+      .slice(2)
+      .map((r) => callOf(r).variables['input'] as { transaction: unknown });
+    testMatch.same(
+      charges.map((c) => c.transaction),
+      [
+        { amount: '20.00', orderId: 'R-1001', merchantAccountId: 'velo_usd' },
+        // The default pair without an id: the gateway's default account.
+        { amount: '10.50', orderId: 'R-1001' },
+      ],
+    );
+    const calls = api.requests().length;
+    const e = await testTool.rejectionOf(
+      payment.create({ ...ORDER, amount: { value: 900, currency: 'GBP' }, paymentMethod: 'n' }),
+    );
+    assert.ok(e instanceof PaymentInvalidError, String(e));
+    testMatch.like(e.params, { field: 'currency', op: 'create' });
+    assert.equal(api.requests().length, calls);
+  });
+
+  test('[payment-t452] merchantAccounts as the text of the environment; a wrong entry or account stops the connect', async () => {
+    const before = api.requests().length;
+    const payment = await connected({
+      merchantAccountId: 'velo_eur',
+      merchantAccounts: ' USD:velo_usd , EUR:velo_eur ',
+    });
+    await payment.create({
+      ...ORDER,
+      amount: { value: 2000, currency: 'USD' },
+      paymentMethod: 'nonce',
+    });
+    testMatch.like(since(before).map(callOf).at(-1)?.variables, {
+      input: { transaction: { amount: '20.00', merchantAccountId: 'velo_usd' } },
+    });
+    const cases: [string, PaymentBraintreeOptions['merchantAccounts'], string][] = [
+      ['no-id', 'USD', 'merchant-accounts'],
+      ['empty-id', { USD: '' }, 'merchant-accounts'],
+      ['no-code', { usd: 'velo_usd' }, 'merchant-accounts'],
+      ['twice', 'USD:velo_usd,USD:velo_other', 'merchant-accounts'],
+      // The default currency keeps the account of merchantAccountId (here the default account).
+      ['default', { EUR: 'velo_other' }, 'merchant-accounts'],
+      ['mismatch', { GBP: 'velo_usd' }, 'currency-mismatch'],
+      ['unknown', { USD: 'velo_try' }, 'unknown-merchant-account'],
+    ];
+    for (const [name, merchantAccounts, code] of cases) {
+      const wrong = PaymentBraintree.named(name)
+        .configure({ ...KEYS, baseUrl: api.url(), merchantAccounts })
+        .attach();
+      assert.equal(
+        await testTool.rejectionCodeOf(wrong.connect()),
+        `leyyo.payment.braintree.${code}`,
+        name,
+      );
+    }
+    // Nothing was charged by the refused connections.
+    assert.equal(since(before).filter((r) => callOf(r).operation !== 'Account').length, 1);
+  });
+
+  test("[payment-t453] with merchantAccounts a refund's currency is checked against the transaction's", async () => {
+    const payment = await connected({ merchantAccounts: { USD: 'velo_usd' } });
+    const before = api.requests().length;
+    // The transaction of the fake is in EUR: the base reads it, since a payment may be in either.
+    const other = await testTool.rejectionOf(
+      payment.refund({ paymentId: TRANSACTION_ID, amount: { value: 100, currency: 'USD' } }),
+    );
+    assert.ok(other instanceof PaymentCurrencyMismatchError, String(other));
+    testMatch.like(other.params, { currency: 'USD', paymentCurrency: 'EUR' });
+    await payment.refund({ paymentId: TRANSACTION_ID, amount: { value: 100, currency: 'EUR' } });
+    testMatch.same(
+      since(before).map((r) => callOf(r).operation),
+      ['Read', 'Read', 'Refund'],
+    );
+  });
 });
 
 describe('notifications', () => {

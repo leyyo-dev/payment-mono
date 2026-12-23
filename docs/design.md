@@ -8,25 +8,28 @@ with a health check, metrics and mapped errors. Decided 2026-11-21.
 
 ## Packages
 
-| Folder                   | Package                      | Class                | Library                                        | State |
-| ------------------------ | ---------------------------- | -------------------- | ---------------------------------------------- | ----- |
-| `workspaces/base`        | `@leyyo/payment`             | `PaymentBase`        | none                                           | built |
-| `workspaces/stripe`      | `@leyyo/payment-stripe`      | `PaymentStripe`      | `HttpClient` (no SDK)                          | built |
-| `workspaces/adyen`       | `@leyyo/payment-adyen`       | `PaymentAdyen`       | `HttpClient` (no SDK)                          | built |
-| `workspaces/paypal`      | `@leyyo/payment-paypal`      | `PaymentPaypal`      | `HttpClient`, `oidcClientCredentials` (no SDK) | built |
-| `workspaces/checkoutcom` | `@leyyo/payment-checkoutcom` | `PaymentCheckoutcom` | `HttpClient` (no SDK)                          | built |
-| `workspaces/mollie`      | `@leyyo/payment-mollie`      | `PaymentMollie`      | `HttpClient` (no SDK)                          | built |
-| `workspaces/square`      | `@leyyo/payment-square`      | `PaymentSquare`      | `HttpClient` (no SDK)                          | built |
-| `workspaces/braintree`   | `@leyyo/payment-braintree`   | `PaymentBraintree`   | `HttpClient` over its GraphQL API (no SDK)     | built |
-| `workspaces/razorpay`    | `@leyyo/payment-razorpay`    | `PaymentRazorpay`    | `HttpClient` (no SDK)                          | built |
-| `workspaces/mercadopago` | `@leyyo/payment-mercadopago` | `PaymentMercadopago` | `HttpClient` (no SDK)                          | built |
-| `workspaces/paytr`       | `@leyyo/payment-paytr`       | `PaymentPaytr`       | `HttpClient`                                   | built |
-| `workspaces/craftgate`   | `@leyyo/payment-craftgate`   | `PaymentCraftgate`   | `HttpClient` (no SDK)                          | built |
-| `workspaces/paddle`      | `@leyyo/payment-paddle`      | `PaymentPaddle`      | `HttpClient` (no SDK)                          | built |
-| `workspaces/iyzico`      | `@leyyo/payment-iyzico`      | `PaymentIyzico`      | `HttpClient` and its signer (no SDK)           | built |
-| `workspaces/amazonpay`   | `@leyyo/payment-amazonpay`   | `PaymentAmazonpay`   | `HttpClient` and its signer (no SDK)           | built |
-| `workspaces/wechatpay`   | `@leyyo/payment-wechatpay`   | `PaymentWechatpay`   | `HttpClient` and its signer (no SDK)           | built |
-| `workspaces/http`        | `@leyyo/payment-http`        | `@PaymentWebhook`    | `@leyyo/server` (`HttpRequest.rawBody`)        | built |
+| Folder                       | Package                          | Class                | Library                                        | State |
+| ---------------------------- | -------------------------------- | -------------------- | ---------------------------------------------- | ----- |
+| `workspaces/base`            | `@leyyo/payment`                 | `PaymentBase`        | none                                           | built |
+| `workspaces/stripe`          | `@leyyo/payment-stripe`          | `PaymentStripe`      | `HttpClient` (no SDK)                          | built |
+| `workspaces/adyen`           | `@leyyo/payment-adyen`           | `PaymentAdyen`       | `HttpClient` (no SDK)                          | built |
+| `workspaces/paypal`          | `@leyyo/payment-paypal`          | `PaymentPaypal`      | `HttpClient`, `oidcClientCredentials` (no SDK) | built |
+| `workspaces/checkoutcom`     | `@leyyo/payment-checkoutcom`     | `PaymentCheckoutcom` | `HttpClient` (no SDK)                          | built |
+| `workspaces/mollie`          | `@leyyo/payment-mollie`          | `PaymentMollie`      | `HttpClient` (no SDK)                          | built |
+| `workspaces/square`          | `@leyyo/payment-square`          | `PaymentSquare`      | `HttpClient` (no SDK)                          | built |
+| `workspaces/braintree`       | `@leyyo/payment-braintree`       | `PaymentBraintree`   | `HttpClient` over its GraphQL API (no SDK)     | built |
+| `workspaces/razorpay`        | `@leyyo/payment-razorpay`        | `PaymentRazorpay`    | `HttpClient` (no SDK)                          | built |
+| `workspaces/mercadopago`     | `@leyyo/payment-mercadopago`     | `PaymentMercadopago` | `HttpClient` (no SDK)                          | built |
+| `workspaces/paytr`           | `@leyyo/payment-paytr`           | `PaymentPaytr`       | `HttpClient`                                   | built |
+| `workspaces/craftgate`       | `@leyyo/payment-craftgate`       | `PaymentCraftgate`   | `HttpClient` (no SDK)                          | built |
+| `workspaces/paddle`          | `@leyyo/payment-paddle`          | `PaymentPaddle`      | `HttpClient` (no SDK)                          | built |
+| `workspaces/iyzico`          | `@leyyo/payment-iyzico`          | `PaymentIyzico`      | `HttpClient` and its signer (no SDK)           | built |
+| `workspaces/amazonpay`       | `@leyyo/payment-amazonpay`       | `PaymentAmazonpay`   | `HttpClient` and its signer (no SDK)           | built |
+| `workspaces/wechatpay`       | `@leyyo/payment-wechatpay`       | `PaymentWechatpay`   | `HttpClient` and its signer (no SDK)           | built |
+| `workspaces/http`            | `@leyyo/payment-http`            | `@PaymentWebhook`    | `@leyyo/server` (`HttpRequest.rawBody`)        | built |
+| `workspaces/payout`          | `@leyyo/payment-payout`          | `PayoutBase`         | none                                           | built |
+| `workspaces/payout-paypal`   | `@leyyo/payment-payout-paypal`   | `PayoutPaypal`       | `HttpClient`, `oidcClientCredentials` (no SDK) | built |
+| `workspaces/payout-razorpay` | `@leyyo/payment-payout-razorpay` | `PayoutRazorpay`     | `HttpClient` (no SDK)                          | built |
 
 Alipay+ and the Turkish banks' virtual POS have no package; why is in the decisions below and in
 `docs/todo.md` of leyyo/common-mono.
@@ -180,8 +183,8 @@ Alipay+ and the Turkish banks' virtual POS have no package; why is in the decisi
     pays, tax included. Paddle's subscriptions are with the other billing work (decision 15).
 15. **Later phases** (2026-11-21): subscriptions and billing (Stripe Billing, Paddle Billing,
     Mollie subscriptions, Chargebee, Recurly, Zuora, Maxio, Lago, Orb, Polar: the scope of Laravel
-    Cashier), payouts, marketplaces and split payments are `docs/todo.md` of leyyo/common-mono
-    items, not half-built here. Disputes and saved cards and customers were built on 2026-12-19
+    Cashier), marketplaces and split payments are `docs/todo.md` of leyyo/common-mono
+    items, not half-built here. Payouts to third parties were built on 2026-12-23 (decision 23). Disputes and saved cards and customers were built on 2026-12-19
     (decisions 21 and 22).
 16. **The provider's reference rules win** (2026-11-21): the base takes references of 1 to 64
     characters; a driver refuses what its provider cannot keep (`reference`): PayTR's
@@ -195,6 +198,36 @@ Alipay+ and the Turkish banks' virtual POS have no package; why is in the decisi
     (`amount`), since it cannot read a payment; its refund without an amount is a reversal since
     2026-12-19 (decision 20). Captures and voids that the provider
     answers without the payment (Checkout.com's `202`, Mollie) are followed by a read.
+18. **Payouts to third parties are an area of their own** (2026-12-23, payment-13):
+    - Scope: money sent from the business's balance at a provider to somebody else (PayPal
+      Payouts, RazorpayX). Settling the own balance to the own bank account (Stripe payouts) is
+      out: it is treasury, not a payment to a recipient.
+    - A payout is not a payment: no customer pays, there is no checkout, capture or refund, and
+      the recipient is the part that differs per provider. So it is not a feature of
+      `PaymentBase` but its own base, `PayoutBase` (`@leyyo/payment-payout`), with its own pool
+      (`payouts`), host and data source area `payout` (`leyyo.payout.*`, `PAYOUT_*`,
+      `payout_operations_total`), and one workspace per driver (`payout-paypal`,
+      `payout-razorpay`). It reuses the amounts, the currency tool and the notification shape of
+      `@leyyo/payment`, its peer.
+    - Three operations, all of every driver, so there is no feature list: `create`, `get`,
+      `verify`. No cancel: PayPal cancels only an unclaimed item and RazorpayX only a queued one;
+      `native` covers it.
+    - The recipient is `{ kind, ... }` with the kinds `email`, `phone`, `account-id`,
+      `bank-account` and `saved`; a driver lists the kinds its provider pays
+      (`recipientKinds`) and the base refuses the others before the call. Errors never carry the
+      recipient.
+    - One payout per call. PayPal's API is batches; the driver sends a batch of one item and the
+      payout's id is the batch's, so `create`, `get` and the events name the same id.
+    - Paying once: the idempotency key is required on the wire (4 to 36 of `A-Z a-z 0-9 _ -`,
+      what RazorpayX takes; generated when missing), every error of `create` carries it, and a
+      `create` the provider failed on (5xx, a broken connection, a timeout) is
+      `PayoutOutcomeUnknownError` or `PayoutTimeoutError`, never retried by the driver.
+    - Five statuses: `pending`, `succeeded`, `failed`, `canceled`, `returned` (the money came
+      back after it left: PayPal's `RETURNED`, `REFUNDED`, `REVERSED`, RazorpayX's `reversed`).
+      Waiting states of a provider (`UNCLAIMED`, `ONHOLD`, `queued`) are `pending`, with the
+      provider's word in `providerStatus`.
+    - No shared driver suite yet (two drivers); `PayoutMemory` runs the data source contract of
+      `@leyyo/test`.
 
 ## Drivers
 
@@ -235,7 +268,8 @@ webhook setup, its errors, the documents it relied on and its live test. In shor
   notification URL and the body (Square's own example in a test).
 - **Braintree**: the GraphQL API (`chargePaymentMethod`, `authorizePaymentMethod`,
   `captureTransaction`, `voidTransaction`, `refundTransaction`, `node`); a required `currency`
-  option, the merchant account's, since Braintree charges in it whatever the request says; no
+  option, the merchant account's, since Braintree charges in it whatever the request says
+  (`merchantAccounts` adds one account per other currency since 2026-12-23, payment-22); no
   `checkout` (Drop-in is in the browser); `verify` of `bt_signature` / `bt_payload` (HMAC-SHA1
   keyed with the SHA-1 of the private key, the XML read by a scan of its tags; since 2026-12-18).
 - **Razorpay**: Payment Links for `checkout` (Orders need its `checkout.js`), payments, captures
