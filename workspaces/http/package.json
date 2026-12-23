@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/payment-http",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "description": "@PaymentWebhook: a route of @leyyo/server that takes the verified notifications of a payment connection, with the answer its provider requires",
   "keywords": [
     "leyyo",
@@ -57,12 +57,12 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.185",
+    "@leyyo/core": "^2.0.277",
     "@leyyo/payment": "^0.1.39",
     "@leyyo/server": "^2.0.93"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.185",
+    "@leyyo/core": "^2.0.277",
     "@leyyo/payment": "*",
     "@leyyo/payment-paytr": "*",
     "@leyyo/server": "^2.0.93",

@@ -63,6 +63,8 @@ const def = defineInterceptor<WebhookConnection>({
  * When the provider requires an answer of its own (PayTR's plain `OK`), it is sent after the
  * handler ran, whatever the handler gave; the route declares `@Output('string')` for it. It is the
  * route's security (tags `security` and `secures-itself`); on an application that secures every
- * route, put `@Public()` next to it.
+ * route, put `@Public()` of `@leyyo/security` (2.0.49 or later) next to it, which drops that
+ * `@Authenticate` and never this check. Put on a controller, it stays under a method's
+ * `@Public()` too (`@leyyo/core` 2.0.277 or later).
  */
 export const PaymentWebhook = def.factory((connection?: string) => def.decorate(connection));

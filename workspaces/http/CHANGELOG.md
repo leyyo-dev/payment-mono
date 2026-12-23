@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.12 (2026-12-24)
+
+a self-securing rule on a controller stays under a method's @Public (core 2.0.277)
+
 ## 0.1.11 (2026-12-19)
 
 payment: floors of the new exports
