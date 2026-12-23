@@ -344,6 +344,17 @@ connection opens at bootstrap instead, and a required one that fails stops the s
 | `PAYMENT_<DRIVER>_EAGER=true`   | the connection (`PAYMENT_STRIPE_EU_EAGER`)  |
 | `PAYMENT_EAGER=true` or `false` | every payment connection; wins over the two |
 
+A connection may be attached later than that: inside a bootstrap or a ready hook of the application
+(a driver chosen by the config, loaded with `await import(...)`), or while the application runs.
+`PaymentHost` takes it in as it is attached, nothing to declare: its first operation opens it, it
+has its health check and closes at shutdown. During the start its config is checked and an eager one
+opened before the application runs, so a wrong key or an unreachable server still stops the start
+(the `ready` or `verify` hook `PaymentHost.connectLate`); while the application runs such a failure
+is logged as an error and the operation fails (payment-t489 … payment-t491). `@OnBootstrap({ before:
+[PaymentHost] })` is not needed for it (it works too). The module of `@leyyo/payment` (or a driver)
+must be imported before `lifecycle.start()`, as for every class with hooks: a host first loaded by
+an `import()` inside a hook never joins the start.
+
 `PaymentMemory` of `@leyyo/payment/testing` is eager by default: it loads nothing and opens
 nothing real, so a test reads its `native` right after the start. `.configure({ eager: false })`
 leaves it for its first operation, and `PAYMENT_EAGER=false` still wins over both. A driver sets

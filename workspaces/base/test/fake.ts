@@ -43,6 +43,8 @@ export class FakeSetup extends PaymentSetup<FakePayment, PaymentOptions> {}
  */
 export class FakePayment extends PaymentBase<FakeClient> {
   readonly features: readonly PaymentFeature[] = ['create', 'checkout', 'cancel'];
+  /** When set, `open` fails with it. */
+  failOpen: Error | undefined;
 
   static create(name?: string): FakeSetup {
     return new FakeSetup(
@@ -61,6 +63,9 @@ export class FakePayment extends PaymentBase<FakeClient> {
   }
 
   protected open(): Promise<FakeClient> {
+    if (this.failOpen !== undefined) {
+      return Promise.reject(this.failOpen);
+    }
     return Promise.resolve({ wires: [], signals: [], pings: 0, isClosed: false });
   }
 
