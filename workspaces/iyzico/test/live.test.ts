@@ -27,7 +27,7 @@ afterAll(() => {
 describe.skipIf(!isSet)('live', () => {
   vitestKit.useRealRun({
     package: '@leyyo/payment-iyzico',
-    target: 'iyzico Payment API',
+    target: 'iyzico Payment API (sandbox)',
     kind: 'account',
   });
   test('[payment-t159] opens a checkout form in the sandbox and reads it', async () => {

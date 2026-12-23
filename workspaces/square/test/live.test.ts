@@ -23,7 +23,7 @@ afterAll(() => {
 describe.skipIf(!isSet)('live', () => {
   vitestKit.useRealRun({
     package: '@leyyo/payment-square',
-    target: 'Square API 2026-11-18',
+    target: 'Square API 2026-11-18 (sandbox)',
     kind: 'account',
   });
   test('[payment-t231] pays with the sandbox nonce, refunds a part and opens a payment link', async () => {

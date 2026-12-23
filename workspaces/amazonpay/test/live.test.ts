@@ -27,7 +27,7 @@ afterAll(() => {
 describe.skipIf(!isSet)('live', () => {
   vitestKit.useRealRun({
     package: '@leyyo/payment-amazonpay',
-    target: 'Amazon Pay API v2',
+    target: 'Amazon Pay API v2 (sandbox)',
     kind: 'account',
   });
   test('[payment-t71] a signed call to the sandbox', async () => {

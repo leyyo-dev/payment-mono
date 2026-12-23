@@ -26,7 +26,7 @@ afterAll(() => {
 describe.skipIf(!isSet)('live', () => {
   vitestKit.useRealRun({
     package: '@leyyo/payment-paytr',
-    target: 'PayTR iFrame API',
+    target: 'PayTR iFrame API (test mode)',
     kind: 'account',
   });
   test('[payment-t207] opens an iFrame of a test payment', async () => {

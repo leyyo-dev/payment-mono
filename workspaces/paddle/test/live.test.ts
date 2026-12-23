@@ -24,7 +24,7 @@ afterAll(() => {
 describe.skipIf(!isSet)('live', () => {
   vitestKit.useRealRun({
     package: '@leyyo/payment-paddle',
-    target: 'Paddle Billing API',
+    target: 'Paddle Billing API (sandbox)',
     kind: 'account',
   });
   test('[payment-t183] opens a checkout, reads it and cancels it', async () => {

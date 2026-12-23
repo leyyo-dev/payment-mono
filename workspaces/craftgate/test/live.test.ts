@@ -26,7 +26,7 @@ afterAll(() => {
 describe.skipIf(!isSet)('live', () => {
   vitestKit.useRealRun({
     package: '@leyyo/payment-craftgate',
-    target: 'Craftgate Payment API v1',
+    target: 'Craftgate Payment API v1 (sandbox)',
     kind: 'account',
   });
   test('[payment-t143] opens a checkout form in the sandbox', async () => {

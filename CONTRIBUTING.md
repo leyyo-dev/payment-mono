@@ -85,6 +85,8 @@ the packages so far write their FQNs as text (`leyyo.payment.PaymentInvalidError
   full run with the driver's keys and `LEYYO_REAL_RUNS=1` (`LEYYO_REAL_RUNS=1 npm test`) records
   it in `docs/real-runs.json`; never record with a filter (`-t`, one file), and never write a
   line by hand.
+  The target says the mode the suite runs in, after the API's name: `(sandbox)`, `(test mode)`,
+  `(test environment)`; a suite that can only run on a live account says so.
 
 ## Before committing
 

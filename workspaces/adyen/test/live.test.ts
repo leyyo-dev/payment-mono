@@ -22,7 +22,7 @@ afterAll(() => {
 describe.skipIf(!isSet)('live', () => {
   vitestKit.useRealRun({
     package: '@leyyo/payment-adyen',
-    target: 'Adyen Checkout API v72',
+    target: 'Adyen Checkout API v72 (test environment)',
     kind: 'account',
   });
   test('[payment-t57] pays with a test card of Adyen, captures and refunds a part, opens a session', async () => {

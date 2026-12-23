@@ -23,7 +23,7 @@ afterAll(() => {
 describe.skipIf(!isSet)('live', () => {
   vitestKit.useRealRun({
     package: '@leyyo/payment-checkoutcom',
-    target: 'Checkout.com Payments API',
+    target: 'Checkout.com Payments API (sandbox)',
     kind: 'account',
   });
   test('[payment-t130] opens a Hosted Payments Page in the sandbox', async () => {

@@ -24,7 +24,7 @@ afterAll(() => {
 describe.skipIf(!isSet)('live', () => {
   vitestKit.useRealRun({
     package: '@leyyo/payment-stripe',
-    target: 'Stripe API v1',
+    target: 'Stripe API v1 (test mode)',
     kind: 'account',
   });
   test('[payment-t243] creates, captures in part and refunds a test payment, and opens a checkout', async () => {

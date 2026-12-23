@@ -26,7 +26,7 @@ afterAll(() => {
 describe.skipIf(!isSet)('live', () => {
   vitestKit.useRealRun({
     package: '@leyyo/payment-paypal',
-    target: 'PayPal Orders API v2',
+    target: 'PayPal Orders API v2 (sandbox)',
     kind: 'account',
   });
   test('[payment-t194] creates an order in the sandbox and reads it', async () => {

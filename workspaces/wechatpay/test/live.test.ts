@@ -26,7 +26,7 @@ afterAll(() => {
 describe.skipIf(!isSet)('live', () => {
   vitestKit.useRealRun({
     package: '@leyyo/payment-wechatpay',
-    target: 'WeChat Pay API v3',
+    target: 'WeChat Pay API v3 (live account, the API has no sandbox)',
     kind: 'account',
   });
   test('[payment-t256] places a Native order of 0.01 CNY, reads it and closes it', async () => {

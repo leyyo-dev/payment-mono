@@ -21,7 +21,7 @@ afterAll(() => {
 describe.skipIf(key === undefined)('live', () => {
   vitestKit.useRealRun({
     package: '@leyyo/payment-mollie',
-    target: 'Mollie Payments API v2',
+    target: 'Mollie Payments API v2 (test mode)',
     kind: 'account',
   });
   test('[payment-t172] opens a checkout in test mode and reads it', async () => {

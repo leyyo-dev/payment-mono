@@ -25,7 +25,7 @@ afterAll(() => {
 describe.skipIf(!isSet)('live', () => {
   vitestKit.useRealRun({
     package: '@leyyo/payment-mercadopago',
-    target: 'Mercado Pago API v1',
+    target: 'Mercado Pago API v1 (test credentials or a test user)',
     kind: 'account',
   });
   test('[payment-t160] creates a preference and reads an unknown payment as not found', async () => {

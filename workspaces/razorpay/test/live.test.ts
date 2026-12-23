@@ -23,7 +23,7 @@ afterAll(() => {
 describe.skipIf(!isSet)('live', () => {
   vitestKit.useRealRun({
     package: '@leyyo/payment-razorpay',
-    target: 'Razorpay API v1',
+    target: 'Razorpay API v1 (test mode)',
     kind: 'account',
   });
   test('[payment-t220] opens a Payment Link and reads an unknown payment as not found', async () => {

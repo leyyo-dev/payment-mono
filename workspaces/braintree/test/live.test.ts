@@ -30,7 +30,7 @@ afterAll(() => {
 describe.skipIf(!isSet)('live', () => {
   vitestKit.useRealRun({
     package: '@leyyo/payment-braintree',
-    target: 'Braintree GraphQL API 2019-01-01',
+    target: 'Braintree GraphQL API 2019-01-01 (sandbox)',
     kind: 'account',
   });
   test('[payment-t118] authorizes, captures in part and reads a sandbox payment', async () => {
