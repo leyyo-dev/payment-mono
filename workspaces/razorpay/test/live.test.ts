@@ -5,6 +5,7 @@ import { testTool } from '@leyyo/core/testing';
 import { PaymentNotFoundError, payments } from '@leyyo/payment';
 import { PAYMENT_RAZORPAY_CONFIG, PaymentRazorpay } from '@leyyo/payment-razorpay';
 import { attachFetch } from './fake-api.ts';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs against Razorpay's test mode when PAYMENT_RAZORPAY_KEY_ID and PAYMENT_RAZORPAY_KEY_SECRET
 // are set; skipped otherwise. Only a test key (rzp_test_...) runs it. It opens a Payment Link and
@@ -20,6 +21,11 @@ afterAll(() => {
 });
 
 describe.skipIf(!isSet)('live', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/payment-razorpay',
+    target: 'Razorpay API v1',
+    kind: 'account',
+  });
   test('[payment-t220] opens a Payment Link and reads an unknown payment as not found', async () => {
     assert.ok(
       isTestKey,

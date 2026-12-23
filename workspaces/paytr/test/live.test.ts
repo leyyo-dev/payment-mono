@@ -6,6 +6,7 @@ import { payments } from '@leyyo/payment';
 import { PAYMENT_PAYTR_CONFIG, PaymentPaytr } from '@leyyo/payment-paytr';
 import { attachFetch } from './fake-api.ts';
 import { CUSTOMER } from './paytr-api.ts';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Asks PayTR for an iFrame token of a test payment when the store's keys are set and
 // PAYMENT_PAYTR_TEST_MODE=true; skipped otherwise. Without test mode it refuses to run, so it
@@ -23,6 +24,11 @@ afterAll(() => {
 });
 
 describe.skipIf(!isSet)('live', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/payment-paytr',
+    target: 'PayTR iFrame API',
+    kind: 'account',
+  });
   test('[payment-t207] opens an iFrame of a test payment', async () => {
     assert.equal(
       env['testMode'],

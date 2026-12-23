@@ -81,6 +81,10 @@ the packages so far write their FQNs as text (`leyyo.payment.PaymentInvalidError
   when its keys (`PAYMENT_{DRIVER}_*`, `dsr.7.1`) are set, skipped otherwise; it refuses to run
   with a key or an address that is not a test one where that can be told, never moves real money
   and prints no value.
+- A live suite names what it runs against with `vitestKit.useRealRun(...)` of `@leyyo/test`. A
+  full run with the driver's keys and `LEYYO_REAL_RUNS=1` (`LEYYO_REAL_RUNS=1 npm test`) records
+  it in `docs/real-runs.json`; never record with a filter (`-t`, one file), and never write a
+  line by hand.
 
 ## Before committing
 

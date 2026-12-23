@@ -9,6 +9,7 @@ import {
   PaymentPaypal,
 } from '@leyyo/payment-paypal';
 import { attachFetch } from './fake-api.ts';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs against PayPal's sandbox when PAYMENT_PAYPAL_CLIENT_ID and PAYMENT_PAYPAL_CLIENT_SECRET
 // are set; skipped otherwise. PAYMENT_PAYPAL_BASE_URL must be the sandbox's address
@@ -23,6 +24,11 @@ afterAll(() => {
 });
 
 describe.skipIf(!isSet)('live', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/payment-paypal',
+    target: 'PayPal Orders API v2',
+    kind: 'account',
+  });
   test('[payment-t194] creates an order in the sandbox and reads it', async () => {
     assert.equal(
       env['baseUrl'],

@@ -5,6 +5,7 @@ import { testTool } from '@leyyo/core/testing';
 import { PaymentNotFoundError, payments } from '@leyyo/payment';
 import { PAYMENT_MERCADOPAGO_CONFIG, PaymentMercadopago } from '@leyyo/payment-mercadopago';
 import { attachFetch } from './fake-api.ts';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs against Mercado Pago when PAYMENT_MERCADOPAGO_ACCESS_TOKEN and
 // PAYMENT_MERCADOPAGO_TEST_CURRENCY (the currency of the account's country: BRL, ARS, MXN, ...)
@@ -22,6 +23,11 @@ afterAll(() => {
 });
 
 describe.skipIf(!isSet)('live', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/payment-mercadopago',
+    target: 'Mercado Pago API v1',
+    kind: 'account',
+  });
   test('[payment-t160] creates a preference and reads an unknown payment as not found', async () => {
     attachFetch();
     const payment = PaymentMercadopago.configure(PAYMENT_MERCADOPAGO_CONFIG).attach();

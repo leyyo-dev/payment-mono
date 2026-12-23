@@ -10,6 +10,7 @@ import {
 } from '@leyyo/payment-iyzico';
 import { attachFetch } from './fake-api.ts';
 import { CUSTOMER } from './iyzico-api.ts';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Opens a checkout form in iyzico's sandbox when the keys are set, PAYMENT_IYZICO_BASE_URL is the
 // sandbox and the keys are sandbox keys (`sandbox-...`); skipped without keys. Otherwise it
@@ -24,6 +25,11 @@ afterAll(() => {
 });
 
 describe.skipIf(!isSet)('live', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/payment-iyzico',
+    target: 'iyzico Payment API',
+    kind: 'account',
+  });
   test('[payment-t159] opens a checkout form in the sandbox and reads it', async () => {
     assert.equal(
       env['baseUrl'],

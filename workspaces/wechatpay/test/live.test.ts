@@ -5,6 +5,7 @@ import { testTool } from '@leyyo/core/testing';
 import { payments } from '@leyyo/payment';
 import { PAYMENT_WECHATPAY_CONFIG, PaymentWechatpay } from '@leyyo/payment-wechatpay';
 import { attachFetch } from './fake-api.ts';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // WeChat Pay API v3 has no sandbox, so this test runs against the merchant's real account, and
 // only when PAYMENT_WECHATPAY_LIVE_TEST=native-order is set besides the keys: it places a Native
@@ -23,6 +24,11 @@ afterAll(() => {
 });
 
 describe.skipIf(!isSet)('live', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/payment-wechatpay',
+    target: 'WeChat Pay API v3',
+    kind: 'account',
+  });
   test('[payment-t256] places a Native order of 0.01 CNY, reads it and closes it', async () => {
     assert.notEqual(env['mode'], 'h5', 'the live test places a Native order only');
     attachFetch();

@@ -5,6 +5,7 @@ import { testTool } from '@leyyo/core/testing';
 import { payments } from '@leyyo/payment';
 import { PAYMENT_PADDLE_CONFIG, PaymentPaddle } from '@leyyo/payment-paddle';
 import { attachFetch } from './fake-api.ts';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs against Paddle's sandbox when PAYMENT_PADDLE_API_KEY is set; skipped otherwise. Only a
 // sandbox key (pdl_sdbx_...) runs it. The sandbox account needs a default payment link (or
@@ -21,6 +22,11 @@ afterAll(() => {
 });
 
 describe.skipIf(!isSet)('live', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/payment-paddle',
+    target: 'Paddle Billing API',
+    kind: 'account',
+  });
   test('[payment-t183] opens a checkout, reads it and cancels it', async () => {
     assert.ok(
       isSandbox,

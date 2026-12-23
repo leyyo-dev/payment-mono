@@ -9,6 +9,7 @@ import {
   PaymentBraintree,
 } from '@leyyo/payment-braintree';
 import { attachFetch } from './fake-api.ts';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs against Braintree's sandbox when PAYMENT_BRAINTREE_PUBLIC_KEY, PAYMENT_BRAINTREE_PRIVATE_KEY
 // and PAYMENT_BRAINTREE_CURRENCY are set; skipped otherwise. PAYMENT_BRAINTREE_BASE_URL must be the
@@ -27,6 +28,11 @@ afterAll(() => {
 });
 
 describe.skipIf(!isSet)('live', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/payment-braintree',
+    target: 'Braintree GraphQL API 2019-01-01',
+    kind: 'account',
+  });
   test('[payment-t118] authorizes, captures in part and reads a sandbox payment', async () => {
     assert.equal(
       env['baseUrl'],

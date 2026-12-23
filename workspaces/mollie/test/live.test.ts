@@ -5,6 +5,7 @@ import { testTool } from '@leyyo/core/testing';
 import { payments } from '@leyyo/payment';
 import { PAYMENT_MOLLIE_CONFIG, PaymentMollie } from '@leyyo/payment-mollie';
 import { attachFetch } from './fake-api.ts';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs against Mollie's test mode when PAYMENT_MOLLIE_API_KEY is set; skipped otherwise. Only a
 // test key (test_...) runs it, so it never moves real money; it prints nothing.
@@ -18,6 +19,11 @@ afterAll(() => {
 });
 
 describe.skipIf(key === undefined)('live', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/payment-mollie',
+    target: 'Mollie Payments API v2',
+    kind: 'account',
+  });
   test('[payment-t172] opens a checkout in test mode and reads it', async () => {
     assert.ok(
       key?.startsWith('test_'),

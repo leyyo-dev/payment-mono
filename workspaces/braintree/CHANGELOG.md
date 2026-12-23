@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.23 (2026-12-23)
+
+tests: suites against real servers record their run with vitestKit.useRealRun (site-33)
+
 ## 0.1.22 (2026-12-23)
 
 payment: payouts to third parties (payment-payout with PayPal and RazorpayX drivers); Braintree takes several merchant accounts by currency (payment-13, payment-22)

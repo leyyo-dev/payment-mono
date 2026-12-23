@@ -5,6 +5,7 @@ import { testTool } from '@leyyo/core/testing';
 import { payments } from '@leyyo/payment';
 import { PAYMENT_ADYEN_CONFIG, PaymentAdyen } from '@leyyo/payment-adyen';
 import { attachFetch } from './fake-api.ts';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs against Adyen's test environment when PAYMENT_ADYEN_API_KEY and
 // PAYMENT_ADYEN_MERCHANT_ACCOUNT are set; skipped otherwise. With PAYMENT_ADYEN_LIVE_PREFIX or
@@ -19,6 +20,11 @@ afterAll(() => {
 });
 
 describe.skipIf(!isSet)('live', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/payment-adyen',
+    target: 'Adyen Checkout API v72',
+    kind: 'account',
+  });
   test('[payment-t57] pays with a test card of Adyen, captures and refunds a part, opens a session', async () => {
     assert.ok(
       env['livePrefix'] === undefined && env['baseUrl'] === undefined,

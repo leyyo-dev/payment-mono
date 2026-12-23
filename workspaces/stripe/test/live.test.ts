@@ -5,6 +5,7 @@ import { testTool } from '@leyyo/core/testing';
 import { payments } from '@leyyo/payment';
 import { PAYMENT_STRIPE_CONFIG, PaymentStripe } from '@leyyo/payment-stripe';
 import { attachFetch } from './fake-api.ts';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs against Stripe's test mode when PAYMENT_STRIPE_SECRET_KEY is set; skipped otherwise. Only a
 // test key (sk_test_..., rk_test_...) runs it: a live key never moves real money here. It prints
@@ -21,6 +22,11 @@ afterAll(() => {
 });
 
 describe.skipIf(!isSet)('live', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/payment-stripe',
+    target: 'Stripe API v1',
+    kind: 'account',
+  });
   test('[payment-t243] creates, captures in part and refunds a test payment, and opens a checkout', async () => {
     assert.ok(
       isTestKey,

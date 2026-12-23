@@ -5,6 +5,7 @@ import { testTool } from '@leyyo/core/testing';
 import { payments } from '@leyyo/payment';
 import { PAYMENT_SQUARE_CONFIG, PaymentSquare } from '@leyyo/payment-square';
 import { attachFetch } from './fake-api.ts';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Runs against Square's sandbox when PAYMENT_SQUARE_ACCESS_TOKEN, PAYMENT_SQUARE_LOCATION_ID and
 // PAYMENT_SQUARE_IS_SANDBOX=true are set; skipped otherwise. Without PAYMENT_SQUARE_IS_SANDBOX=true
@@ -20,6 +21,11 @@ afterAll(() => {
 });
 
 describe.skipIf(!isSet)('live', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/payment-square',
+    target: 'Square API 2026-11-18',
+    kind: 'account',
+  });
   test('[payment-t231] pays with the sandbox nonce, refunds a part and opens a payment link', async () => {
     assert.ok(
       env['isSandbox'] === 'true' && env['baseUrl'] === undefined,

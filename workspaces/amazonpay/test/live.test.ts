@@ -5,6 +5,7 @@ import { testTool } from '@leyyo/core/testing';
 import { PaymentNotFoundError, payments } from '@leyyo/payment';
 import { PAYMENT_AMAZONPAY_CONFIG, PaymentAmazonpay } from '@leyyo/payment-amazonpay';
 import { attachFetch } from './fake-api.ts';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Signs a call to Amazon Pay's sandbox when the keys are set: it reads a Checkout Session that
 // does not exist and expects ResourceNotFound, which proves the signature (a wrong one is
@@ -24,6 +25,11 @@ afterAll(() => {
 });
 
 describe.skipIf(!isSet)('live', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/payment-amazonpay',
+    target: 'Amazon Pay API v2',
+    kind: 'account',
+  });
   test('[payment-t71] a signed call to the sandbox', async () => {
     const keyId = String(env['publicKeyId']).toUpperCase();
     assert.ok(

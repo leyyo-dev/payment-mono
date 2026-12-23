@@ -9,6 +9,7 @@ import {
   PaymentCraftgate,
 } from '@leyyo/payment-craftgate';
 import { attachFetch } from './fake-api.ts';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // Opens a checkout form in Craftgate's sandbox when the keys are set and PAYMENT_CRAFTGATE_BASE_URL
 // is the sandbox; skipped otherwise. Against any other address it refuses to run, so it never
@@ -23,6 +24,11 @@ afterAll(() => {
 });
 
 describe.skipIf(!isSet)('live', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/payment-craftgate',
+    target: 'Craftgate Payment API v1',
+    kind: 'account',
+  });
   test('[payment-t143] opens a checkout form in the sandbox', async () => {
     assert.equal(
       env['baseUrl'],
