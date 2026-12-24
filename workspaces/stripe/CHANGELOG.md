@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.30 (2026-12-24)
+
+stripe: a type of the shares stays inside its file
+
 ## 0.1.29 (2026-12-24)
 
 stripe: several sellers in one payment, held until releaseSplit, taken back by holdSplit and by refunds (payment-14)

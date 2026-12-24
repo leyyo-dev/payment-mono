@@ -26,7 +26,7 @@ export interface StripeTransfer {
 }
 
 /** The share of a seller: the amount in Stripe's minor units, the application's own id of it. */
-export interface StripeShare {
+interface StripeShare {
   readonly amount: number;
   readonly reference?: string | undefined;
 }
