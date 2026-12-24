@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.16 (2026-12-24)
+
+floors raised
+
 ## 0.1.15 (2026-12-24)
 
 splits: holdSplit takes a released share back on iyzico and Craftgate (payment-14)

@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/billing",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Subscriptions and billing for the Leyyo payment providers: the base of the billing drivers, with lifecycle, pool, setup, request checks, features, idempotency keys, verified notifications, errors and metrics",
   "keywords": [
     "leyyo",
@@ -63,7 +63,7 @@
   },
   "peerDependencies": {
     "@leyyo/core": "^2.0.260",
-    "@leyyo/payment": "^0.1.39"
+    "@leyyo/payment": "^0.1.42"
   },
   "devDependencies": {
     "@leyyo/core": "^2.0.260",
