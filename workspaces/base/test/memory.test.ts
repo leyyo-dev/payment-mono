@@ -319,6 +319,9 @@ describe('memory', () => {
     await payment.releaseSplit({ paymentId: made.id, seller: 'S-1' });
     await payment.releaseSplit({ paymentId: made.id, seller: 'S-1' });
     testMatch.same(payment.last?.released, ['S-1']);
+    await payment.holdSplit({ paymentId: made.id, seller: 'S-1' });
+    await payment.holdSplit({ paymentId: made.id, seller: 'S-1' });
+    testMatch.same(payment.last?.released, []);
     assert.equal(payment.last?.refundSplits.length, 1);
   });
 

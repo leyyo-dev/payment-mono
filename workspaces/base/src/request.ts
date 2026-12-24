@@ -219,7 +219,7 @@ export interface PaymentRefundRequest extends PaymentIdempotent {
   readonly splits?: readonly PaymentSplit[] | undefined;
 }
 
-/** A seller's share of a payment to pay out (`releaseSplit`). */
+/** A seller's share of a payment to pay out (`releaseSplit`) or to hold again (`holdSplit`). */
 export interface PaymentSplitReleaseRequest extends PaymentIdempotent {
   /** The provider's id of the payment. */
   readonly paymentId: string;
@@ -393,7 +393,7 @@ export interface WireRefund {
   readonly splits?: readonly WireSplit[] | undefined;
 }
 
-/** A `releaseSplit` as drivers get it. */
+/** A `releaseSplit` or a `holdSplit` as drivers get it. */
 export interface WireSplitRelease {
   readonly idempotencyKey: string;
   readonly paymentId: string;

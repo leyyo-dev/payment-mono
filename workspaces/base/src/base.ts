@@ -130,6 +130,7 @@ const KEYED: readonly PaymentOperation[] = [
   'save-customer',
   'save-method',
   'release-split',
+  'hold-split',
 ];
 
 /**
@@ -287,6 +288,7 @@ const NEEDS: Readonly<Record<PaymentOperation, PaymentFeature>> = {
   'list-methods': 'saved-methods',
   'delete-method': 'saved-methods',
   'release-split': 'release-split',
+  'hold-split': 'hold-split',
 };
 
 /**
@@ -634,9 +636,31 @@ export abstract class PaymentBase<
       (signal, native) =>
         this.releasePaymentSplit?.(
           native,
-          wireBuilder.splitRelease(keyed, this._paymentWire),
+          wireBuilder.splitRelease(keyed, this._paymentWire, 'release-split'),
           signal,
         ) ?? this._paymentMissing('release-split'),
+      keyed.idempotencyKey,
+    );
+  }
+
+  /**
+   * Holds a seller's released share again (iyzico, Craftgate), e.g. for a complaint before the
+   * payout: `releaseSplit` pays it out later. A share that is held already is left as it is; one
+   * whose payout began cannot be taken back, the provider refuses it.
+   * @throws {PaymentInvalidError} for a wrong request, or `seller` for one the payment has no share
+   * of; {PaymentUnsupportedError} for a driver whose provider holds nothing;
+   * {PaymentRejectedError} when the provider does not hold it; the other mapped error classes.
+   */
+  holdSplit(request: PaymentSplitReleaseRequest): Promise<void> {
+    const keyed = this._paymentKeyed(request);
+    return this._paymentRun(
+      'hold-split',
+      (signal, native) =>
+        this.holdPaymentSplit?.(
+          native,
+          wireBuilder.splitRelease(keyed, this._paymentWire, 'hold-split'),
+          signal,
+        ) ?? this._paymentMissing('hold-split'),
       keyed.idempotencyKey,
     );
   }
@@ -1262,6 +1286,13 @@ export abstract class PaymentBase<
 
   /** `releaseSplit` of a driver with the `release-split` feature. */
   protected releasePaymentSplit?(
+    native: N,
+    wire: WireSplitRelease,
+    signal: AbortSignal,
+  ): Promise<void>;
+
+  /** `holdSplit` of a driver with the `hold-split` feature. */
+  protected holdPaymentSplit?(
     native: N,
     wire: WireSplitRelease,
     signal: AbortSignal,

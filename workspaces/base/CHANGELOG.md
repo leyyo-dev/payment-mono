@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.42 (2026-12-24)
+
+splits: holdSplit takes a released share back on iyzico and Craftgate (payment-14)
+
 ## 0.1.41 (2026-12-24)
 
 marketplaces: a payment, a capture and a refund split among sellers, releaseSplit (payment-t494 to payment-t505)

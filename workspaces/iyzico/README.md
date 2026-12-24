@@ -84,6 +84,7 @@ the time of the first delivery when it retries a webhook (below).
 | `verify`          | `X-IYZ-SIGNATURE-V3`                                                                         |
 | `splits`          | one basket item per sub-merchant                                                             |
 | `release-split`   | `POST /payment/iyzipos/item/approve`                                                         |
+| `hold-split`      | `POST /payment/iyzipos/item/disapprove`                                                      |
 
 `create` and `capture` are not built: iyzico's API payments take the card number on the server
 (`docs/design.md` decision 4), and its pre-authorization form (`.../initialize/preauth/ecom` with
@@ -158,7 +159,8 @@ against the fake only: it needs a marketplace account):
   belongs to one seller, so `items` beside `splits` are refused (`items`); the item has the order's
   description, else its reference, as its name. iyzico's commission comes out of the platform's part.
 - `releaseSplit` approves the seller's item: iyzico holds the money of every item until then. One
-  already approved is only read.
+  already approved is only read. `holdSplit` takes the approval back; one that is not approved is only
+  read. iyzico's documentation does not tell until when it takes an approval back.
 - **A refund with `splits`** is of the items of the sellers it names, one call each (what was refunded
   when a later one fails: `partly-refunded`). A `fee` is refused (`splits`): iyzico divides the refund
   by its own rule, which its documentation does not tell.

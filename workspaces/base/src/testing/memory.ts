@@ -73,7 +73,7 @@ export class PaymentMemorySetup extends PaymentSetup<PaymentMemory, PaymentMemor
  * key answers the first result again, and with another request fails with
  * `PaymentConflictError`. The `splits` of an order stay in its record (`order.splits`, those of a
  * partial capture instead of them), a refund takes from each seller and fee at most what it got,
- * and `releaseSplit` adds the seller to `released`. `notificationOf(id)` makes a signed notification that `verify` takes.
+ * `releaseSplit` adds the seller to `released` and `holdSplit` removes it. `notificationOf(id)` makes a signed notification that `verify` takes.
  * `failNext(e)` makes the next operation fail, `failOpen(e)` every open until it is cleared,
  * `$testDrop(e)` (only for tests) the pings and operations of the open connection. It has no
  * config: `.configure(...)` takes only options (`leyyo.core.config.no-config` otherwise).
@@ -98,6 +98,7 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
     'saved-methods',
     'splits',
     'release-split',
+    'hold-split',
   ];
 
   private readonly _disputes = new Map<string, PaymentDispute>();
@@ -439,6 +440,20 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
         this._reject('release-split');
       }
       this._records.set(payment.id, { ...record, released: [...released, wire.seller] });
+    });
+  }
+
+  protected override holdPaymentSplit(
+    _native: Map<string, PaymentMemoryRecord>,
+    wire: WireSplitRelease,
+  ): Promise<void> {
+    return this._once(wire.idempotencyKey, wire, () => {
+      const record = this._get(wire.paymentId, 'hold-split');
+      if (!this._hasSeller(record, wire.seller)) {
+        this.refuse('hold-split', 'seller');
+      }
+      const released = record.released.filter((s) => s !== wire.seller);
+      this._records.set(record.payment.id, { ...record, released });
     });
   }
 

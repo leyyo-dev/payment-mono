@@ -31,6 +31,7 @@
   "leyyo.payment.PaymentFeature#create": "2.0.0",
   "leyyo.payment.PaymentFeature#get": "2.0.0",
   "leyyo.payment.PaymentFeature#get-dispute": "2.0.0",
+  "leyyo.payment.PaymentFeature#hold-split": "2.0.0",
   "leyyo.payment.PaymentFeature#partial-capture": "2.0.0",
   "leyyo.payment.PaymentFeature#partial-refund": "2.0.0",
   "leyyo.payment.PaymentFeature#refund": "2.0.0",

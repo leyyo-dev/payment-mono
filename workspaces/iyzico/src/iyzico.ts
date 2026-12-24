@@ -152,6 +152,7 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
     'verify',
     'splits',
     'release-split',
+    'hold-split',
   ];
   /** iyzico takes no idempotency key: a call again is a new one. */
   override readonly idempotentOperations: readonly PaymentOperation[] = [];
@@ -527,31 +528,25 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
    * item of a marketplace until then. An item approved before is not sent again.
    * @throws {PaymentInvalidError} `seller` for one the payment has no item of.
    */
-  protected override async releasePaymentSplit(
+  protected override releasePaymentSplit(
     native: PaymentIyzicoNative,
     wire: WireSplitRelease,
     signal: AbortSignal,
   ): Promise<void> {
-    const op = 'release-split';
-    const id = this._numberOf(wire.paymentId, op);
-    const payment = await this._detailOf(native, id, signal);
-    const item = payment.itemTransactions?.find((i) => i.itemId === wire.seller);
-    if (item?.paymentTransactionId === undefined) {
-      this.refuse(op, 'seller');
-    }
-    if (item.transactionStatus === APPROVED) {
-      return;
-    }
-    await this._call<IyzicoAnswer>(
-      native,
-      'payment/iyzipos/item/approve',
-      {
-        conversationId: wire.idempotencyKey,
-        paymentTransactionId: String(item.paymentTransactionId),
-      },
-      signal,
-      op,
-    );
+    return this._approveItem(native, wire, signal, 'release-split');
+  }
+
+  /**
+   * Takes the approval of a seller's item back (`payment/iyzipos/item/disapprove`). An item that is
+   * not approved is not sent.
+   * @throws {PaymentInvalidError} `seller` for one the payment has no item of.
+   */
+  protected override holdPaymentSplit(
+    native: PaymentIyzicoNative,
+    wire: WireSplitRelease,
+    signal: AbortSignal,
+  ): Promise<void> {
+    return this._approveItem(native, wire, signal, 'hold-split');
   }
 
   /**
@@ -826,11 +821,40 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
     return `${whole ?? '0'}.${digits === '' ? '0' : digits}`;
   }
 
+  /** Approves a seller's item, or takes its approval back; one that is so already is not sent. */
+  private async _approveItem(
+    native: PaymentIyzicoNative,
+    wire: WireSplitRelease,
+    signal: AbortSignal,
+    op: 'release-split' | 'hold-split',
+  ): Promise<void> {
+    const id = this._numberOf(wire.paymentId, op);
+    const payment = await this._detailOf(native, id, signal);
+    const item = payment.itemTransactions?.find((i) => i.itemId === wire.seller);
+    if (item?.paymentTransactionId === undefined) {
+      this.refuse(op, 'seller');
+    }
+    const isRelease = op === 'release-split';
+    if ((item.transactionStatus === APPROVED) === isRelease) {
+      return;
+    }
+    await this._call<IyzicoAnswer>(
+      native,
+      `payment/iyzipos/item/${isRelease ? 'approve' : 'disapprove'}`,
+      {
+        conversationId: wire.idempotencyKey,
+        paymentTransactionId: String(item.paymentTransactionId),
+      },
+      signal,
+      op,
+    );
+  }
+
   /**
    * A payment id that is iyzico's number.
    * @throws {PaymentInvalidError} `payment-id` otherwise.
    */
-  private _numberOf(id: string, op: 'cancel' | 'refund' | 'release-split'): string {
+  private _numberOf(id: string, op: 'cancel' | 'refund' | 'release-split' | 'hold-split'): string {
     if (!NUMERIC.test(id)) {
       this.refuse(op, 'payment-id');
     }

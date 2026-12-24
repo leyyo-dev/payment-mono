@@ -77,7 +77,11 @@ interface WireBuilder {
   capture(request: PaymentCaptureRequest, connection: WireConnection): WireCapture;
   cancel(request: PaymentCancelRequest, connection: WireConnection): WireCancel;
   refund(request: PaymentRefundRequest, connection: WireConnection): WireRefund;
-  splitRelease(request: PaymentSplitReleaseRequest, connection: WireConnection): WireSplitRelease;
+  splitRelease(
+    request: PaymentSplitReleaseRequest,
+    connection: WireConnection,
+    op: 'release-split' | 'hold-split',
+  ): WireSplitRelease;
   paymentId(id: unknown, connection: WireConnection, op: string, field?: string): string;
   disputeAnswer(
     request: PaymentDisputeAnswerRequest,
@@ -172,8 +176,11 @@ class WireBuilderImpl implements WireBuilder {
     };
   }
 
-  splitRelease(request: PaymentSplitReleaseRequest, connection: WireConnection): WireSplitRelease {
-    const op = 'release-split';
+  splitRelease(
+    request: PaymentSplitReleaseRequest,
+    connection: WireConnection,
+    op: 'release-split' | 'hold-split',
+  ): WireSplitRelease {
     const { seller } = request as Partial<PaymentSplitReleaseRequest>;
     const paymentId = this.paymentId(request.paymentId, connection, op);
     if (!this._isText(seller, MAX_SELLER)) {

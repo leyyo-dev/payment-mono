@@ -31,7 +31,8 @@
     "saved-customers": "Customers kept at the provider",
     "saved-methods": "Saved payment methods",
     "splits": "Share a payment among sellers",
-    "release-split": "Release a seller's share"
+    "release-split": "Release a seller's share",
+    "hold-split": "Hold a released share again"
   },
   "leyyo.payment.PaymentDisputeStatus": {
     "inquiry": "Inquiry",

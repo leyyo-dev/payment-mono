@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.27 (2026-12-24)
+
+splits: holdSplit takes a released share back on iyzico and Craftgate (payment-14)
+
 ## 0.1.26 (2026-12-24)
 
 ranges raised

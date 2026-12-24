@@ -546,6 +546,11 @@ describe('splits', () => {
     testMatch.like(await approvals(one), [{ paymentTransactionId: '770' }]);
     // Approved before: not sent again.
     testMatch.same(await approvals(two), []);
+    // The approval taken back: of the approved item only.
+    const holds = (seller: string): Promise<unknown[]> =>
+      sentTo('/payment/iyzipos/item/disapprove', () => payment.holdSplit({ paymentId, seller }));
+    testMatch.like(await holds(two), [{ paymentTransactionId: '771' }]);
+    testMatch.same(await holds(one), []);
 
     const refund = (split: { seller: string; amount: number; fee?: number }): Promise<unknown> =>
       payment.refund({

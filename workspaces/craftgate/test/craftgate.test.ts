@@ -382,6 +382,14 @@ describe('splits', () => {
     // Approved before: only read.
     await payment.releaseSplit({ paymentId, seller: '12' });
     assert.equal(api.requests().at(-1)?.method, 'GET');
+    // The approval taken back: of the approved transaction only.
+    await payment.holdSplit({ paymentId, seller: '12', idempotencyKey: 'hold-1' });
+    const hold = api.requests().at(-1);
+    assert.equal(hold?.path, '/settlement/v1/payment-transactions/disapprove');
+    assert.equal(hold.headers['x-idempotency-key'], 'hold-1');
+    testMatch.same(hold.body, { paymentTransactionIds: [771] });
+    await payment.holdSplit({ paymentId, seller: '11' });
+    assert.equal(api.requests().at(-1)?.method, 'GET');
     // A failed approval comes with HTTP 200.
     api.next.push(
       paymentOf(SPLIT_ID, 'SUCCESS', 'AUTH', {

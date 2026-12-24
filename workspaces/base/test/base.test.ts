@@ -176,6 +176,7 @@ describe('features', () => {
       'save-customer',
       'save-method',
       'release-split',
+      'hold-split',
     ]);
   });
 

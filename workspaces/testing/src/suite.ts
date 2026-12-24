@@ -486,6 +486,7 @@ export function paymentSuite(_file: number, create: PaymentSuiteFactory): void {
               : payment.create(request({ splits }, 'create'));
           },
           'release-split': () => payment.releaseSplit({ paymentId: id, seller: 'S-1' }),
+          'hold-split': () => payment.holdSplit({ paymentId: id, seller: 'S-1' }),
         };
         const run = running[feature];
         if (run === undefined || (feature === 'partial-capture' && !has('capture'))) {
@@ -604,6 +605,22 @@ export function paymentSuite(_file: number, create: PaymentSuiteFactory): void {
       const wrong = await testTool.rejectionOf(payment.releaseSplit({ ...heldSplit, seller: '' }));
       assert.ok(wrong instanceof PaymentInvalidError, String(wrong));
       assert.equal(wrong.params['field'], 'seller');
+    });
+
+    test(`[payment-t538] holds a released share again, and none of an unknown seller`, async (context) => {
+      const { payment, heldSplit } = opened();
+      if (!has('hold-split') || heldSplit === undefined) {
+        context.skip();
+        return;
+      }
+      await payment.releaseSplit(heldSplit);
+      await payment.holdSplit(heldSplit);
+      await payment.releaseSplit(heldSplit);
+      const unknown = await testTool.rejectionOf(
+        payment.holdSplit({ ...heldSplit, seller: '404' }),
+      );
+      assert.ok(unknown instanceof PaymentInvalidError, String(unknown));
+      assert.equal(unknown.params['field'], 'seller');
     });
   });
 

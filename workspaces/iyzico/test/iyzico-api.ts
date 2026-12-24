@@ -168,6 +168,7 @@ export function answerOf(request: TestHttpRequest, count: number): TestHttpReply
         ? paymentOf(SPLIT_ID, { itemTransactions: SPLIT_ITEMS })
         : paymentOf(Number(body['paymentId']));
     case '/payment/iyzipos/item/approve':
+    case '/payment/iyzipos/item/disapprove':
       return {
         body: {
           status: 'success',

@@ -71,6 +71,7 @@ class OrderPayments {
 | `saveCustomer({ customer })`, `deleteCustomer(id)`    | keeps a customer at the provider, the owner of saved methods; deletes it     | `saved-customers`            |
 | `saveMethod`, `listMethods`, `deleteMethod`           | saves a payment method from the provider's token, lists and forgets them     | `saved-methods`              |
 | `releaseSplit({ paymentId, seller })`                 | pays out a seller's share the provider holds                                 | `release-split`              |
+| `holdSplit({ paymentId, seller })`                    | holds a released share again, before its payout                              | `hold-split`                 |
 
 `payment.features` lists what the driver can do and `payment.supports(feature)` asks it; an
 operation outside them fails with `PaymentUnsupportedError` (501) before any call. A manual
@@ -164,17 +165,18 @@ await payment.refund({
 - **A refund or a captured part without `splits` follows the provider's rule**, and the rules differ:
   Stripe leaves the whole refund to the platform. The table says what each takes, its README the rest.
 - `releaseSplit` pays out the share of one seller that the provider holds; a share released before is
-  left as it is.
+  left as it is. `holdSplit` takes that back before the payout (a complaint, a return); once the
+  payout began the provider refuses it.
 - Sellers are registered at the provider (their papers, their bank account) with its own API or
   panel; the platform has no call for it.
 
-| Driver    | Sellers | `items` beside | Capture             | Refund                                   | `releaseSplit` |
-| --------- | ------- | :------------: | ------------------- | ---------------------------------------- | :------------: |
-| Stripe    | one     |       ✓        | with the new fee    | the fee only in proportion to the refund |       ·        |
-| Adyen     | several |       ✓        | ✓                   | ✓                                        |       ·        |
-| PayPal    | one     |       ✓        | of a manual capture | ✓                                        |       ·        |
-| Craftgate | several |       ·        | ·                   | one seller, no `fee`                     |       ✓        |
-| iyzico    | several |       ·        | has none            | several sellers, no `fee`                |       ✓        |
+| Driver    | Sellers | `items` beside | Capture             | Refund                                   | `releaseSplit`, `holdSplit` |
+| --------- | ------- | :------------: | ------------------- | ---------------------------------------- | :-------------------------: |
+| Stripe    | one     |       ✓        | with the new fee    | the fee only in proportion to the refund |              ·              |
+| Adyen     | several |       ✓        | ✓                   | ✓                                        |              ·              |
+| PayPal    | one     |       ✓        | of a manual capture | ✓                                        |              ·              |
+| Craftgate | several |       ·        | ·                   | one seller, no `fee`                     |              ✓              |
+| iyzico    | several |       ·        | has none            | several sellers, no `fee`                |              ✓              |
 
 ## Requests
 
@@ -225,7 +227,7 @@ rescaled by its driver, and an amount that does not fit is refused (`amount`).
 ## Idempotency
 
 Every operation that changes something (`create`, `checkout`, `capture`, `cancel`, `refund`,
-`answerDispute`, `saveCustomer`, `saveMethod`, `releaseSplit`; the deletes are safe to repeat by themselves)
+`answerDispute`, `saveCustomer`, `saveMethod`, `releaseSplit`, `holdSplit`; the deletes are safe to repeat by themselves)
 carries an idempotency key: the given `idempotencyKey`, else a new UUID. The driver sends it the
 way its provider takes it (`Idempotency-Key`, `PayPal-Request-Id`, `X-Idempotency-Key`,
 `idempotency_key` in the body); each README says how, and which providers have none.
@@ -456,7 +458,7 @@ until it is given `undefined`. `dispute(paymentId)` opens a dispute, `disputeNot
 signs its notification and `resolveDispute(id, 'won' | 'lost')` ends it; customers and saved
 methods are kept in memory, and a saved method pays only for its own customer. The `splits`
 of an order stay in its record, a refund takes from a seller and its fee at most what they got, and
-`releaseSplit` puts the seller into `released` (payment-t497). It reads no environment variable and is for tests, not for a running application.
+`releaseSplit` puts the seller into `released`, `holdSplit` takes it out (payment-t497). It reads no environment variable and is for tests, not for a running application.
 
 `paymentSuite(file, factory)` is the behaviour every driver passes against a fake of its provider
 (`refuses`, `failNext`, `calls`, `notification`, `tampered`, `reference`, `explicitAmounts`,

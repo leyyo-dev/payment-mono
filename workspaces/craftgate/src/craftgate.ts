@@ -195,6 +195,7 @@ export class PaymentCraftgate extends PaymentBase<PaymentCraftgateNative, Paymen
     'verify',
     'splits',
     'release-split',
+    'hold-split',
   ];
 
   /** The setup of a Craftgate connection; `main` without a name. */
@@ -484,12 +485,36 @@ export class PaymentCraftgate extends PaymentBase<PaymentCraftgateNative, Paymen
    * @throws {PaymentInvalidError} `seller` for one the payment has no transaction of;
    * {PaymentRejectedError} with Craftgate's code when it answers a failure.
    */
-  protected override async releasePaymentSplit(
+  protected override releasePaymentSplit(
     native: PaymentCraftgateNative,
     wire: WireSplitRelease,
     signal: AbortSignal,
   ): Promise<void> {
-    const op = 'release-split';
+    return this._approveTransaction(native, wire, signal, 'release-split');
+  }
+
+  /**
+   * Takes the approval of a seller's transaction back
+   * (`settlement/v1/payment-transactions/disapprove`). One that waits for its approval is not sent;
+   * one whose payout started is, and Craftgate answers whether it can.
+   * @throws {PaymentInvalidError} `seller` for one the payment has no transaction of;
+   * {PaymentRejectedError} with Craftgate's code when it answers a failure.
+   */
+  protected override holdPaymentSplit(
+    native: PaymentCraftgateNative,
+    wire: WireSplitRelease,
+    signal: AbortSignal,
+  ): Promise<void> {
+    return this._approveTransaction(native, wire, signal, 'hold-split');
+  }
+
+  /** Approves a seller's transaction, or takes its approval back; one that is so already is not sent. */
+  private async _approveTransaction(
+    native: PaymentCraftgateNative,
+    wire: WireSplitRelease,
+    signal: AbortSignal,
+    op: 'release-split' | 'hold-split',
+  ): Promise<void> {
     const id = this._numberOf(wire.paymentId, op);
     const member = MEMBER.test(wire.seller) ? Number(wire.seller) : this.refuse(op, 'seller');
     const payment = await this._call<CraftgatePayment>(
@@ -502,13 +527,14 @@ export class PaymentCraftgate extends PaymentBase<PaymentCraftgateNative, Paymen
     if (transaction?.id === undefined) {
       this.refuse(op, 'seller');
     }
-    if (RELEASED.has(transaction.transactionStatus ?? '')) {
+    const isRelease = op === 'release-split';
+    if (RELEASED.has(transaction.transactionStatus ?? '') === isRelease) {
       return;
     }
     const { items } = await this._call<CraftgateApprovals>(
       native,
       'POST',
-      'settlement/v1/payment-transactions/approve',
+      `settlement/v1/payment-transactions/${isRelease ? 'approve' : 'disapprove'}`,
       signal,
       { paymentTransactionIds: [transaction.id] },
       wire.idempotencyKey,
@@ -757,7 +783,10 @@ export class PaymentCraftgate extends PaymentBase<PaymentCraftgateNative, Paymen
    * A payment id that is Craftgate's number.
    * @throws {PaymentInvalidError} `payment-id` otherwise.
    */
-  private _numberOf(id: string, op: 'capture' | 'cancel' | 'refund' | 'release-split'): string {
+  private _numberOf(
+    id: string,
+    op: 'capture' | 'cancel' | 'refund' | 'release-split' | 'hold-split',
+  ): string {
     if (!NUMERIC.test(id)) {
       this.refuse(op, 'payment-id');
     }

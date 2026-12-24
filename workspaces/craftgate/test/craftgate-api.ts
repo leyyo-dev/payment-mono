@@ -125,7 +125,7 @@ export function answerOf(request: TestHttpRequest, count: number): TestHttpReply
   if (path === '/payment/v1/refunds') {
     return refundOf(count, 10.5, 'CANCEL');
   }
-  if (path === '/settlement/v1/payment-transactions/approve') {
+  if (/^\/settlement\/v1\/payment-transactions\/(dis)?approve$/.test(path)) {
     const ids = body['paymentTransactionIds'] as readonly number[];
     const items = ids.map((i) => ({ paymentTransactionId: i, approvalStatus: 'SUCCESS' }));
     return { body: { data: { size: items.length, items } } };

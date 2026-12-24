@@ -85,6 +85,7 @@ webhook is the event's (below).
 | `verify`                   | `x-cg-signature-v1`                                                                  |
 | `splits`                   | one item per sub-merchant member                                                     |
 | `release-split`            | `POST /settlement/v1/payment-transactions/approve`                                   |
+| `hold-split`               | `POST /settlement/v1/payment-transactions/disapprove`                                |
 
 - **The signature**: every request has `x-api-key`, `x-rnd-key` (16 random letters and digits, new
   each time), `x-auth-version: 1` and `x-signature`, the base64 SHA-256 (no HMAC) of the request's
@@ -137,6 +138,8 @@ client, since its documentation needs a login, and tested against the fake only)
 - `releaseSplit` approves the member's transaction, so the next settlement pays it. One already
   approved is only read; a failure Craftgate answers with HTTP 200 is `PaymentRejectedError` with its
   code as the `reason`.
+- `holdSplit` takes the approval back; one that waits for its approval is only read. When the payout
+  started, Craftgate decides: a refusal is `PaymentRejectedError` with its code.
 - **A refund with `splits`** is of one member's transaction, without a `fee`: Craftgate divides it by
   its own rule. Several members are refused (`splits`): refund them one by one. A part of a payment
   of several members needs the split.

@@ -532,8 +532,10 @@ attached after the start failed`) and the operation fails with it; the next one 
       refused: a fee out of proportion on Stripe, any fee of a refund on iyzico and Craftgate, whose
       documents do not tell how they divide a refund.
     - **`releaseSplit` is one seller a call**, so it is never half done; one released before is left.
-      Taking an approval back (iyzico, Craftgate) and PayPal's `DELAYED` (its guide does not show the
-      answer of the release) are not there.
+      `holdSplit` (feature `hold-split`, 2026-12-24, by proposal) takes a release back on iyzico and
+      Craftgate; whether a payout that began can be stopped is the provider's answer, since neither
+      tells the limit. PayPal's `DELAYED` is not there (its guide does not show the answer of the
+      release).
     - **No onboarding of sellers**: Stripe's account links, Adyen's legal entities, PayPal's partner
       referrals, iyzico's and Craftgate's sub-merchant records have nothing in common but the word.
     - Sources and what each driver refuses are in the driver READMEs. Nothing was run against a real
