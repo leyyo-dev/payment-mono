@@ -221,6 +221,9 @@ describe('errors', () => {
       const e = await testTool.rejectionOf(payout.create({ ...PAYOUT, idempotencyKey: 'w-1001' }));
       assert.ok(e instanceof cls, `${String(status)}: ${String(e)}`);
       testMatch.like(e.params, { connection: 'fake', op: 'create', idempotencyKey: 'w-1001' });
+      // Only the service reads the connection and the driver; a caller never gets them.
+      assert.equal(e.toPublicJSON().params['connection'], undefined);
+      assert.equal(e.toPublicJSON().params['driver'], undefined);
     }
     // A generated key is told too, so the call can be repeated with it.
     payout.failNext(fakeLibraryError({ code: 'ECONNRESET' }));

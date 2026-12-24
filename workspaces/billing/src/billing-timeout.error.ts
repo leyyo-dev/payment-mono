@@ -1,5 +1,6 @@
 import { ErrorDef, GatewayTimeoutError } from '@leyyo/core';
 import { FQN } from './namespace.ts';
+import { BILLING_INTERNAL_PARAMS } from './internal-params.ts';
 
 /**
  * The provider did not answer in time (`callTimeoutMs`), 504. A change may still have been made:
@@ -8,5 +9,6 @@ import { FQN } from './namespace.ts';
  */
 @ErrorDef(FQN, {
   message: 'Billing connection {{connection}} did not answer in time ({{op}})',
+  internalParams: BILLING_INTERNAL_PARAMS,
 })
 export class BillingTimeoutError extends GatewayTimeoutError {}

@@ -1,5 +1,6 @@
 import { ErrorDef, UnprocessableContentError } from '@leyyo/core';
 import { FQN } from './namespace.ts';
+import { PAYMENT_INTERNAL_PARAMS } from './internal-params.ts';
 
 /**
  * The amount of a capture or a refund is in another currency than the payment it belongs to
@@ -8,6 +9,8 @@ import { FQN } from './namespace.ts';
  * currency would take it in the payment's currency (10.00 EUR asked, 1000 yen given back).
  */
 @ErrorDef(FQN, {
-  message: 'Payment of {{connection}} is in {{paymentCurrency}}, not in {{currency}} ({{op}})',
+  message:
+    'Payment connection {{connection}} has the payment in {{paymentCurrency}}, not in {{currency}} ({{op}})',
+  internalParams: PAYMENT_INTERNAL_PARAMS,
 })
 export class PaymentCurrencyMismatchError extends UnprocessableContentError {}

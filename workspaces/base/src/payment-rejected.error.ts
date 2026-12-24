@@ -1,5 +1,6 @@
 import { ErrorDef, UnprocessableContentError } from '@leyyo/core';
 import { FQN } from './namespace.ts';
+import { PAYMENT_INTERNAL_PARAMS } from './internal-params.ts';
 
 /**
  * The provider refused the request for the state of the payment or its own rules: a capture of a
@@ -8,5 +9,6 @@ import { FQN } from './namespace.ts';
  */
 @ErrorDef(FQN, {
   message: 'Payment connection {{connection}} was refused the request by the provider ({{op}})',
+  internalParams: PAYMENT_INTERNAL_PARAMS,
 })
 export class PaymentRejectedError extends UnprocessableContentError {}

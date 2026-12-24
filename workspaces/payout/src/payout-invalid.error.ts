@@ -1,5 +1,6 @@
 import { ErrorDef, BadRequestError } from '@leyyo/core';
 import { FQN } from './namespace.ts';
+import { PAYOUT_INTERNAL_PARAMS } from './internal-params.ts';
 
 /**
  * The request itself is wrong, found before anything is sent (400): an amount that is no positive
@@ -9,6 +10,7 @@ import { FQN } from './namespace.ts';
  * provider cannot take (a kind of recipient, a currency, a note it cannot print).
  */
 @ErrorDef(FQN, {
-  message: 'Payout request for {{connection}} is invalid ({{field}})',
+  message: 'Payout connection {{connection}} was given an invalid request ({{field}})',
+  internalParams: PAYOUT_INTERNAL_PARAMS,
 })
 export class PayoutInvalidError extends BadRequestError {}

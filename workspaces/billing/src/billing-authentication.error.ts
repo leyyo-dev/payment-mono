@@ -1,5 +1,6 @@
 import { ErrorDef, BaseError } from '@leyyo/core';
 import { FQN } from './namespace.ts';
+import { BILLING_INTERNAL_PARAMS } from './internal-params.ts';
 
 /**
  * The provider refused the credentials: a wrong or revoked key, a key of the other mode (live for
@@ -8,5 +9,6 @@ import { FQN } from './namespace.ts';
  */
 @ErrorDef(FQN, {
   message: 'Billing connection {{connection}} was refused its credentials ({{op}})',
+  internalParams: BILLING_INTERNAL_PARAMS,
 })
 export class BillingAuthenticationError extends BaseError {}

@@ -1,9 +1,11 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
+import { errorTexts } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   PaymentAuthenticationError,
   PaymentConflictError,
+  PaymentCurrencyMismatchError,
   PaymentDeclinedError,
   PaymentInvalidError,
   PaymentNotFoundError,
@@ -11,6 +13,7 @@ import {
   PaymentProviderError,
   PaymentQuotaError,
   PaymentRejectedError,
+  PaymentSignatureError,
   PaymentTimeoutError,
   PaymentUnavailableError,
   PaymentUnsupportedError,
@@ -334,5 +337,52 @@ describe('errors and limits', () => {
     );
     assert.ok(late instanceof PaymentTimeoutError, String(late));
     assert.equal(late.params['idempotencyKey'], undefined);
+  });
+
+  test('[payment-t541] a declined payment answers a caller with no connection or driver, while the service reads them', async () => {
+    const payment = await opened();
+    payment.native.next = fakeLibraryError({ status: 402 });
+    const e = await testTool.rejectionOf(payment.create({ ...ORDER, idempotencyKey: 'k-5' }));
+    assert.ok(e instanceof PaymentDeclinedError, String(e));
+    testMatch.like(e.params, { connection: 'main', driver: 'fake', op: 'create' });
+    assert.ok(e.message.includes('main'), e.message);
+    const json = e.toPublicJSON();
+    // The key of the call stays: the caller repeats the call with it.
+    assert.deepEqual(json.params, { op: 'create', idempotencyKey: 'k-5' });
+    assert.equal(json.message, 'Payment connection had the payment declined (create)');
+    assert.equal(errorTexts.localize(e), json.message);
+  });
+
+  test('[payment-t542] every error class of the package keeps the connection and the driver out of an answer', () => {
+    const kept = {
+      op: 'refund',
+      field: 'currency',
+      reason: 'insufficient_funds',
+      currency: 'EUR',
+      paymentCurrency: 'USD',
+    };
+    const params = { connection: 'main', driver: 'fake', ...kept };
+    for (const cls of [
+      PaymentAuthenticationError,
+      PaymentConflictError,
+      PaymentCurrencyMismatchError,
+      PaymentDeclinedError,
+      PaymentInvalidError,
+      PaymentNotFoundError,
+      PaymentOutcomeUnknownError,
+      PaymentProviderError,
+      PaymentQuotaError,
+      PaymentRejectedError,
+      PaymentSignatureError,
+      PaymentTimeoutError,
+      PaymentUnavailableError,
+      PaymentUnsupportedError,
+    ]) {
+      const error = new cls(params);
+      const json = error.toPublicJSON();
+      assert.deepEqual(json.params, kept, cls.name);
+      assert.ok(!json.message.includes('main') && !json.message.includes('fake'), json.message);
+      assert.equal(error.params['driver'], 'fake', cls.name);
+    }
   });
 });

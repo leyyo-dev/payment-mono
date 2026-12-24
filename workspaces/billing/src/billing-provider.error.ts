@@ -1,5 +1,6 @@
 import { ErrorDef, BadGatewayError } from '@leyyo/core';
 import { FQN } from './namespace.ts';
+import { BILLING_INTERNAL_PARAMS } from './internal-params.ts';
 
 /**
  * Any other failure of the provider or of the driver's library (502): a 5xx, an answer the driver
@@ -7,5 +8,6 @@ import { FQN } from './namespace.ts';
  */
 @ErrorDef(FQN, {
   message: 'Billing connection {{connection}} failed ({{op}})',
+  internalParams: BILLING_INTERNAL_PARAMS,
 })
 export class BillingProviderError extends BadGatewayError {}

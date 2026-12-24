@@ -406,11 +406,9 @@ describe('errors', () => {
     });
     const first = await testTool.rejectionOf(payment.get('pi_1'));
     assert.ok(first instanceof PaymentDeclinedError);
-    testMatch.like(first.toPublicJSON().params, {
-      connection: 'main',
-      op: 'get',
-      reason: 'insufficient_funds',
-    });
+    // The connection stays with the service; the payer's reason goes to the caller.
+    testMatch.like(first.params, { connection: 'main' });
+    assert.deepEqual(first.toPublicJSON().params, { op: 'get', reason: 'insufficient_funds' });
     api.next.push(errorOf(402, 'card_error', 'expired_card'));
     const second = await testTool.rejectionOf(payment.get('pi_1'));
     assert.equal((second as PaymentDeclinedError).params['reason'], 'expired_card');

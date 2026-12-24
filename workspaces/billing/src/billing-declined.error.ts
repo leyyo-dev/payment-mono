@@ -1,5 +1,6 @@
 import { ErrorDef, PaymentRequiredError } from '@leyyo/core';
 import { FQN } from './namespace.ts';
+import { BILLING_INTERNAL_PARAMS } from './internal-params.ts';
 
 /**
  * The payment the operation needed was declined: the first payment of a subscription, the difference
@@ -7,6 +8,7 @@ import { FQN } from './namespace.ts';
  * Ask the customer for another payment method; the same request fails again.
  */
 @ErrorDef(FQN, {
-  message: 'A payment of {{connection}} was declined ({{op}})',
+  message: 'Billing connection {{connection}} had a payment declined ({{op}})',
+  internalParams: BILLING_INTERNAL_PARAMS,
 })
 export class BillingDeclinedError extends PaymentRequiredError {}

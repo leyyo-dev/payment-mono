@@ -419,6 +419,9 @@ describe('errors', () => {
       );
       assert.ok(e instanceof cls, `${String(status)}: ${String(e)}`);
       testMatch.like(e.params, { connection: 'fake', op: 'subscribe', idempotencyKey: 's-1001' });
+      // Only the service reads the connection and the driver; a caller never gets them.
+      assert.equal(e.toPublicJSON().params['connection'], undefined);
+      assert.equal(e.toPublicJSON().params['driver'], undefined);
     }
     // A generated key is told too, so the call can be repeated with it.
     billing.failNext(fakeLibraryError({ code: 'ECONNRESET' }));

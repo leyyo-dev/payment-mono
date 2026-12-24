@@ -1,5 +1,6 @@
 import { ErrorDef, BadGatewayError } from '@leyyo/core';
 import { FQN } from './namespace.ts';
+import { PAYMENT_INTERNAL_PARAMS } from './internal-params.ts';
 
 /**
  * A change was sent and its outcome is not known, 502: the connection broke after the request was
@@ -13,5 +14,6 @@ import { FQN } from './namespace.ts';
  */
 @ErrorDef(FQN, {
   message: 'The outcome of {{op}} on payment connection {{connection}} is not known',
+  internalParams: PAYMENT_INTERNAL_PARAMS,
 })
 export class PaymentOutcomeUnknownError extends BadGatewayError {}

@@ -1,5 +1,6 @@
 import { ErrorDef, GatewayTimeoutError } from '@leyyo/core';
 import { FQN } from './namespace.ts';
+import { PAYMENT_INTERNAL_PARAMS } from './internal-params.ts';
 
 /**
  * The provider did not answer in time (`callTimeoutMs`), 504. A payment, a capture or a refund may
@@ -10,5 +11,6 @@ import { FQN } from './namespace.ts';
  */
 @ErrorDef(FQN, {
   message: 'Payment connection {{connection}} did not answer in time ({{op}})',
+  internalParams: PAYMENT_INTERNAL_PARAMS,
 })
 export class PaymentTimeoutError extends GatewayTimeoutError {}

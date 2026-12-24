@@ -68,14 +68,14 @@
   "leyyo.billing.error": {
     "BillingAuthenticationError": "Billing connection {{connection}} was refused its credentials ({{op}})",
     "BillingConflictError": "Billing connection {{connection}} met a conflicting request ({{op}})",
-    "BillingDeclinedError": "A payment of {{connection}} was declined ({{op}})",
-    "BillingInvalidError": "Billing request for {{connection}} is invalid ({{field}})",
+    "BillingDeclinedError": "Billing connection {{connection}} had a payment declined ({{op}})",
+    "BillingInvalidError": "Billing connection {{connection}} was given an invalid request ({{field}})",
     "BillingNotFoundError": "Billing connection {{connection}} has no such record ({{op}})",
     "BillingOutcomeUnknownError": "The outcome of {{op}} on billing connection {{connection}} is not known",
     "BillingProviderError": "Billing connection {{connection}} failed ({{op}})",
     "BillingQuotaError": "Billing connection {{connection}} reached a limit of the provider ({{op}})",
     "BillingRejectedError": "Billing connection {{connection}} was refused the request by the provider ({{op}})",
-    "BillingSignatureError": "Notification for {{connection}} could not be verified ({{op}})",
+    "BillingSignatureError": "Billing connection {{connection}} could not verify the notification ({{op}})",
     "BillingTimeoutError": "Billing connection {{connection}} did not answer in time ({{op}})",
     "BillingUnavailableError": "Billing connection {{connection}} is unavailable ({{op}})",
     "BillingUnsupportedError": "Billing connection {{connection}} cannot do {{op}}"

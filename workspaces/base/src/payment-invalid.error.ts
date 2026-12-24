@@ -1,5 +1,6 @@
 import { ErrorDef, BadRequestError } from '@leyyo/core';
 import { FQN } from './namespace.ts';
+import { PAYMENT_INTERNAL_PARAMS } from './internal-params.ts';
 
 /**
  * The request itself is wrong, found before anything is sent (400): an amount that is no positive
@@ -10,6 +11,7 @@ import { FQN } from './namespace.ts';
  * `reason`, `notification`. A driver also refuses so what its provider cannot take.
  */
 @ErrorDef(FQN, {
-  message: 'Payment request for {{connection}} is invalid ({{field}})',
+  message: 'Payment connection {{connection}} was given an invalid request ({{field}})',
+  internalParams: PAYMENT_INTERNAL_PARAMS,
 })
 export class PaymentInvalidError extends BadRequestError {}

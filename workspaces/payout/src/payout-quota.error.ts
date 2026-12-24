@@ -1,5 +1,6 @@
 import { ErrorDef, TooManyRequestsError } from '@leyyo/core';
 import { FQN } from './namespace.ts';
+import { PAYOUT_INTERNAL_PARAMS } from './internal-params.ts';
 
 /**
  * The provider refused the call for a rate limit or a lock held by another call on the same
@@ -8,5 +9,6 @@ import { FQN } from './namespace.ts';
  */
 @ErrorDef(FQN, {
   message: 'Payout connection {{connection}} reached a limit of the provider ({{op}})',
+  internalParams: PAYOUT_INTERNAL_PARAMS,
 })
 export class PayoutQuotaError extends TooManyRequestsError {}

@@ -1,5 +1,6 @@
 import { ErrorDef, ServiceUnavailableError } from '@leyyo/core';
 import { FQN } from './namespace.ts';
+import { PAYOUT_INTERNAL_PARAMS } from './internal-params.ts';
 
 /**
  * The provider's API cannot be reached: a refused or dropped connection, a DNS failure, a
@@ -7,5 +8,6 @@ import { FQN } from './namespace.ts';
  */
 @ErrorDef(FQN, {
   message: 'Payout connection {{connection}} is unavailable ({{op}})',
+  internalParams: PAYOUT_INTERNAL_PARAMS,
 })
 export class PayoutUnavailableError extends ServiceUnavailableError {}

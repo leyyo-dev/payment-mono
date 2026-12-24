@@ -1,5 +1,6 @@
 import { ErrorDef, NotImplementedError } from '@leyyo/core';
 import { FQN } from './namespace.ts';
+import { BILLING_INTERNAL_PARAMS } from './internal-params.ts';
 
 /**
  * The driver of the connection cannot do the operation, or a part of its request (501): its provider
@@ -9,5 +10,6 @@ import { FQN } from './namespace.ts';
  */
 @ErrorDef(FQN, {
   message: 'Billing connection {{connection}} cannot do {{op}}',
+  internalParams: BILLING_INTERNAL_PARAMS,
 })
 export class BillingUnsupportedError extends NotImplementedError {}

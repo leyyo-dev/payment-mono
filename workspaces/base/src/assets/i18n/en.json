@@ -62,15 +62,15 @@
     "PaymentAuthenticationError": "Payment connection {{connection}} was refused its credentials ({{op}})",
     "PaymentQuotaError": "Payment connection {{connection}} reached a limit of the provider ({{op}})",
     "PaymentTimeoutError": "Payment connection {{connection}} did not answer in time ({{op}})",
-    "PaymentInvalidError": "Payment request for {{connection}} is invalid ({{field}})",
-    "PaymentDeclinedError": "Payment of {{connection}} was declined ({{op}})",
+    "PaymentInvalidError": "Payment connection {{connection}} was given an invalid request ({{field}})",
+    "PaymentDeclinedError": "Payment connection {{connection}} had the payment declined ({{op}})",
     "PaymentRejectedError": "Payment connection {{connection}} was refused the request by the provider ({{op}})",
     "PaymentConflictError": "Payment connection {{connection}} met a conflicting request ({{op}})",
     "PaymentNotFoundError": "Payment connection {{connection}} has no such payment ({{op}})",
-    "PaymentSignatureError": "Notification for {{connection}} could not be verified ({{op}})",
+    "PaymentSignatureError": "Payment connection {{connection}} could not verify the notification ({{op}})",
     "PaymentUnsupportedError": "Payment connection {{connection}} cannot do {{op}}",
     "PaymentProviderError": "Payment connection {{connection}} failed ({{op}})",
-    "PaymentCurrencyMismatchError": "Payment of {{connection}} is in {{paymentCurrency}}, not in {{currency}} ({{op}})",
+    "PaymentCurrencyMismatchError": "Payment connection {{connection}} has the payment in {{paymentCurrency}}, not in {{currency}} ({{op}})",
     "PaymentOutcomeUnknownError": "The outcome of {{op}} on payment connection {{connection}} is not known"
   }
 }

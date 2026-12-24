@@ -1,5 +1,6 @@
 import { ErrorDef, UnauthorizedError } from '@leyyo/core';
 import { FQN } from './namespace.ts';
+import { PAYOUT_INTERNAL_PARAMS } from './internal-params.ts';
 
 /**
  * A notification (a webhook) could not be verified: no signature, a signature that does not match
@@ -7,6 +8,7 @@ import { FQN } from './namespace.ts';
  * Never act on it; answer the sender with an error status.
  */
 @ErrorDef(FQN, {
-  message: 'Notification for {{connection}} could not be verified ({{op}})',
+  message: 'Payout connection {{connection}} could not verify the notification ({{op}})',
+  internalParams: PAYOUT_INTERNAL_PARAMS,
 })
 export class PayoutSignatureError extends UnauthorizedError {}

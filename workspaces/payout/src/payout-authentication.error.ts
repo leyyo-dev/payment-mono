@@ -1,5 +1,6 @@
 import { ErrorDef, BaseError } from '@leyyo/core';
 import { FQN } from './namespace.ts';
+import { PAYOUT_INTERNAL_PARAMS } from './internal-params.ts';
 
 /**
  * The provider refused the credentials: a wrong or revoked secret key, a key of the other mode
@@ -8,5 +9,6 @@ import { FQN } from './namespace.ts';
  */
 @ErrorDef(FQN, {
   message: 'Payout connection {{connection}} was refused its credentials ({{op}})',
+  internalParams: PAYOUT_INTERNAL_PARAMS,
 })
 export class PayoutAuthenticationError extends BaseError {}
