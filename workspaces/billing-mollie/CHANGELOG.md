@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1 (2026-12-24)
+
+floors raised
+
 ## 0.1.0 (2026-12-24)
 
 billing: the Mollie subscriptions driver (payment-12)
