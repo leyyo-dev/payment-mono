@@ -200,6 +200,9 @@ PaymentIntent maps its object (id, status, amount, reference); `checkout.session
 `partially-refunded`; `refund.*` the `refundId`; `charge.dispute.*` the `disputeId`, the
 `disputeStatus`, the `paymentId` and the disputed amount, never the payment's `status`. Other events come with their type and id only.
 
+`stripeWire` is exported for the other packages that speak to Stripe (`@leyyo/billing-stripe`): the form encoding, the digits of an amount and the check of `Stripe-Signature`. An
+application does not need it.
+
 ## Errors
 
 `error.code` and `error.type` of Stripe's answer first, then the status (`classOfStatus` of the

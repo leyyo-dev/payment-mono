@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.12 (2026-12-24)
+
+billing: subscriptions with Stripe Billing, Paddle Billing and Mollie (@leyyo/billing*); the splits' wire code of Stripe and Paddle shared
+
 ## 0.1.11 (2026-12-24)
 
 ranges raised

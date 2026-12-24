@@ -30,6 +30,10 @@ with a health check, metrics and mapped errors. Decided 2026-11-21.
 | `workspaces/payout`          | `@leyyo/payment-payout`          | `PayoutBase`         | none                                           | built |
 | `workspaces/payout-paypal`   | `@leyyo/payment-payout-paypal`   | `PayoutPaypal`       | `HttpClient`, `oidcClientCredentials` (no SDK) | built |
 | `workspaces/payout-razorpay` | `@leyyo/payment-payout-razorpay` | `PayoutRazorpay`     | `HttpClient` (no SDK)                          | built |
+| `workspaces/billing`         | `@leyyo/billing`                 | `BillingBase`        | none                                           | built |
+| `workspaces/billing-stripe`  | `@leyyo/billing-stripe`          | `BillingStripe`      | `HttpClient` (no SDK)                          | built |
+| `workspaces/billing-paddle`  | `@leyyo/billing-paddle`          | `BillingPaddle`      | `HttpClient` (no SDK)                          | built |
+| `workspaces/billing-mollie`  | `@leyyo/billing-mollie`          | `BillingMollie`      | `HttpClient` (no SDK)                          | built |
 
 Alipay+ and the Turkish banks' virtual POS have no package; why is in the decisions below and in
 `docs/todo.md` of leyyo/common-mono.
@@ -180,11 +184,11 @@ Alipay+ and the Turkish banks' virtual POS have no package; why is in the decisi
     of Stripe and Adyen the same way.
 14. **Paddle is the merchant of record** (2026-11-21): one-off transactions only, with non-catalog
     prices (an item may name a catalog price by its `pri_` id since 2026-12-18, payment-25); `tax_mode` is `internal` by default, so the amount asked is the amount the customer
-    pays, tax included. Paddle's subscriptions are with the other billing work (decision 15).
-15. **Later phases** (2026-11-21): subscriptions and billing (Stripe Billing, Paddle Billing,
-    Mollie subscriptions, Chargebee, Recurly, Zuora, Maxio, Lago, Orb, Polar: the scope of Laravel
-    Cashier) are `docs/todo.md` of leyyo/common-mono
-    items, not half-built here. Payouts to third parties were built on 2026-12-23 (decision 23). Disputes and saved cards and customers were built on 2026-12-19
+    pays, tax included. Paddle's subscriptions are `@leyyo/billing-paddle` (decision 27).
+15. **Later phases** (2026-11-21): the billing services Chargebee, Recurly, Zuora, Maxio,
+    Lago, Orb and Polar are `docs/todo.md` of leyyo/common-mono items, not half-built here.
+    Subscriptions with Stripe Billing, Paddle Billing and Mollie were built on 2026-12-24
+    (decision 27). Payouts to third parties were built on 2026-12-23 (decision 23). Disputes and saved cards and customers were built on 2026-12-19
     (decisions 21 and 22).
 16. **The provider's reference rules win** (2026-11-21): the base takes references of 1 to 64
     characters; a driver refuses what its provider cannot keep (`reference`): PayTR's
@@ -308,6 +312,8 @@ webhook setup, its errors, the documents it relied on and its live test. In shor
   answer and notification checked with WeChat Pay's public key (or a platform certificate) by
   `Wechatpay-Serial`, the time within 5 minutes; the notification's resource decrypted with the
   APIv3 key (AES-256-GCM). No sandbox exists for API v3.
+- **Stripe Billing, Paddle Billing, Mollie subscriptions** (2026-12-24): the drivers of
+  `@leyyo/billing`; decision 27.
 
 18. **A currency of its own, an outcome not known** (2026-11-26, common-1365, an outside review):
     a capture or a refund whose amount is in another currency than the payment's fails with
@@ -532,6 +538,53 @@ attached after the start failed`) and the operation fails with it; the next one 
       referrals, iyzico's and Craftgate's sub-merchant records have nothing in common but the word.
     - Sources and what each driver refuses are in the driver READMEs. Nothing was run against a real
       account. Tests: payment-t494 … payment-t505.
+
+27. **Subscriptions are an area of their own: `@leyyo/billing`** (2026-12-24, payment-12; the area,
+    the three drivers and the scope are the user's order; every point below was decided by the agent
+    that built it, not by the user yet):
+    - **Not a feature of `PaymentBase`.** A subscription lives for years, is changed and paused, and
+      makes many payments. Like the payouts it has its own base, pool (`billings`), host and area
+      (`leyyo.billing.*`, `BILLING_*`, `billing_operations_total`). It reuses the amounts, the
+      currency tool and the notification shape of `@leyyo/payment`, its peer.
+    - **The provider owns the state.** Prices are named by the provider's ids; there is no catalog,
+      no renewal, no retry of a failed payment and no table. An application that wants a copy writes
+      it from the notifications.
+    - **Features, partial ones too.** The providers differ more than in payments (Paddle cannot
+      subscribe on the server, Mollie has no checkout), so nearly everything is a feature, and a part
+      of a request has its own (`trial`, `coupon`, `quantities`, `pause-at-period-end`, ...). The base
+      refuses a missing one with `BillingUnsupportedError` before any call.
+    - **`cancel` and `pause` always say `at`**: `now` cannot be taken back, so it is never a default.
+    - **`change` gives the whole list** of items after the change, not a difference: the same call
+      gives the same result. Paddle works that way; the Stripe driver reads the subscription and
+      sends the difference. A price that stays keeps its quantity.
+    - **Proration** is `now`, `next-invoice` (the default) or `none`: what both providers have. The
+      other modes of Paddle bill a full period and have no counterpart.
+    - **`resume` undoes a pause or a scheduled cancel**: both mean "go on". One that runs is answered
+      as it is; one that is over is refused, since a new subscription is another contract.
+    - **Statuses**: eight. `unpaid` is apart from `past-due` (the provider stopped trying), `ended`
+      from `canceled` (nobody canceled it). A status a driver does not know is `incomplete`, which gives
+      no access, with the provider's word in `providerStatus`.
+    - **Mollie's id is `cst_...:sub_...`**, since every path of Mollie needs the customer and the port
+      takes one id. **Its plan is given with the request** (`inline-plans`), since it has no catalog.
+    - **Mollie's webhook reads the payment and the subscription**: two calls per notification, since
+      Mollie tells nothing when a subscription is canceled after failed payments.
+    - **`transaction.completed`, not `transaction.paid`**, is Paddle's `invoice-paid`: both come for
+      one payment, and one event must not come out twice.
+    - **`Stripe-Version` is pinned** (an option), unlike in `@leyyo/payment-stripe`: the period moved
+      from the subscription to its items and the subscription of an invoice under `parent` between
+      versions, so an account's default would decide what the driver can read.
+    - **The wire tools of Stripe and Paddle** (`stripeWire`, `paddleWire`: forms, digits, signatures)
+      moved out of the payment drivers' classes into files of their own, exported, and the billing
+      drivers have the payment drivers as peers. A copy (rejected) would have two signature checks to
+      keep right; a package of its own (rejected) is one more to install for two files.
+    - **`list` reads at most 1000** subscriptions; a customer with more is not a customer.
+    - **The suite is `@leyyo/payment-testing/billing`**, an entry of its own, so a payment driver's
+      tests need no `@leyyo/billing`.
+    - **Not there**: a decorator for the webhook route (`verify` with the raw body does it),
+      usage records, a usage-based price in a Stripe checkout (the driver sends a quantity),
+      schedules, one-off charges on a subscription, metadata beyond the reference.
+    - Sources are in the driver READMEs. Nothing was run against a real account. Tests: payment-t507
+      … payment-t532.
 
 ## `@PaymentWebhook` on a controller under a method's `@Public()` (2026-12-24)
 

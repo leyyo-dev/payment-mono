@@ -1,0 +1,11 @@
+{
+  "leyyo.billing.stripe.BillingStripeConfig": "2.0.0",
+  "leyyo.billing.stripe.BillingStripeConfig.apiVersion": "2.0.0",
+  "leyyo.billing.stripe.BillingStripeConfig.baseUrl": "2.0.0",
+  "leyyo.billing.stripe.BillingStripeConfig.callTimeoutMs": "2.0.0",
+  "leyyo.billing.stripe.BillingStripeConfig.eager": "2.0.0",
+  "leyyo.billing.stripe.BillingStripeConfig.insecure": "2.0.0",
+  "leyyo.billing.stripe.BillingStripeConfig.secretKey": "2.0.0",
+  "leyyo.billing.stripe.BillingStripeConfig.webhookSecret": "2.0.0",
+  "leyyo.billing.stripe.BillingStripeConfig.webhookToleranceMs": "2.0.0"
+}

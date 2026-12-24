@@ -1,10 +1,11 @@
 {
   "name": "@leyyo/payment-testing",
-  "version": "0.1.11",
-  "description": "The shared tests of the payment packages of the Leyyo platform, on Vitest (paymentSuite): a dev dependency of their tests, never of production code",
+  "version": "0.1.12",
+  "description": "The shared tests of the payment and billing packages of the Leyyo platform, on Vitest (paymentSuite, billingSuite): a dev dependency of their tests, never of production code",
   "keywords": [
     "leyyo",
     "payment",
+    "billing",
     "testing",
     "stable",
     "node-only",
@@ -31,6 +32,11 @@
       "@leyyo/payment-mono": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./billing": {
+      "@leyyo/payment-mono": "./src/billing/index.ts",
+      "types": "./dist/billing/index.d.ts",
+      "default": "./dist/billing/index.js"
     }
   },
   "files": [
@@ -57,11 +63,18 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
+    "@leyyo/billing": "^0.1.0",
     "@leyyo/core": "^2.0.144",
     "@leyyo/payment": "^0.1.41",
     "vitest": "^5.0.0"
   },
+  "peerDependenciesMeta": {
+    "@leyyo/billing": {
+      "optional": true
+    }
+  },
   "devDependencies": {
+    "@leyyo/billing": "*",
     "@leyyo/core": "^2.0.144",
     "@leyyo/payment": "*",
     "@leyyo/test": "^2.0.18"

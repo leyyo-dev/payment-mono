@@ -1,0 +1,12 @@
+{
+  "leyyo.billing.paddle.BillingPaddleConfig": "2.0.0",
+  "leyyo.billing.paddle.BillingPaddleConfig.apiKey": "2.0.0",
+  "leyyo.billing.paddle.BillingPaddleConfig.apiVersion": "2.0.0",
+  "leyyo.billing.paddle.BillingPaddleConfig.baseUrl": "2.0.0",
+  "leyyo.billing.paddle.BillingPaddleConfig.callTimeoutMs": "2.0.0",
+  "leyyo.billing.paddle.BillingPaddleConfig.checkoutUrl": "2.0.0",
+  "leyyo.billing.paddle.BillingPaddleConfig.eager": "2.0.0",
+  "leyyo.billing.paddle.BillingPaddleConfig.insecure": "2.0.0",
+  "leyyo.billing.paddle.BillingPaddleConfig.webhookSecret": "2.0.0",
+  "leyyo.billing.paddle.BillingPaddleConfig.webhookToleranceMs": "2.0.0"
+}

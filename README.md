@@ -29,29 +29,33 @@ with a token its browser component made (payment-t123, payment-t236).
 
 Workspaces (each versions on its own):
 
-| Folder                       | Package                          | What it has                                                                                                                                |
-| ---------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `workspaces/base`            | `@leyyo/payment`                 | `PaymentBase`, the setup, pool, host, request checks, ISO 4217 amounts, webhook helpers, errors, metrics; `PaymentMemory` under `/testing` |
-| `workspaces/testing`         | `@leyyo/payment-testing`         | `paymentSuite`, the behaviour every driver must have, on Vitest; a dev dependency of tests only                                            |
-| `workspaces/stripe`          | `@leyyo/payment-stripe`          | `PaymentStripe`: PaymentIntents, Checkout Sessions, Refunds, `Stripe-Signature`                                                            |
-| `workspaces/http`            | `@leyyo/payment-http`            | `@PaymentWebhook`: a route of `@leyyo/server` that takes the verified notifications of a connection, with the answer its provider requires |
-| `workspaces/adyen`           | `@leyyo/payment-adyen`           | `PaymentAdyen`: Checkout API v72 sessions, payments, captures, refunds, HMAC notifications                                                 |
-| `workspaces/paypal`          | `@leyyo/payment-paypal`          | `PaymentPaypal`: Orders v2 with an OAuth token, captures, voids, refunds, verified webhooks                                                |
-| `workspaces/checkoutcom`     | `@leyyo/payment-checkoutcom`     | `PaymentCheckoutcom`: Payments, the Hosted Payments Page, `Cko-Signature`                                                                  |
-| `workspaces/mollie`          | `@leyyo/payment-mollie`          | `PaymentMollie`: the Payments API v2, its hosted checkout, captures, refunds, webhooks                                                     |
-| `workspaces/square`          | `@leyyo/payment-square`          | `PaymentSquare`: Payments, payment links, refunds, HMAC webhooks                                                                           |
-| `workspaces/braintree`       | `@leyyo/payment-braintree`       | `PaymentBraintree`: the GraphQL API for charges, captures, voids, refunds                                                                  |
-| `workspaces/razorpay`        | `@leyyo/payment-razorpay`        | `PaymentRazorpay`: Payment Links, payments, captures, refunds, signed webhooks                                                             |
-| `workspaces/mercadopago`     | `@leyyo/payment-mercadopago`     | `PaymentMercadopago`: Checkout Pro preferences, payments, refunds, `x-signature`                                                           |
-| `workspaces/paytr`           | `@leyyo/payment-paytr`           | `PaymentPaytr`: the iFrame API, status queries, refunds, hashed callbacks                                                                  |
-| `workspaces/craftgate`       | `@leyyo/payment-craftgate`       | `PaymentCraftgate`: the checkout form, stored-card payments, post-auth, refunds, signed webhooks                                           |
-| `workspaces/paddle`          | `@leyyo/payment-paddle`          | `PaymentPaddle`: one-off Billing transactions with Paddle Checkout, adjustments, `Paddle-Signature`                                        |
-| `workspaces/iyzico`          | `@leyyo/payment-iyzico`          | `PaymentIyzico`: the Checkout Form, payment details, cancels, refunds v2, `X-IYZ-SIGNATURE-V3`                                             |
-| `workspaces/payout`          | `@leyyo/payment-payout`          | `PayoutBase`: payouts to third parties (create, get, verified webhooks), its pool, host, errors, metrics; `PayoutMemory` under `/testing`  |
-| `workspaces/payout-paypal`   | `@leyyo/payment-payout-paypal`   | `PayoutPaypal`: PayPal Payouts v1, a batch of one item to an e-mail, a phone or a PayPal id                                                |
-| `workspaces/payout-razorpay` | `@leyyo/payment-payout-razorpay` | `PayoutRazorpay`: RazorpayX payouts to a fund account or a bank account, `X-Payout-Idempotency`                                            |
-| `workspaces/amazonpay`       | `@leyyo/payment-amazonpay`       | `PaymentAmazonpay`: API v2 Checkout Sessions, charges, captures, refunds, signed requests                                                  |
-| `workspaces/wechatpay`       | `@leyyo/payment-wechatpay`       | `PaymentWechatpay`: API v3 Native and H5 orders, closes, refunds, verified notifications                                                   |
+| Folder                       | Package                          | What it has                                                                                                                                                                       |
+| ---------------------------- | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `workspaces/base`            | `@leyyo/payment`                 | `PaymentBase`, the setup, pool, host, request checks, ISO 4217 amounts, webhook helpers, errors, metrics; `PaymentMemory` under `/testing`                                        |
+| `workspaces/testing`         | `@leyyo/payment-testing`         | `paymentSuite`, the behaviour every driver must have, on Vitest; a dev dependency of tests only                                                                                   |
+| `workspaces/stripe`          | `@leyyo/payment-stripe`          | `PaymentStripe`: PaymentIntents, Checkout Sessions, Refunds, `Stripe-Signature`                                                                                                   |
+| `workspaces/http`            | `@leyyo/payment-http`            | `@PaymentWebhook`: a route of `@leyyo/server` that takes the verified notifications of a connection, with the answer its provider requires                                        |
+| `workspaces/adyen`           | `@leyyo/payment-adyen`           | `PaymentAdyen`: Checkout API v72 sessions, payments, captures, refunds, HMAC notifications                                                                                        |
+| `workspaces/paypal`          | `@leyyo/payment-paypal`          | `PaymentPaypal`: Orders v2 with an OAuth token, captures, voids, refunds, verified webhooks                                                                                       |
+| `workspaces/checkoutcom`     | `@leyyo/payment-checkoutcom`     | `PaymentCheckoutcom`: Payments, the Hosted Payments Page, `Cko-Signature`                                                                                                         |
+| `workspaces/mollie`          | `@leyyo/payment-mollie`          | `PaymentMollie`: the Payments API v2, its hosted checkout, captures, refunds, webhooks                                                                                            |
+| `workspaces/square`          | `@leyyo/payment-square`          | `PaymentSquare`: Payments, payment links, refunds, HMAC webhooks                                                                                                                  |
+| `workspaces/braintree`       | `@leyyo/payment-braintree`       | `PaymentBraintree`: the GraphQL API for charges, captures, voids, refunds                                                                                                         |
+| `workspaces/razorpay`        | `@leyyo/payment-razorpay`        | `PaymentRazorpay`: Payment Links, payments, captures, refunds, signed webhooks                                                                                                    |
+| `workspaces/mercadopago`     | `@leyyo/payment-mercadopago`     | `PaymentMercadopago`: Checkout Pro preferences, payments, refunds, `x-signature`                                                                                                  |
+| `workspaces/paytr`           | `@leyyo/payment-paytr`           | `PaymentPaytr`: the iFrame API, status queries, refunds, hashed callbacks                                                                                                         |
+| `workspaces/craftgate`       | `@leyyo/payment-craftgate`       | `PaymentCraftgate`: the checkout form, stored-card payments, post-auth, refunds, signed webhooks                                                                                  |
+| `workspaces/paddle`          | `@leyyo/payment-paddle`          | `PaymentPaddle`: one-off Billing transactions with Paddle Checkout, adjustments, `Paddle-Signature`                                                                               |
+| `workspaces/iyzico`          | `@leyyo/payment-iyzico`          | `PaymentIyzico`: the Checkout Form, payment details, cancels, refunds v2, `X-IYZ-SIGNATURE-V3`                                                                                    |
+| `workspaces/payout`          | `@leyyo/payment-payout`          | `PayoutBase`: payouts to third parties (create, get, verified webhooks), its pool, host, errors, metrics; `PayoutMemory` under `/testing`                                         |
+| `workspaces/payout-paypal`   | `@leyyo/payment-payout-paypal`   | `PayoutPaypal`: PayPal Payouts v1, a batch of one item to an e-mail, a phone or a PayPal id                                                                                       |
+| `workspaces/payout-razorpay` | `@leyyo/payment-payout-razorpay` | `PayoutRazorpay`: RazorpayX payouts to a fund account or a bank account, `X-Payout-Idempotency`                                                                                   |
+| `workspaces/amazonpay`       | `@leyyo/payment-amazonpay`       | `PaymentAmazonpay`: API v2 Checkout Sessions, charges, captures, refunds, signed requests                                                                                         |
+| `workspaces/wechatpay`       | `@leyyo/payment-wechatpay`       | `PaymentWechatpay`: API v3 Native and H5 orders, closes, refunds, verified notifications                                                                                          |
+| `workspaces/billing`         | `@leyyo/billing`                 | `BillingBase`: subscriptions (subscribe, checkout, change, pause, cancel, invoices, portal, verified webhooks), its pool, host, errors, metrics; `BillingMemory` under `/testing` |
+| `workspaces/billing-stripe`  | `@leyyo/billing-stripe`          | `BillingStripe`: Stripe Billing subscriptions, Checkout Sessions, invoices, the customer portal                                                                                   |
+| `workspaces/billing-paddle`  | `@leyyo/billing-paddle`          | `BillingPaddle`: Paddle Billing subscriptions through Paddle Checkout, transactions as invoices, the customer portal                                                              |
+| `workspaces/billing-mollie`  | `@leyyo/billing-mollie`          | `BillingMollie`: Mollie subscriptions on a mandate, their payments, webhooks read back                                                                                            |
 
 Every driver goes through `HttpClient` of `@leyyo/http`; none uses a vendor SDK.
 
@@ -105,8 +109,16 @@ seller), Adyen (for Platforms, several), PayPal (platform payments, one), Craftg
 (sub-merchants, several, with `release-split`); the README of `@leyyo/payment` has the table of what
 each takes. The decisions of the base and of each driver are in
 `docs/design.md`; the providers without a driver (Alipay+, the Turkish banks' virtual POS), the
-later phases (subscriptions) and the open work are in `docs/todo.md` of
+billing services without a driver (Chargebee, Recurly, Zuora, Maxio, Lago, Orb, Polar) and the open work are in `docs/todo.md` of
 leyyo/common-mono.
+
+## Subscriptions
+
+`@leyyo/billing` is an area of its own next to the payments (2026-12-24): a customer subscribes to
+the prices of Stripe Billing or Paddle Billing or to a plan at Mollie, and the application follows
+the subscription through one set of statuses and events. The provider owns prices, renewals and
+retries; Leyyo keeps nothing. The table of what each provider has is in the README of
+`@leyyo/billing`.
 
 ## Apple Pay and Google Pay
 

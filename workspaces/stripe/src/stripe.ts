@@ -1,5 +1,4 @@
 import { BaseError, DeveloperError, type HookSet } from '@leyyo/core';
-import { webhookHmac } from '@leyyo/webhook-signature';
 import {
   PAYMENT_CALL_TIMEOUT_MS,
   PaymentAuthenticationError,
@@ -52,17 +51,10 @@ import {
   PaymentStripeConfig,
   type PaymentStripeOptions,
 } from './config/stripe.config.ts';
+import { stripeWire, type StripeFields } from './wire.ts';
 
 /** The setup of `PaymentStripe`: `.configure(...)`, `.attach()`. */
 export class PaymentStripeSetup extends PaymentSetup<PaymentStripe, PaymentStripeOptions> {}
-
-/** A value of a form of Stripe: nested objects and lists become `a[b][0]=...`. */
-type StripeValue = string | number | boolean | undefined | StripeFields | readonly StripeValue[];
-
-/** The fields of a form of Stripe. */
-interface StripeFields {
-  readonly [key: string]: StripeValue;
-}
 
 /** A Charge, as `latest_charge` is expanded. */
 interface StripeCharge {
@@ -172,12 +164,6 @@ interface StripeError {
     readonly decline_code?: string;
   };
 }
-
-/**
- * The digits Stripe takes for a currency where it differs from ISO 4217: ISK and UGX as two
- * decimals (always `00`), MGA as none.
- */
-const EXPONENTS: Readonly<Record<string, number>> = { ISK: 2, UGX: 2, MGA: 0 };
 
 /** The three-decimal currencies, whose amounts Stripe takes only with a last digit of 0. */
 const THREE_DECIMALS = new Set(['BHD', 'JOD', 'KWD', 'OMR', 'TND']);
@@ -471,7 +457,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     };
     const refund = await this._post<StripeRefund>(native, 'v1/refunds', fields, signal, wire);
     const { id, status } = refund;
-    const amount = this._moneyOf(refund.amount, refund.currency);
+    const amount = stripeWire.moneyOf(refund.amount, refund.currency);
     if (typeof id !== 'string' || typeof status !== 'string' || amount === undefined) {
       throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
     }
@@ -655,24 +641,14 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
         },
       );
     }
-    const header = wire.headers['stripe-signature'] ?? this.unverified('no-signature');
-    const parts = header.split(',').map((p) => p.trim().split('='));
-    const timestamp = parts.find(([k]) => k === 't')?.[1];
-    const signatures = parts.filter(([k]) => k === 'v1').map(([, v]) => v);
-    if (timestamp === undefined || signatures.length === 0) {
-      this.unverified('malformed-signature');
-    }
-    const expected = webhookHmac.hmac(
-      'sha256',
+    const problem = stripeWire.signatureProblem(
+      wire.headers['stripe-signature'],
+      wire.bytes,
       webhookSecret,
-      Buffer.concat([Buffer.from(`${timestamp}.`, 'utf8'), wire.bytes]),
-      'hex',
+      this.webhookToleranceMs,
     );
-    if (!signatures.some((s) => webhookHmac.isEqual(expected, s))) {
-      this.unverified('signature');
-    }
-    if (!webhookHmac.isFresh(timestamp, this.webhookToleranceMs)) {
-      this.unverified('timestamp');
+    if (problem !== undefined) {
+      this.unverified(problem);
     }
     return Promise.resolve([this._eventOf(JSON.parse(wire.text) as StripeEvent)]);
   }
@@ -832,7 +808,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     signal: AbortSignal,
     wire: { readonly idempotencyKey: string },
   ): Promise<T> {
-    const { body } = await native.post<T>(path, this._encode(fields), {
+    const { body } = await native.post<T>(path, stripeWire.encode(fields), {
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
         'Idempotency-Key': wire.idempotencyKey,
@@ -843,55 +819,18 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     return body;
   }
 
-  /** A form of Stripe: `a[b][0][c]=v`, `undefined` left out. */
-  private _encode(fields: StripeFields): string {
-    const form = new URLSearchParams();
-    const add = (key: string, value: StripeValue): void => {
-      if (value === undefined) {
-        return;
-      }
-      if (Array.isArray(value)) {
-        (value as readonly StripeValue[]).forEach((v, i) => {
-          add(`${key}[${String(i)}]`, v);
-        });
-      } else if (typeof value === 'object') {
-        for (const [k, v] of Object.entries(value as StripeFields)) {
-          add(`${key}[${k}]`, v);
-        }
-      } else {
-        form.append(key, String(value));
-      }
-    };
-    for (const [key, value] of Object.entries(fields)) {
-      add(key, value);
-    }
-    return form.toString();
-  }
-
   /**
    * An amount in Stripe's minor units.
    * @throws {PaymentInvalidError} `amount` for an amount Stripe cannot take (a fraction of MGA,
    * a last digit of a three-decimal currency).
    */
   private _amountOf(amount: WireAmount, op: 'create' | 'checkout' | 'capture' | 'refund'): number {
-    const to = EXPONENTS[amount.currency] ?? amount.exponent;
+    const to = stripeWire.exponentOf(amount.currency) ?? amount.exponent;
     const value = paymentCurrencyTool.rescale(amount.value, amount.exponent, to);
     if (value === undefined || (THREE_DECIMALS.has(amount.currency) && value % 10 !== 0)) {
       this.refuse(op, 'amount');
     }
     return value;
-  }
-
-  /** An amount of Stripe in ISO 4217 minor units; `undefined` when it cannot be read. */
-  private _moneyOf(value: unknown, currency: unknown): PaymentAmount | undefined {
-    if (typeof value !== 'number' || typeof currency !== 'string') {
-      return undefined;
-    }
-    const code = currency.toUpperCase();
-    const iso = paymentCurrencyTool.findExponent(code);
-    const scaled =
-      iso === undefined ? value : paymentCurrencyTool.rescale(value, EXPONENTS[code] ?? iso, iso);
-    return scaled === undefined ? undefined : { value: scaled, currency: code };
   }
 
   /**
@@ -932,16 +871,16 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
    */
   private _paymentOf(intent: StripeIntent): Payment {
     const { id, status } = intent;
-    const amount = this._moneyOf(intent.amount, intent.currency);
+    const amount = stripeWire.moneyOf(intent.amount, intent.currency);
     if (typeof id !== 'string' || typeof status !== 'string' || amount === undefined) {
       throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'read' });
     }
     const charge = typeof intent.latest_charge === 'object' ? intent.latest_charge : undefined;
-    const captured = this._moneyOf(
+    const captured = stripeWire.moneyOf(
       charge?.amount_captured ?? intent.amount_received,
       intent.currency,
     );
-    const refunded = this._moneyOf(charge?.amount_refunded, intent.currency);
+    const refunded = stripeWire.moneyOf(charge?.amount_refunded, intent.currency);
     const failure = intent.last_payment_error?.decline_code ?? intent.last_payment_error?.code;
     const mapped = this._statusOf(status, failure, captured, refunded);
     const redirect = intent.next_action?.redirect_to_url?.url;
@@ -976,7 +915,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
       throw new PaymentProviderError({ connection: this.name, driver: this.tech, op });
     }
     const mapped = DISPUTE_STATUSES[status] ?? 'under-review';
-    const amount = this._moneyOf(dispute.amount, dispute.currency);
+    const amount = stripeWire.moneyOf(dispute.amount, dispute.currency);
     const dueBy = dispute.evidence_details?.due_by;
     const isOpen = mapped === 'needs-response' || mapped === 'inquiry';
     return {
@@ -1060,7 +999,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
       const charge = object as StripeCharge & { amount?: number; currency?: string };
       const refunded = charge.amount_refunded ?? 0;
       const captured = charge.amount_captured ?? charge.amount ?? 0;
-      const amount = this._moneyOf(
+      const amount = stripeWire.moneyOf(
         type === 'charge.refunded' ? refunded : captured,
         charge.currency,
       );
@@ -1078,7 +1017,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     }
     if (type.startsWith('refund.')) {
       const refund = object as StripeRefund;
-      const amount = this._moneyOf(refund.amount, refund.currency);
+      const amount = stripeWire.moneyOf(refund.amount, refund.currency);
       return {
         ...base,
         ...(refund.id === undefined ? {} : { refundId: refund.id }),
@@ -1094,7 +1033,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
    * Charge, so the payment's status is not told.
    */
   private _disputeEventOf(dispute: StripeDispute): Omit<PaymentEvent, 'type'> {
-    const amount = this._moneyOf(dispute.amount, dispute.currency);
+    const amount = stripeWire.moneyOf(dispute.amount, dispute.currency);
     const status = dispute.status === undefined ? undefined : DISPUTE_STATUSES[dispute.status];
     return {
       ...(typeof dispute.payment_intent === 'string' ? { paymentId: dispute.payment_intent } : {}),
@@ -1106,7 +1045,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
 
   /** The fields of an event of a Checkout Session. */
   private _sessionEventOf(type: string, session: StripeSession): Omit<PaymentEvent, 'type'> {
-    const amount = this._moneyOf(session.amount_total, session.currency);
+    const amount = stripeWire.moneyOf(session.amount_total, session.currency);
     const status: PaymentStatus | undefined =
       type === 'checkout.session.expired'
         ? 'expired'

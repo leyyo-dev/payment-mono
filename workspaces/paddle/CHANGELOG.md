@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.26 (2026-12-24)
+
+billing: subscriptions with Stripe Billing, Paddle Billing and Mollie (@leyyo/billing*); the splits' wire code of Stripe and Paddle shared
+
 ## 0.1.25 (2026-12-23)
 
 tests: real-run records in the remaining suites, a describe per server, targets that name the sandbox (site-33)

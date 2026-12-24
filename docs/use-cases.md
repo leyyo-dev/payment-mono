@@ -713,3 +713,74 @@ if (payment.supports('release-split')) {
 
 **payment-u506** payment-t494, payment-t495, payment-t496, payment-t497, payment-t498,
 payment-t499, payment-t500, payment-t501, payment-t502, payment-t503, payment-t504, payment-t505
+
+## Selling a subscription (2026-12-24)
+
+**Situation.** Velo sells its software to rental shops: a monthly plan per shop, a trial of two
+weeks, more seats when a shop hires. Shops abroad pay through Stripe; in some countries Paddle sells
+in its own name and takes care of the sales tax. A shop must never be billed twice because a call
+timed out.
+
+**In NestJS.** The application uses each provider's SDK by hand. A change of seats is a difference of
+items at Stripe and the whole list at Paddle, a cancel at the end of the period is a flag at one and
+an action at the other, and what a provider cannot do shows up in production.
+
+**What Leyyo offers.** `@leyyo/billing` with one contract for `@leyyo/billing-stripe`,
+`@leyyo/billing-paddle` and `@leyyo/billing-mollie`; the prices stay the provider's:
+
+```ts
+const billing = billings.get();
+const { url } = await billing.checkout({
+  items: [{ priceId: 'price_...', quantity: shop.seats }],
+  reference: shop.id,
+  ...(billing.supports('trial') ? { trialDays: 14 } : {}),
+  returnUrl: 'https://velo.example/welcome', // not with Paddle, whose checkout runs on your own page
+});
+
+// The shop hired somebody: what it has after the change, billed with the next invoice.
+await billing.change({ subscriptionId, items: [{ priceId: 'price_...', quantity: shop.seats }] });
+await billing.cancel({ subscriptionId, at: 'period-end' });
+```
+
+**What it brings.**
+
+- A change says what the shop has afterwards; the same call twice gives the same subscription.
+- What a provider lacks is refused by name before any call, and `supports` tells it beforehand.
+- An unknown outcome is an error of its own, with the key to ask again where the provider takes one.
+
+**payment-u533** payment-t507, payment-t508, payment-t509, payment-t515, payment-t516, payment-t518,
+payment-t519, payment-t521, payment-t522, payment-t524, payment-t525, payment-t527, payment-t528
+
+## Access that follows the subscription (2026-12-24)
+
+**Situation.** A shop that pays may open the software, one that stopped paying may not. The provider
+renews at night, tries a failed card again for days and cancels in the end; the application hears of
+it only through webhooks, twice at times and out of order.
+
+**In NestJS.** A controller per provider checks a signature by hand and switches over its event names;
+which statuses still give access is decided again for each of them.
+
+**What Leyyo offers.** `verify` checks the notification and names what happened with one literal, `get`
+reads the one status:
+
+```ts
+for (const event of await billing.verify({ headers, body: rawBody })) {
+  if (event.kind !== undefined && event.subscriptionId !== undefined) {
+    const now = await billing.get(event.subscriptionId);
+    await shops.setAccess(now.reference, now.status === 'active' || now.status === 'trialing');
+    if (event.kind === 'payment-failed' && now.paymentUrl !== undefined) {
+      await mails.askToPay(now.reference, now.paymentUrl);
+    }
+  }
+}
+```
+
+**What it brings.**
+
+- Six kinds of events and eight statuses for three providers, with the provider's own word beside.
+- Reading the subscription makes the order and the number of the notifications unimportant.
+- Mollie's unsigned webhook is as safe as a signed one: the payment is read back with the key.
+- Leyyo keeps no copy that could disagree with the provider.
+
+**payment-u534** payment-t510, payment-t511, payment-t517, payment-t520, payment-t523, payment-t526,
+payment-t529

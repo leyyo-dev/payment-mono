@@ -162,6 +162,9 @@ and no `answer-dispute`: Paddle has no API for either. The action names are thos
 from it as known on 2026-12-19; to check on an account (payment-28). Other events come with their
 type and id only.
 
+`paddleWire` is exported for the other packages that speak to Paddle (`@leyyo/billing-paddle`): the amounts and the check of `Paddle-Signature`. An
+application does not need it.
+
 ## Errors
 
 | Paddle `error.code`                                                                                               | Error                        |

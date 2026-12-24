@@ -7,3 +7,10 @@ export {
   type PaymentStripeOptions,
 } from './config/stripe.config.ts';
 export { PaymentStripe, PaymentStripeSetup } from './stripe.ts';
+export {
+  stripeWire,
+  type StripeFields,
+  type StripeSignatureProblem,
+  type StripeValue,
+  type StripeWire,
+} from './wire.ts';

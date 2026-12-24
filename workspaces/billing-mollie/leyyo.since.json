@@ -1,0 +1,9 @@
+{
+  "leyyo.billing.mollie.BillingMollieConfig": "2.0.0",
+  "leyyo.billing.mollie.BillingMollieConfig.apiKey": "2.0.0",
+  "leyyo.billing.mollie.BillingMollieConfig.baseUrl": "2.0.0",
+  "leyyo.billing.mollie.BillingMollieConfig.callTimeoutMs": "2.0.0",
+  "leyyo.billing.mollie.BillingMollieConfig.eager": "2.0.0",
+  "leyyo.billing.mollie.BillingMollieConfig.insecure": "2.0.0",
+  "leyyo.billing.mollie.BillingMollieConfig.webhookUrl": "2.0.0"
+}

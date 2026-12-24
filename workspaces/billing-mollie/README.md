@@ -1,0 +1,168 @@
+<!-- prettier-ignore-start -->
+<!-- banner:start -->
+```text
+░██       ░██░██░██░██
+░██          ░██░██
+░████████ ░██░██░██░██░████████  ░████████
+░██    ░██░██░██░██░██░██    ░██░██    ░██
+░██    ░██░██░██░██░██░██    ░██░██    ░██
+░███   ░██░██░██░██░██░██    ░██░██   ░███
+░██░█████ ░██░██░██░██░██    ░██ ░█████░██
+                                       ░██
+                                 ░███████
+
+                         ░██░██░██
+                         ░██░██
+░█████████████  ░███████ ░██░██░██ ░███████
+░██   ░██   ░██░██    ░██░██░██░██░██    ░██
+░██   ░██   ░██░██    ░██░██░██░██░█████████
+░██   ░██   ░██░██    ░██░██░██░██░██
+░██   ░██   ░██ ░███████ ░██░██░██ ░███████
+```
+<!-- banner:end -->
+<!-- prettier-ignore-end -->
+
+🟩 leyyo
+🟩 payment
+🟩 billing
+🟩 subscription
+🟩 mollie
+🟩 http
+🟩 experimental
+
+🟦 typescript
+
+🟥 x-be-component
+🟥 x-mr-child
+
+Stability: experimental, no stability promise yet.
+
+# @leyyo/billing-mollie
+
+The [Mollie subscriptions](https://docs.mollie.com/docs/recurring-payments) driver of the Leyyo
+billing area: a plan charged on a customer's mandate, its changes, its payments and its webhooks,
+through `HttpClient` of `@leyyo/http`, without Mollie's SDK. It extends `BillingBase` of
+`@leyyo/billing`, so it has the same operations, setup, health check, metrics and errors as every
+billing driver. The application attaches an http-client provider (`@leyyo/http-fetch`,
+`@leyyo/http-axios`).
+
+Mollie charges a **mandate**, which a first payment of the customer sets up. Take that payment with
+`@leyyo/payment-mollie` and a `customerId`; subscribe once it is paid:
+
+```ts
+import { FetchProvider } from '@leyyo/http-fetch';
+import { BILLING_MOLLIE_CONFIG, BillingMollie } from '@leyyo/billing-mollie';
+
+FetchProvider.create().client({ timeoutMs: 30_000 }).attach();
+const billing = BillingMollie.configure(BILLING_MOLLIE_CONFIG).attach(); // `main`, BILLING_MOLLIE_*
+
+const made = await billing.subscribe({
+  customerId: 'cst_...',
+  items: [
+    {
+      plan: {
+        name: 'Velo Pro',
+        amount: { value: 1050, currency: 'EUR' },
+        interval: { unit: 'month' },
+      },
+    },
+  ],
+  reference: 'account-1001',
+}); // { id: 'cst_...:sub_...', status: 'active', ... }
+```
+
+| Option          | `BILLING_MOLLIE_*` | Default                  | What it is                                                                                                   |
+| --------------- | ------------------ | ------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `apiKey`        | `API_KEY`          | required                 | the API key (`live_...`, `test_...`) or an organization access token (`access_...`)                          |
+| `webhookUrl`    | `WEBHOOK_URL`      | none                     | where Mollie posts the payments of a subscription; without it nothing is told                                |
+| `baseUrl`       | `BASE_URL`         | `https://api.mollie.com` | the address of the API (a proxy, a test)                                                                     |
+| `insecure`      | `INSECURE_REASON`  | none                     | `{ reason }`: the exception from the transport policy of `@leyyo/core` for an `http://` baseUrl off loopback |
+| `callTimeoutMs` | `CALL_TIMEOUT_MS`  | 1 minute                 | one call; `0` for none                                                                                       |
+| `eager`         | `EAGER`            | off                      | open the connection at start, not on its first operation; `BILLING_EAGER` wins over it                       |
+
+The key and the addresses are sealed; the key is `@Secret()`. A key of another form stops the
+connect (`leyyo.billing.mollie.missing-key`). Opening makes no call. The client sends no
+correlation id and no baggage.
+
+## Operations
+
+| Operation   | Mollie                                                              |
+| ----------- | ------------------------------------------------------------------- |
+| `subscribe` | `POST /v2/customers/:customerId/subscriptions`                      |
+| `get`       | `GET /v2/customers/:customerId/subscriptions/:id`                   |
+| `list`      | `GET /v2/customers/:customerId/subscriptions`, up to 4 pages of 250 |
+| `change`    | `PATCH /v2/customers/:customerId/subscriptions/:id`                 |
+| `cancel`    | `DELETE /v2/customers/:customerId/subscriptions/:id`                |
+| `invoices`  | `GET /v2/customers/:customerId/subscriptions/:id/payments`          |
+| `verify`    | `GET /v2/payments/:id` and the subscription                         |
+
+Missing: `checkout`, `portal`, `pause`, `resume`, `cancel-at-period-end`, `price-ids`,
+`several-items`, `quantities`, `coupon` and `proration`.
+
+- **The id** of a subscription is `cst_...:sub_...`: Mollie's paths need the customer. Keep it whole.
+- **Plan**: `name` is the description, which must be unique among the customer's active
+  subscriptions. The longest interval is a year (365 days, 52 weeks, 12 months), else
+  `BillingInvalidError` with the field `plan`; `year` is sent as 12 months.
+- **Trial**: `trialDays` moves the start date (UTC); Mollie knows no trial, so the status is `active`.
+- **Payment method** is the mandate (`mdt_...`); Mollie picks a valid one when missing.
+- **Change** replaces the amount (of future payments), the interval and the description. A canceled
+  subscription cannot be changed.
+- **Cancel** is at once; the paid period is not told apart. To end it later, keep the date and
+  cancel then.
+- **Invoices** are the payments of the subscription.
+- **Idempotency**: `subscribe` only; Mollie keeps a key for an hour.
+- No retries. In the test mode a subscription stops after 10 payments.
+
+## Statuses
+
+| Subscription | `BillingStatus` |     | Payment                         | `BillingInvoiceStatus` |
+| ------------ | --------------- | --- | ------------------------------- | ---------------------- |
+| `pending`    | `incomplete`    |     | `open`, `pending`, `authorized` | `open`                 |
+| `active`     | `active`        |     | `paid`                          | `paid`                 |
+| `suspended`  | `unpaid`        |     | `failed`                        | `failed`               |
+| `canceled`   | `canceled`      |     | `canceled`, `expired`           | `void`                 |
+| `completed`  | `ended`         |     |                                 |                        |
+
+Mollie derives the status from the customer and the mandate and describes no single one of them;
+that `suspended` means `unpaid` is this driver's reading.
+
+## Webhooks
+
+Give your address as `webhookUrl`; it goes with every subscription. Mollie posts only the id of a
+payment, unsigned, so `verify` trusts nothing of the post: it reads the payment and its
+subscription with the key. A payment Mollie does not know is `BillingSignatureError`.
+
+| Payment          | `kind`           |
+| ---------------- | ---------------- |
+| `paid`           | `invoice-paid`   |
+| `failed`         | `payment-failed` |
+| any other status | none             |
+
+Mollie posts nothing when a subscription is made, changed or canceled: the application did it, or
+read `status` of the event after a failed payment. Mollie tries a failed payment up to 5 times and
+then cancels the subscription. A payment without a subscription (the first one) has the `type`
+`payment.updated` only; give it to `@leyyo/payment-mollie`. There is no event `id`: the pair of
+`invoiceId` and `kind` tells a repeated one.
+
+## Errors
+
+| Mollie                                                        | Error                        |
+| ------------------------------------------------------------- | ---------------------------- |
+| 401, 403                                                      | `BillingAuthenticationError` |
+| 404                                                           | `BillingNotFoundError`       |
+| 409                                                           | `BillingConflictError`       |
+| 429                                                           | `BillingQuotaError`          |
+| another 4xx (422: no valid mandate, a description used twice) | `BillingRejectedError`       |
+| a change answered 5xx; the connection broke after it was sent | `BillingOutcomeUnknownError` |
+| 502, 503 of a read; Mollie not reached                        | `BillingUnavailableError`    |
+| the call's time limit                                         | `BillingTimeoutError`        |
+| another 5xx of a read; an answer without an id or a status    | `BillingProviderError`       |
+
+Relied on: Mollie's reference of [subscriptions](https://docs.mollie.com/reference/create-subscription),
+[their payments](https://docs.mollie.com/reference/list-subscription-payments),
+[idempotency](https://docs.mollie.com/reference/api-idempotency) and
+[webhooks](https://docs.mollie.com/reference/webhooks), and
+[recurring payments](https://docs.mollie.com/docs/recurring-payments), read on 2026-12-24. Tested
+against a fake HTTP server only (payment-t527 to payment-t529 and `billingSuite`); the live test
+(payment-t532) runs with a test key in `BILLING_MOLLIE_API_KEY` and a customer with a mandate in
+`BILLING_MOLLIE_TEST_CUSTOMER_ID` and has not been run yet.

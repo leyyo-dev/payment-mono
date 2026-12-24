@@ -1,5 +1,4 @@
 import { BaseError, DeveloperError, type HookSet } from '@leyyo/core';
-import { webhookHmac } from '@leyyo/webhook-signature';
 import {
   PAYMENT_CALL_TIMEOUT_MS,
   PaymentAuthenticationError,
@@ -9,9 +8,7 @@ import {
   PaymentQuotaError,
   PaymentSetup,
   PaymentTimeoutError,
-  paymentCurrencyTool,
   type Payment,
-  type PaymentAmount,
   type PaymentCheckout,
   type PaymentDisputeStatus,
   type PaymentErrorClass,
@@ -42,6 +39,7 @@ import {
   PaymentPaddleConfig,
   type PaymentPaddleOptions,
 } from './config/paddle.config.ts';
+import { paddleWire } from './wire.ts';
 
 /** The setup of `PaymentPaddle`: `.configure(...)`, `.attach()`. */
 export class PaymentPaddleSetup extends PaymentSetup<PaymentPaddle, PaymentPaddleOptions> {}
@@ -146,9 +144,6 @@ const CUSTOMER = 'ctm_';
 
 /** The quantity Paddle takes for a non-catalog price unless told: 1 to 100. */
 const MAX_DEFAULT_QUANTITY = 100;
-/** Digits only: Paddle's amounts are strings of the lowest denomination. */
-const DIGITS = /^\d+$/;
-
 /**
  * Paddle Billing (a merchant of record) over its API through `HttpClient` of `@leyyo/http`,
  * without the SDK: JSON bodies, the API key as a bearer token, one-off transactions only.
@@ -352,7 +347,7 @@ export class PaymentPaddle extends PaymentBase<HttpClient, PaymentPaddleOptions>
     );
     const adjustment = answer.data ?? {};
     const { id, status } = adjustment;
-    const amount = this._moneyOf(
+    const amount = paddleWire.moneyOf(
       adjustment.totals?.total,
       adjustment.totals?.currency_code ?? adjustment.currency_code,
     );
@@ -391,24 +386,14 @@ export class PaymentPaddle extends PaymentBase<HttpClient, PaymentPaddleOptions>
         },
       );
     }
-    const header = wire.headers['paddle-signature'] ?? this.unverified('no-signature');
-    const parts = header.split(';').map((p) => p.trim().split('='));
-    const ts = parts.find(([k]) => k === 'ts')?.[1];
-    const signatures = parts.filter(([k]) => k === 'h1').map(([, v]) => v);
-    if (ts === undefined || signatures.length === 0) {
-      this.unverified('malformed-signature');
-    }
-    const expected = webhookHmac.hmac(
-      'sha256',
+    const problem = paddleWire.signatureProblem(
+      wire.headers['paddle-signature'],
+      wire.bytes,
       webhookSecret,
-      Buffer.concat([Buffer.from(`${ts}:`, 'utf8'), wire.bytes]),
-      'hex',
+      this.webhookToleranceMs,
     );
-    if (!signatures.some((s) => webhookHmac.isEqual(expected, s))) {
-      this.unverified('signature');
-    }
-    if (!webhookHmac.isFresh(ts, this.webhookToleranceMs)) {
-      this.unverified('timestamp');
+    if (problem !== undefined) {
+      this.unverified(problem);
     }
     return Promise.resolve([this._eventOf(JSON.parse(wire.text) as PaddleNotification)]);
   }
@@ -481,17 +466,6 @@ export class PaymentPaddle extends PaymentBase<HttpClient, PaymentPaddleOptions>
     return items;
   }
 
-  /** An amount of Paddle (a string of the lowest denomination); `undefined` when unreadable. */
-  private _moneyOf(value: unknown, currency: unknown): PaymentAmount | undefined {
-    if (typeof value !== 'string' || !DIGITS.test(value) || typeof currency !== 'string') {
-      return undefined;
-    }
-    const minor = Number(value);
-    return Number.isSafeInteger(minor) && paymentCurrencyTool.isKnown(currency)
-      ? { value: minor, currency }
-      : undefined;
-  }
-
   /**
    * A transaction, mapped: approved refund adjustments make `partially-refunded` and `refunded`.
    * @throws {PaymentProviderError} for an answer without an id, a status or an amount.
@@ -499,13 +473,19 @@ export class PaymentPaddle extends PaymentBase<HttpClient, PaymentPaddleOptions>
   private _paymentOf(transaction: PaddleTransaction): Payment {
     const { id, status } = transaction;
     const totals = transaction.details?.totals;
-    const amount = this._moneyOf(totals?.grand_total ?? totals?.total, transaction.currency_code);
+    const amount = paddleWire.moneyOf(
+      totals?.grand_total ?? totals?.total,
+      transaction.currency_code,
+    );
     if (typeof id !== 'string' || typeof status !== 'string' || amount === undefined) {
       throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'read' });
     }
     const refunded = (transaction.adjustments ?? [])
       .filter((a) => a.action === 'refund' && a.status === 'approved')
-      .reduce((sum, a) => sum + (this._moneyOf(a.totals?.total, amount.currency)?.value ?? 0), 0);
+      .reduce(
+        (sum, a) => sum + (paddleWire.moneyOf(a.totals?.total, amount.currency)?.value ?? 0),
+        0,
+      );
     const base = STATUSES[status] ?? 'pending';
     const mapped: PaymentStatus =
       base === 'succeeded' && refunded > 0
@@ -555,7 +535,7 @@ export class PaymentPaddle extends PaymentBase<HttpClient, PaymentPaddleOptions>
       type.startsWith('adjustment.') &&
       (data.action === 'refund' || disputeStatus !== undefined)
     ) {
-      const amount = this._moneyOf(
+      const amount = paddleWire.moneyOf(
         data.totals?.total,
         data.totals?.currency_code ?? data.currency_code,
       );

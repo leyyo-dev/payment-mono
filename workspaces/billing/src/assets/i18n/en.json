@@ -1,0 +1,81 @@
+{
+  "leyyo.billing.BillingStatus": {
+    "incomplete": "Incomplete",
+    "trialing": "In trial",
+    "active": "Active",
+    "past-due": "Past due",
+    "unpaid": "Unpaid",
+    "paused": "Paused",
+    "canceled": "Canceled",
+    "ended": "Ended"
+  },
+  "leyyo.billing.BillingInvoiceStatus": {
+    "draft": "Draft",
+    "open": "Open",
+    "paid": "Paid",
+    "failed": "Payment failed",
+    "void": "Void",
+    "uncollectible": "Uncollectible"
+  },
+  "leyyo.billing.BillingEventKind": {
+    "created": "Subscription created",
+    "changed": "Subscription changed",
+    "trial-ending": "Trial ending soon",
+    "payment-failed": "Payment failed",
+    "invoice-paid": "Invoice paid",
+    "canceled": "Subscription canceled"
+  },
+  "leyyo.billing.BillingProration": {
+    "now": "Bill the difference now",
+    "next-invoice": "Bill the difference on the next invoice",
+    "none": "Do not bill the difference"
+  },
+  "leyyo.billing.BillingMoment": {
+    "now": "Now",
+    "period-end": "At the end of the period"
+  },
+  "leyyo.billing.BillingIntervalUnit": {
+    "day": "Day",
+    "week": "Week",
+    "month": "Month",
+    "year": "Year"
+  },
+  "leyyo.billing.BillingFeature": {
+    "subscribe": "Subscribe a customer",
+    "checkout": "Hosted checkout",
+    "get": "Read a subscription",
+    "list": "List the subscriptions of a customer",
+    "change": "Change a subscription",
+    "cancel": "Cancel a subscription",
+    "resume": "Resume a subscription",
+    "pause": "Pause a subscription",
+    "invoices": "List the invoices of a subscription",
+    "portal": "Customer portal",
+    "verify": "Verify notifications",
+    "cancel-at-period-end": "Cancel at the end of the period",
+    "pause-now": "Pause at once",
+    "pause-at-period-end": "Pause at the end of the period",
+    "price-ids": "Prices of the provider's catalog",
+    "inline-plans": "Plans given with the request",
+    "several-items": "Several items",
+    "quantities": "Quantities",
+    "trial": "Trial",
+    "coupon": "Coupon",
+    "proration": "Choice of proration"
+  },
+  "leyyo.billing.error": {
+    "BillingAuthenticationError": "Billing connection {{connection}} was refused its credentials ({{op}})",
+    "BillingConflictError": "Billing connection {{connection}} met a conflicting request ({{op}})",
+    "BillingDeclinedError": "A payment of {{connection}} was declined ({{op}})",
+    "BillingInvalidError": "Billing request for {{connection}} is invalid ({{field}})",
+    "BillingNotFoundError": "Billing connection {{connection}} has no such record ({{op}})",
+    "BillingOutcomeUnknownError": "The outcome of {{op}} on billing connection {{connection}} is not known",
+    "BillingProviderError": "Billing connection {{connection}} failed ({{op}})",
+    "BillingQuotaError": "Billing connection {{connection}} reached a limit of the provider ({{op}})",
+    "BillingRejectedError": "Billing connection {{connection}} was refused the request by the provider ({{op}})",
+    "BillingSignatureError": "Notification for {{connection}} could not be verified ({{op}})",
+    "BillingTimeoutError": "Billing connection {{connection}} did not answer in time ({{op}})",
+    "BillingUnavailableError": "Billing connection {{connection}} is unavailable ({{op}})",
+    "BillingUnsupportedError": "Billing connection {{connection}} cannot do {{op}}"
+  }
+}

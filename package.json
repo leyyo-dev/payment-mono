@@ -23,6 +23,7 @@
   "type": "module",
   "workspaces": [
     "workspaces/base",
+    "workspaces/billing",
     "workspaces/testing",
     "workspaces/stripe",
     "workspaces/adyen",
@@ -42,7 +43,10 @@
     "workspaces/http",
     "workspaces/payout",
     "workspaces/payout-paypal",
-    "workspaces/payout-razorpay"
+    "workspaces/payout-razorpay",
+    "workspaces/billing-stripe",
+    "workspaces/billing-paddle",
+    "workspaces/billing-mollie"
   ],
   "engines": {
     "node": ">=24"
