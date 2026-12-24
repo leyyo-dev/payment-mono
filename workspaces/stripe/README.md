@@ -83,7 +83,9 @@ Since 2026-12-02 (common-1660) an `http://` `baseUrl` off loopback is refused wh
 | `cancel`                   | `POST /v1/payment_intents/{id}/cancel`                                 |
 | `refund`, partial, several | `POST /v1/refunds` (`payment_intent`, `amount`)                        |
 | `verify`                   | `Stripe-Signature`                                                     |
-| `splits`                   | a destination charge of one connected account                          |
+| `splits`                   | one connected account: a destination charge; several: transfers        |
+| `release-split`            | `POST /v1/transfers`                                                   |
+| `hold-split`               | `POST /v1/transfers/{id}/reversals`                                    |
 | `get-dispute`              | `GET /v1/disputes/{id}`                                                |
 | `answer-dispute`           | `POST /v1/disputes/{id}/close`, `POST /v1/disputes/{id}` (`submit`)    |
 | `saved-customers`          | `POST /v1/customers`, `DELETE /v1/customers/{id}`                      |
@@ -143,14 +145,15 @@ Since 2026-12-02 (common-1660) an `http://` `baseUrl` off loopback is refused wh
 
 ## Splits
 
-Stripe Connect, as a destination charge (payment-t499, payment-t500; written against the
-documentation on 2026-12-24 and tested against the fake only, not on a test account with Connect):
+Stripe Connect (payment-t499, payment-t500, payment-t539, payment-t540; written against the
+documentation on 2026-12-24 and tested against the fake only, not on a test account with Connect).
+`seller` is the connected account (`acct_...`); another id is refused (`splits`). The platform pays
+Stripe's fees, the refunds and the chargebacks.
 
-- **One seller**: `seller` is the connected account (`acct_...`), sent as
-  `transfer_data[destination]`; `fee` is `application_fee_amount`. Several sellers, or another id,
-  are refused (`splits`): Stripe shares a payment among several accounts with transfers made after
-  the charge (`POST /v1/transfers`), which refunds do not reverse; make them through `native`.
-- The platform pays Stripe's fees, the refunds and the chargebacks of a destination charge.
+**One seller** is a destination charge: Stripe pays the seller as soon as the payment is taken.
+
+- The account is sent as `transfer_data[destination]`, `fee` as `application_fee_amount`. The
+  `reference` of the split is dropped.
 - **A refund without `splits` is paid by the platform**: the seller keeps the money and the platform
   its fee. With `splits` the driver reads the payment, checks its seller and sends
   `reverse_transfer=true`; with a `fee` also `refund_application_fee=true`. Stripe gives the fee back
@@ -159,12 +162,47 @@ documentation on 2026-12-24 and tested against the fake only, not on a test acco
 - **A captured part**: without `splits` Stripe keeps the fee of the whole payment, up to all of the
   part. With `splits` the `fee` is the new `application_fee_amount`; a payment that has a fee needs
   it named.
-- Nothing is held, so there is no `release-split`. The `reference` of a split is dropped.
+- `releaseSplit` does nothing, since the seller has the money; `holdSplit` is refused
+  (`PaymentRejectedError`, `destination-charge`).
+
+**Several sellers** are separate charges and transfers: the platform gets the whole payment, and
+**no seller gets anything until `releaseSplit`**, one call per seller.
+
+```ts
+for (const seller of sellers) {
+  await payment.releaseSplit({ paymentId, seller }); // after the delivery, or in the webhook
+}
+```
+
+- Call `releaseSplit` for every payment with splits: it is right for one seller and for several.
+- The shares are kept in the metadata of the PaymentIntent (`split_acct_...`), so an order holds at
+  most 50 keys: its own `metadata`, one per seller and the reference. Own keys that start with
+  `split_` are refused (`metadata`).
+- `releaseSplit` makes a transfer out of the charge (`source_transaction`), less what refunds took
+  from the seller. It works before the charge is settled; the seller gets the money when it is. A
+  payment not taken yet, or given back whole, is refused (`PaymentRejectedError`, `not-paid`).
+- `holdSplit` reverses the transfers of the seller. Stripe refuses it when the seller's balance does
+  not have the money any more.
+- Both are safe to repeat and to call twice at once: their key is made of what was moved before, so
+  the `idempotencyKey` of the call is not sent.
+- **A refund with `splits`** makes the refund and then takes back what a seller got above the rest of
+  the share; a seller not released yet simply gets less later. More than is left of a share is
+  refused (`above-share`). When the refund was made and a seller's part did not come back, the error
+  is `PaymentProviderError` with `not-taken-back`, the `refundId` and the `sellers`: the same call
+  with the same `idempotencyKey` makes no second refund and tries those sellers again.
+- **A refund without `splits`** is paid by the platform, and the sellers keep their whole share.
+- **A captured part** needs `splits`: they replace the shares of the whole, and a seller not named
+  gets nothing. Without them Stripe refuses the transfers that go beyond the captured part.
+- A transfer is in the currency the charge settles in. When that is not the currency of the payment,
+  Stripe refuses it. The accounts must be in the regions Stripe allows for transfers.
 - `on_behalf_of` is not sent: when the platform and the seller are in regions for which Stripe
   requires it, Stripe refuses the payment (`PaymentRejectedError`).
 
 Relied on: [destination charges](https://docs.stripe.com/connect/destination-charges),
 [separate charges and transfers](https://docs.stripe.com/connect/separate-charges-and-transfers),
+[create a transfer](https://docs.stripe.com/api/transfers/create),
+[reverse a transfer](https://docs.stripe.com/api/transfer_reversals/create),
+[idempotent requests](https://docs.stripe.com/api/idempotent_requests),
 [create a refund](https://docs.stripe.com/api/refunds/create).
 
 ## Statuses

@@ -1,7 +1,16 @@
 import { PaymentStripe } from '@leyyo/payment-stripe';
 import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment-testing';
 import { attachFetch, useFakeApi, type FakeAnswer } from './fake-api.ts';
-import { answerOf, DISPUTED, errorOf, KEYS, notificationOf, SUCCEEDED } from './stripe-api.ts';
+import {
+  answerOf,
+  DISPUTED,
+  errorOf,
+  KEYS,
+  notificationOf,
+  SELLERS,
+  StripeMoney,
+  SUCCEEDED,
+} from './stripe-api.ts';
 
 /** Stripe's answer for each failure the suite asks for. */
 const FAILURES: Readonly<Record<PaymentSuiteFailure, FakeAnswer>> = {
@@ -16,7 +25,17 @@ const FAILURES: Readonly<Record<PaymentSuiteFailure, FakeAnswer>> = {
   unavailable: errorOf(503, 'api_error'),
 };
 
-const api = useFakeApi((request) => answerOf(request, api.delivered));
+/** The payment of several sellers. */
+const SPLIT = 'pi_split';
+const money = new StripeMoney();
+const api = useFakeApi((request) => {
+  if (request.path.startsWith('/v1/transfers') || request.query.get('payment_intent') === SPLIT) {
+    return money.answerOf(request) ?? answerOf(request, api.delivered);
+  }
+  return request.path.startsWith(`/v1/payment_intents/${SPLIT}`)
+    ? money.intentOf(SPLIT)
+    : answerOf(request, api.delivered);
+});
 
 // The behaviour of every driver, against a fake of Stripe's API.
 paymentSuite(1, async () => {
@@ -36,8 +55,8 @@ paymentSuite(1, async () => {
     calls: () => api.requests().length,
     notification: () => notificationOf(SUCCEEDED),
     disputeId: 'dp_1',
-    // A destination charge has one connected account.
-    sellers: ['acct_1Velo'],
+    sellers: SELLERS,
+    heldSplit: { paymentId: SPLIT, seller: SELLERS[0] },
     disputeNotification: () => notificationOf(DISPUTED),
   };
 });

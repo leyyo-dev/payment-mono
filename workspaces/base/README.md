@@ -150,7 +150,7 @@ await payment.checkout({
     { seller: courier.id, amount: { value: 4000, currency: 'TRY' } },
   ],
 });
-await payment.releaseSplit({ paymentId, seller: shop.id }); // iyzico, Craftgate: after the delivery
+await payment.releaseSplit({ paymentId, seller: shop.id }); // after the delivery
 await payment.refund({
   paymentId,
   amount: { value: 4000, currency: 'TRY' },
@@ -170,13 +170,13 @@ await payment.refund({
 - Sellers are registered at the provider (their papers, their bank account) with its own API or
   panel; the platform has no call for it.
 
-| Driver    | Sellers | `items` beside | Capture             | Refund                                   | `releaseSplit`, `holdSplit` |
-| --------- | ------- | :------------: | ------------------- | ---------------------------------------- | :-------------------------: |
-| Stripe    | one     |       ✓        | with the new fee    | the fee only in proportion to the refund |              ·              |
-| Adyen     | several |       ✓        | ✓                   | ✓                                        |              ·              |
-| PayPal    | one     |       ✓        | of a manual capture | ✓                                        |              ·              |
-| Craftgate | several |       ·        | ·                   | one seller, no `fee`                     |              ✓              |
-| iyzico    | several |       ·        | has none            | several sellers, no `fee`                |              ✓              |
+| Driver    | Sellers | `items` beside | Capture                      | Refund                                        | `releaseSplit`, `holdSplit` |
+| --------- | ------- | :------------: | ---------------------------- | --------------------------------------------- | :-------------------------: |
+| Stripe    | several |       ✓        | several: with the new shares | several: any; one: the fee only in proportion |         ✓ (several)         |
+| Adyen     | several |       ✓        | ✓                            | ✓                                             |              ·              |
+| PayPal    | one     |       ✓        | of a manual capture          | ✓                                             |              ·              |
+| Craftgate | several |       ·        | ·                            | one seller, no `fee`                          |              ✓              |
+| iyzico    | several |       ·        | has none                     | several sellers, no `fee`                     |              ✓              |
 
 ## Requests
 

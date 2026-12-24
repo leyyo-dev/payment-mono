@@ -1,13 +1,15 @@
-import { afterEach, describe, test } from 'vitest';
+import { afterEach, describe, onTestFinished, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { provider } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
+import type { TestHttpReply, TestHttpRequest } from '@leyyo/test';
 import {
   PaymentAuthenticationError,
   PaymentConflictError,
   PaymentDeclinedError,
   PaymentInvalidError,
   PaymentNotFoundError,
+  PaymentOutcomeUnknownError,
   PaymentProviderError,
   PaymentQuotaError,
   PaymentRejectedError,
@@ -34,10 +36,21 @@ import {
   KEYS,
   methodOf,
   notificationOf,
+  SELLERS,
+  StripeMoney,
   SUCCEEDED,
 } from './stripe-api.ts';
 
-const api = useFakeApi((request) => answerOf(request, api.delivered));
+/** The answers a test puts before those of the fake; `onPost` in order, the next one's turn at `undefined`. */
+const current: {
+  answer: ((request: TestHttpRequest) => TestHttpReply | undefined) | undefined;
+  readonly onPost: (TestHttpReply | undefined)[];
+} = { answer: undefined, onPost: [] };
+
+const api = useFakeApi((request) => {
+  const reply = request.method === 'POST' ? current.onPost.shift() : undefined;
+  return reply ?? current.answer?.(request) ?? answerOf(request, api.delivered);
+});
 
 afterEach(() => {
   payments.$testReset();
@@ -683,6 +696,10 @@ describe('splits', () => {
       [{ seller: 'velo', amount: eur(1050) }],
       [
         { seller: SELLER, amount: eur(1000) },
+        { seller: 'velo', amount: eur(50) },
+      ],
+      [
+        { seller: SELLER, amount: eur(1000), reference: 'S'.repeat(500) },
         { seller: 'acct_2Velo', amount: eur(50) },
       ],
     ]) {
@@ -758,5 +775,196 @@ describe('splits', () => {
       assert.equal(e.params['field'], 'splits');
       assert.ok(since(before).every((r) => r.method === 'GET'));
     }
+  });
+
+  const [ONE, TWO] = SELLERS;
+  const SHARES = [
+    { seller: ONE, amount: eur(600), reference: 'S-1' },
+    { seller: TWO, amount: eur(400), fee: eur(50) },
+  ];
+  /** The money of a payment of several sellers, answered by the fake until the test ends. */
+  const kept = (extra: Readonly<Record<string, unknown>> = {}): StripeMoney => {
+    const money = new StripeMoney();
+    current.answer = (request) =>
+      request.path.startsWith('/v1/payment_intents/pi_split')
+        ? money.intentOf('pi_split', extra)
+        : money.answerOf(request);
+    onTestFinished(() => {
+      current.answer = undefined;
+    });
+    return money;
+  };
+  /** The changes `run` sends: the path, the key and the form. */
+  const changesOf = async (
+    run: () => Promise<unknown>,
+  ): Promise<readonly { path: string; key: string; form: Readonly<Record<string, string>> }[]> => {
+    const before = api.requests().length;
+    await run();
+    return since(before)
+      .filter((r) => r.method === 'POST')
+      .map((r) => ({
+        path: r.path,
+        key: String(r.headers['idempotency-key']),
+        form: formOf(r),
+      }));
+  };
+
+  test('[payment-t539] several sellers: the shares in the metadata, a transfer by releaseSplit, its reversal by holdSplit, once each', async () => {
+    const payment = await connected();
+    const [made] = await changesOf(() =>
+      payment.create({ ...ORDER, splits: SHARES, idempotencyKey: 'order-1' }),
+    );
+    testMatch.like(made?.form, {
+      transfer_group: 'leyyo_order-1',
+      [`metadata[split_${ONE}]`]: '600 S-1',
+      [`metadata[split_${TWO}]`]: '400',
+      'metadata[reference]': 'R-1001',
+    });
+    assert.equal(made?.form['transfer_data[destination]'], undefined);
+    assert.equal(made?.form['application_fee_amount'], undefined);
+    const taken = await testTool.rejectionOf(
+      payment.create({ ...ORDER, metadata: { split_x: '1' } }),
+    );
+    assert.ok(taken instanceof PaymentInvalidError);
+    assert.equal(taken.params['field'], 'metadata');
+
+    const money = kept();
+    const split = { paymentId: 'pi_split', seller: ONE };
+    testMatch.same(await changesOf(() => payment.releaseSplit(split)), [
+      {
+        path: '/v1/transfers',
+        key: `leyyo-release-pi_split-${ONE}-0-0`,
+        form: {
+          amount: '600',
+          currency: 'eur',
+          destination: ONE,
+          source_transaction: 'ch_pi_split',
+          'metadata[reference]': 'S-1',
+        },
+      },
+    ]);
+    testMatch.same(await changesOf(() => payment.releaseSplit(split)), []);
+    testMatch.same(await changesOf(() => payment.holdSplit(split)), [
+      { path: '/v1/transfers/tr_1/reversals', key: 'leyyo-hold-tr_1-0-0', form: { amount: '600' } },
+    ]);
+    testMatch.same(await changesOf(() => payment.holdSplit(split)), []);
+    // Released again: another key, so Stripe does not answer the first transfer.
+    const [again] = await changesOf(() => payment.releaseSplit(split));
+    assert.equal(again?.key, `leyyo-release-pi_split-${ONE}-1-0`);
+    assert.equal(money.transfers.length, 2);
+
+    // A failure Stripe saved is tried under the next key; one of its own side is not.
+    const other = { paymentId: 'pi_split', seller: TWO };
+    const failure = (status: number, replayed: boolean): TestHttpReply => ({
+      ...errorOf(status, 'invalid_request_error', 'account_invalid'),
+      headers: replayed ? { 'Idempotent-Replayed': 'true' } : {},
+    });
+    current.onPost.push(failure(400, true));
+    testMatch.same(
+      (await changesOf(() => payment.releaseSplit(other))).map((c) => c.key),
+      [`leyyo-release-pi_split-${TWO}-0-0`, `leyyo-release-pi_split-${TWO}-0-1`],
+    );
+    money.transfers.pop();
+    for (const [status, cls] of [
+      [400, PaymentRejectedError],
+      [500, PaymentOutcomeUnknownError],
+    ] as const) {
+      current.onPost.push(failure(status, status === 500), failure(status, true));
+      const before = api.requests().length;
+      const e = await testTool.rejectionOf(payment.releaseSplit(other));
+      assert.ok(e instanceof cls, String(e));
+      assert.equal(new Set(since(before).map((r) => r.headers['idempotency-key'])).size, 2);
+    }
+
+    // Not paid yet, given back whole, one seller who has the money already.
+    for (const extra of [
+      { status: 'requires_capture' },
+      { latest_charge: { id: 'ch_1', amount_captured: 1050, amount_refunded: 1050 } },
+    ]) {
+      kept(extra);
+      const e = await testTool.rejectionOf(payment.releaseSplit(split));
+      assert.ok(e instanceof PaymentRejectedError);
+      assert.equal(e.params['reason'], 'not-paid');
+    }
+    kept({ transfer_data: { destination: ONE }, metadata: {} });
+    testMatch.same(await changesOf(() => payment.releaseSplit(split)), []);
+    const held = await testTool.rejectionOf(payment.holdSplit(split));
+    assert.ok(held instanceof PaymentRejectedError);
+    assert.equal(held.params['reason'], 'destination-charge');
+  });
+
+  test('[payment-t540] several sellers: a refund takes back only what a seller got above the rest, and goes on after a failure; a captured part has its own shares', async () => {
+    const payment = await connected();
+    const money = kept();
+    await payment.releaseSplit({ paymentId: 'pi_split', seller: ONE });
+    const refund = (one: number, two: number, idempotencyKey: string): Promise<unknown> =>
+      payment.refund({
+        paymentId: 'pi_split',
+        amount: eur(one + two),
+        splits: [
+          { seller: ONE, amount: eur(one) },
+          { seller: TWO, amount: eur(two) },
+        ],
+        idempotencyKey,
+      });
+    // The second seller got nothing yet: only the first gives back.
+    const changes = await changesOf(() => refund(200, 100, 'back-1'));
+    testMatch.same(
+      changes.map((c) => c.path),
+      ['/v1/refunds', '/v1/transfers/tr_1/reversals'],
+    );
+    testMatch.like(changes[0]?.form, {
+      amount: '300',
+      [`metadata[split_${ONE}]`]: '200',
+      [`metadata[split_${TWO}]`]: '100',
+      'metadata[split_key]': 'back-1',
+    });
+    testMatch.same(changes[1]?.form, { amount: '200' });
+    // The same call again: no second refund, nothing more from the seller.
+    testMatch.same(await changesOf(() => refund(200, 100, 'back-1')), []);
+    // The other seller gets the rest.
+    const [rest] = await changesOf(() =>
+      payment.releaseSplit({ paymentId: 'pi_split', seller: TWO }),
+    );
+    assert.equal(rest?.form['amount'], '300');
+
+    const above = await testTool.rejectionOf(refund(401, 1, 'back-2'));
+    assert.ok(above instanceof PaymentRejectedError);
+    assert.equal(above.params['reason'], 'above-share');
+
+    // The refund is made and a seller has no money: told, and the same call goes on.
+    const poor = errorOf(400, 'invalid_request_error', 'balance_insufficient');
+    current.onPost.push(undefined, poor, poor);
+    const failed = await testTool.rejectionOf(refund(100, 50, 'back-3'));
+    assert.ok(failed instanceof PaymentProviderError, String(failed));
+    testMatch.like(failed.params, { reason: 'not-taken-back', refundId: 're_2', sellers: [ONE] });
+    assert.equal(money.refunds.length, 2);
+    testMatch.same(
+      (await changesOf(() => refund(100, 50, 'back-3'))).map((c) => [c.path, c.form['amount']]),
+      [['/v1/transfers/tr_1/reversals', '100']],
+    );
+
+    const [capture] = await changesOf(() =>
+      payment.capture({
+        paymentId: 'pi_split',
+        amount: eur(500),
+        splits: [{ seller: ONE, amount: eur(450), fee: eur(50) }],
+      }),
+    );
+    testMatch.same(capture?.form, {
+      amount_to_capture: '500',
+      [`metadata[split_${ONE}]`]: '450 S-1',
+      [`metadata[split_${TWO}]`]: '0',
+      'expand[0]': 'latest_charge',
+    });
+    const stranger = await testTool.rejectionOf(
+      payment.capture({
+        paymentId: 'pi_split',
+        amount: eur(500),
+        splits: [{ seller: 'acct_3Velo', amount: eur(500) }],
+      }),
+    );
+    assert.ok(stranger instanceof PaymentInvalidError);
+    assert.equal(stranger.params['field'], 'splits');
   });
 });

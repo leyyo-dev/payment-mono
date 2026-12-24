@@ -1,4 +1,5 @@
 import type { TestHttpReply, TestHttpRequest } from '@leyyo/test';
+import { strict as assert } from 'node:assert';
 import { createHmac } from 'node:crypto';
 import type { PaymentNotification } from '@leyyo/payment';
 
@@ -150,6 +151,77 @@ function savedOf(request: TestHttpRequest, count: number): TestHttpReply | undef
     };
   }
   return undefined;
+}
+
+/** The connected accounts the fake shares a payment among. */
+export const SELLERS = ['acct_1Velo', 'acct_2Velo'] as const;
+
+/** The transfers and the refunds of a payment of several sellers, as Stripe keeps them. */
+export class StripeMoney {
+  readonly transfers: Record<string, unknown>[] = [];
+  readonly refunds: Record<string, unknown>[] = [];
+
+  /** The payment `id`: 10.50, of which the sellers get 6.00 and 4.00. */
+  intentOf(id: string, extra: Readonly<Record<string, unknown>> = {}): TestHttpReply {
+    const refunded = this.refunds.reduce((sum, r) => sum + Number(r['amount']), 0);
+    return intentOf(id, 'succeeded', {
+      transfer_group: `group_${id}`,
+      metadata: {
+        reference: 'R-1001',
+        [`split_${SELLERS[0]}`]: '600 S-1',
+        [`split_${SELLERS[1]}`]: '400',
+      },
+      latest_charge: { id: `ch_${id}`, amount_captured: 1050, amount_refunded: refunded },
+      ...extra,
+    });
+  }
+
+  /** The answer of the calls that move money; `undefined` for the rest. */
+  answerOf(request: TestHttpRequest): TestHttpReply | undefined {
+    const { path } = request;
+    const form = formOf(request);
+    if (path === '/v1/transfers' && request.method === 'GET') {
+      assert.match(request.query.get('transfer_group') ?? '', /^group_/);
+      return { status: 200, body: { data: [...this.transfers].reverse(), has_more: false } };
+    }
+    if (path === '/v1/transfers') {
+      const transfer = {
+        id: `tr_${String(this.transfers.length + 1)}`,
+        amount: Number(form['amount']),
+        amount_reversed: 0,
+        destination: form['destination'],
+      };
+      this.transfers.push(transfer);
+      return { status: 200, body: transfer };
+    }
+    const reversed = /^\/v1\/transfers\/([^/]+)\/reversals$/.exec(path)?.[1];
+    if (reversed !== undefined) {
+      const transfer = this.transfers.find((t) => t['id'] === reversed) ?? {};
+      transfer['amount_reversed'] = Number(transfer['amount_reversed']) + Number(form['amount']);
+      return { status: 200, body: { id: 'trr_1', transfer: reversed } };
+    }
+    if (path === '/v1/refunds' && request.method === 'GET') {
+      return { status: 200, body: { data: [...this.refunds].reverse(), has_more: false } };
+    }
+    if (path === '/v1/refunds') {
+      const refund = {
+        id: `re_${String(this.refunds.length + 1)}`,
+        amount: Number(form['amount']),
+        currency: 'eur',
+        status: 'succeeded',
+        payment_intent: form['payment_intent'],
+        metadata: Object.fromEntries(
+          Object.entries(form).flatMap(([k, v]) => {
+            const key = /^metadata\[(.+)\]$/.exec(k)?.[1];
+            return key === undefined ? [] : [[key, v]];
+          }),
+        ),
+      };
+      this.refunds.push(refund);
+      return { status: 200, body: refund };
+    }
+    return undefined;
+  }
 }
 
 /** How the fake answers every request: by the path. */

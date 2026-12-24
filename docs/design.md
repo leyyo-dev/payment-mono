@@ -523,9 +523,19 @@ attached after the start failed`) and the operation fails with it; the next one 
       them, rather than guess whose line is whose.
     - **No port of its own** (rejected): a split payment is read, captured, refunded and notified like
       any other; a second port would repeat the first.
-    - **One seller on Stripe.** Several need transfers after the charge, which no refund reverses and
-      which can fail after the customer paid (rejected here). One seller on PayPal too: an order of
-      several may complete for some of them only, which no `PaymentStatus` tells.
+    - **Several sellers on Stripe are held until `releaseSplit`** (2026-12-24, by proposal; first
+      rejected, since transfers come after the charge, no refund reverses them and they can fail after
+      the customer paid). As a held share this fits the port: the platform has the money, `releaseSplit`
+      makes the transfer, `holdSplit` reverses it, a refund takes back what a seller got above the
+      rest. Nothing is kept in the application: the shares are in the PaymentIntent's metadata, what a
+      refund took from whom in the refund's, what a seller has in the transfers of the
+      `transfer_group`. The key of a transfer is made of what was moved before, so two calls at once
+      send one key; a failure Stripe saved for that key (`Idempotent-Replayed`) is tried under the
+      next one, never one of Stripe's side. Transfers made by the driver at the payment (rejected): a
+      payment page has no call after the customer paid. One seller stays a destination charge, paid
+      at once, where `releaseSplit` does nothing, so an application may always call it.
+    - **One seller on PayPal**: an order of several may complete for some of them only, which no
+      `PaymentStatus` tells.
     - **A refund or a captured part without `splits` is the provider's rule**, told in each README. The
       base cannot refuse it (it does not know that a payment was split without a read), and a driver
       that chose who pays would move money nobody asked it to. What a provider cannot do as asked is
@@ -539,7 +549,7 @@ attached after the start failed`) and the operation fails with it; the next one 
     - **No onboarding of sellers**: Stripe's account links, Adyen's legal entities, PayPal's partner
       referrals, iyzico's and Craftgate's sub-merchant records have nothing in common but the word.
     - Sources and what each driver refuses are in the driver READMEs. Nothing was run against a real
-      account. Tests: payment-t494 … payment-t505.
+      account. Tests: payment-t494 … payment-t505, payment-t538 … payment-t540.
 
 27. **Subscriptions are an area of their own: `@leyyo/billing`** (2026-12-24, payment-12; the area,
     the three drivers and the scope are the user's order; every point below was decided by the agent

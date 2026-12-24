@@ -8,6 +8,7 @@ import {
   PaymentNotFoundError,
   PaymentProviderError,
   PaymentQuotaError,
+  PaymentRejectedError,
   PaymentSetup,
   PaymentTimeoutError,
   paymentCurrencyTool,
@@ -38,6 +39,7 @@ import {
   type WireNotification,
   type WireRefund,
   type WireSplit,
+  type WireSplitRelease,
   type PaymentTransport,
 } from '@leyyo/payment';
 import {
@@ -51,6 +53,7 @@ import {
   PaymentStripeConfig,
   type PaymentStripeOptions,
 } from './config/stripe.config.ts';
+import { stripeShares, type StripeTransfer } from './shares.ts';
 import { stripeWire, type StripeFields } from './wire.ts';
 
 /** The setup of `PaymentStripe`: `.configure(...)`, `.attach()`. */
@@ -80,6 +83,7 @@ interface StripeIntent {
   readonly latest_charge?: StripeCharge | string | null;
   readonly application_fee_amount?: number | null;
   readonly transfer_data?: { readonly destination?: string } | null;
+  readonly transfer_group?: string | null;
 }
 
 /** A Checkout Session, with what the driver reads. */
@@ -101,6 +105,7 @@ interface StripeRefund {
   readonly amount?: number;
   readonly currency?: string;
   readonly payment_intent?: string | null;
+  readonly metadata?: Readonly<Record<string, string>> | null;
 }
 
 /** A Dispute, with what the driver reads. */
@@ -221,12 +226,12 @@ const DISPUTE_STATUSES: Readonly<Record<string, PaymentDisputeStatus>> = {
   lost: 'lost',
 };
 
-/** The id of a connected account. */
-const ACCOUNT = /^acct_[A-Za-z0-9]+$/;
+/** How many records a page of a list holds, and how many pages are read at most. */
+const LIST_PAGE = 100;
+const MAX_LIST_PAGES = 10;
 
-/** How many saved methods a page of the list holds, and how many pages are read at most. */
-const METHOD_PAGE = 100;
-const MAX_METHOD_PAGES = 10;
+/** How often a transfer whose saved failure Stripe answers again is tried under a new key. */
+const MAX_KEYS = 10;
 
 /** Stripe's error types (`error.type`) that say more than the status. */
 const TYPES: Readonly<Partial<Record<string, PaymentErrorClass>>> = {
@@ -256,6 +261,8 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     'saved-customers',
     'saved-methods',
     'splits',
+    'release-split',
+    'hold-split',
   ];
 
   /** The setup of a Stripe connection; `main` without a name. */
@@ -333,7 +340,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
       amount: this._amountOf(wire.amount, 'create'),
       currency: wire.amount.currency.toLowerCase(),
       description: wire.description,
-      metadata: this._metadataOf(wire.metadata, wire.reference, 'create'),
+      metadata: this._metadataOf(wire, 'create'),
       capture_method: wire.capture === 'manual' ? 'manual' : undefined,
       payment_method: wire.paymentMethod,
       // The customer of a saved method; Stripe charges an attached method only with it.
@@ -345,7 +352,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
         confirm && wire.returnUrl === undefined
           ? { enabled: true, allow_redirects: 'never' }
           : undefined,
-      ...this._shareOf(wire.splits, 'create'),
+      ...this._shareOf(wire, 'create'),
       expand: ['latest_charge'],
     };
     const intent = await this._post<StripeIntent>(
@@ -364,7 +371,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     signal: AbortSignal,
   ): Promise<PaymentCheckout> {
     const currency = wire.amount.currency.toLowerCase();
-    const metadata = this._metadataOf(wire.metadata, wire.reference, 'checkout');
+    const metadata = this._metadataOf(wire, 'checkout');
     const fields: StripeFields = {
       mode: 'payment',
       success_url: wire.returnUrl,
@@ -386,7 +393,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
         capture_method: wire.capture === 'manual' ? 'manual' : undefined,
         description: wire.description,
         metadata,
-        ...this._shareOf(wire.splits, 'checkout'),
+        ...this._shareOf(wire, 'checkout'),
       },
     };
     const session = await this._post<StripeSession>(
@@ -448,14 +455,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     wire: WireRefund,
     signal: AbortSignal,
   ): Promise<PaymentRefund> {
-    const fields: StripeFields = {
-      payment_intent: wire.paymentId,
-      amount: wire.amount === undefined ? undefined : this._amountOf(wire.amount, 'refund'),
-      ...(await this._refundShareOf(native, wire, signal)),
-      // `reason` of Stripe is a fixed list; the text and the reference go into the metadata.
-      metadata: { reason: wire.reason, reference: wire.reference },
-    };
-    const refund = await this._post<StripeRefund>(native, 'v1/refunds', fields, signal, wire);
+    const refund = await this._refundOf(native, wire, signal);
     const { id, status } = refund;
     const amount = stripeWire.moneyOf(refund.amount, refund.currency);
     if (typeof id !== 'string' || typeof status !== 'string' || amount === undefined) {
@@ -583,25 +583,8 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     signal: AbortSignal,
   ): Promise<readonly PaymentSavedMethod[]> {
     const path = `v1/customers/${encodeURIComponent(customerId)}/payment_methods`;
-    const methods: PaymentSavedMethod[] = [];
-    let after: string | undefined;
-    for (let page = 0; page < MAX_METHOD_PAGES; page++) {
-      const { body } = await native.get<StripeList<StripeMethod>>(path, {
-        query: {
-          limit: String(METHOD_PAGE),
-          ...(after === undefined ? {} : { starting_after: after }),
-        },
-        signal,
-        retry: false,
-      });
-      const data = body.data ?? [];
-      methods.push(...data.map((i) => this._methodOf(i, 'list-methods')));
-      after = data.at(-1)?.id;
-      if (body.has_more !== true || after === undefined) {
-        break;
-      }
-    }
-    return methods;
+    const methods = await this._listOf<StripeMethod>(native, path, {}, signal);
+    return methods.map((i) => this._methodOf(i, 'list-methods'));
   }
 
   /** Detaches the PaymentMethod from its Customer; a detached one cannot be used again. */
@@ -616,6 +599,80 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
       signal,
       retry: false,
     });
+  }
+
+  /**
+   * Transfers a seller's share (`POST /v1/transfers`, out of the payment's charge) for a payment of
+   * several sellers, less what refunds took from it. What was transferred before is not sent again;
+   * the one seller of a destination charge has the money already.
+   * @throws {PaymentInvalidError} `seller` for one the payment has no share of;
+   * {PaymentRejectedError} (`not-paid`) for a payment not taken or given back whole.
+   */
+  protected override async releasePaymentSplit(
+    native: HttpClient,
+    wire: WireSplitRelease,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const op = 'release-split';
+    const { paymentId, seller } = wire;
+    const intent = await this._intentOf(native, paymentId, signal);
+    if (intent.transfer_data?.destination === seller) {
+      return;
+    }
+    const share = stripeShares.of(intent).get(seller) ?? this.refuse(op, 'seller');
+    const { status } = this._paymentOf(intent);
+    const charge = typeof intent.latest_charge === 'object' ? intent.latest_charge?.id : undefined;
+    if ((status !== 'succeeded' && status !== 'partially-refunded') || charge === undefined) {
+      this._rejected(op, 'not-paid');
+    }
+    const [transfers, refunds] = await Promise.all([
+      this._transfersOf(native, intent, signal),
+      this._refundsOf(native, paymentId, signal),
+    ]);
+    const due = share.amount - stripeShares.refundedOf(refunds, seller);
+    const amount = due - stripeShares.sentOf(transfers, seller);
+    if (amount <= 0) {
+      return;
+    }
+    // Two calls at once see the same transfers, so they send one key and Stripe makes one transfer.
+    const made = transfers.filter((t) => t.destination === seller).length;
+    await this._move(
+      native,
+      'v1/transfers',
+      {
+        amount,
+        currency: intent.currency,
+        destination: seller,
+        source_transaction: charge,
+        metadata: { [REFERENCE_KEY]: share.reference },
+      },
+      `release-${paymentId}-${seller}-${String(made)}`,
+      signal,
+    );
+  }
+
+  /**
+   * Takes a seller's transfers of a payment of several sellers back
+   * (`POST /v1/transfers/{id}/reversals`), as far as the seller's balance at Stripe has the money.
+   * @throws {PaymentInvalidError} `seller` for one the payment has no share of;
+   * {PaymentRejectedError} (`destination-charge`) for a payment of one seller, which Stripe never
+   * holds.
+   */
+  protected override async holdPaymentSplit(
+    native: HttpClient,
+    wire: WireSplitRelease,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const op = 'hold-split';
+    const intent = await this._intentOf(native, wire.paymentId, signal);
+    if (intent.transfer_data?.destination === wire.seller) {
+      this._rejected(op, 'destination-charge');
+    }
+    if (!stripeShares.of(intent).has(wire.seller)) {
+      this.refuse(op, 'seller');
+    }
+    const transfers = await this._transfersOf(native, intent, signal);
+    await this._takeBack(native, transfers, wire.seller, 0, signal);
   }
 
   /**
@@ -695,60 +752,172 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     return body;
   }
 
-  /**
-   * The one connected account of a destination charge; several need transfers of their own.
-   * @throws {PaymentInvalidError} `splits` for several sellers or an id that is no `acct_...`.
-   */
-  private _splitOf(
-    splits: readonly WireSplit[],
-    op: 'create' | 'checkout' | 'capture' | 'refund',
-  ): WireSplit {
-    const [split] = splits;
-    if (split === undefined || splits.length > 1 || !ACCOUNT.test(split.seller)) {
-      this.refuse(op, 'splits');
+  /** All records of a list, page by page. */
+  private async _listOf<T extends { readonly id?: string }>(
+    native: HttpClient,
+    path: string,
+    query: Readonly<Record<string, string>>,
+    signal: AbortSignal,
+  ): Promise<readonly T[]> {
+    const records: T[] = [];
+    let after: string | undefined;
+    for (let page = 0; page < MAX_LIST_PAGES; page++) {
+      const { body } = await native.get<StripeList<T>>(path, {
+        query: {
+          ...query,
+          limit: String(LIST_PAGE),
+          ...(after === undefined ? {} : { starting_after: after }),
+        },
+        signal,
+        retry: false,
+      });
+      const data = body.data ?? [];
+      records.push(...data);
+      after = data.at(-1)?.id;
+      if (body.has_more !== true || after === undefined) {
+        break;
+      }
     }
-    return split;
+    return records;
+  }
+
+  /** The transfers made for a payment of several sellers. */
+  private _transfersOf(
+    native: HttpClient,
+    intent: StripeIntent,
+    signal: AbortSignal,
+  ): Promise<readonly StripeTransfer[]> {
+    const { transfer_group: group } = intent;
+    return typeof group === 'string'
+      ? this._listOf(native, 'v1/transfers', { transfer_group: group }, signal)
+      : Promise.resolve([]);
+  }
+
+  /** The refunds of a payment. */
+  private _refundsOf(
+    native: HttpClient,
+    paymentId: string,
+    signal: AbortSignal,
+  ): Promise<readonly StripeRefund[]> {
+    return this._listOf(native, 'v1/refunds', { payment_intent: paymentId }, signal);
+  }
+
+  /** Reverses the transfers of a seller, the newest first, until `keep` is left at the seller. */
+  private async _takeBack(
+    native: HttpClient,
+    transfers: readonly StripeTransfer[],
+    seller: string,
+    keep: number,
+    signal: AbortSignal,
+  ): Promise<void> {
+    let above = stripeShares.sentOf(transfers, seller) - keep;
+    // Stripe lists the newest first.
+    for (const transfer of stripeShares.openOf(transfers, seller)) {
+      if (above <= 0) {
+        return;
+      }
+      const id = transfer.id ?? '';
+      const amount = Math.min(above, stripeShares.leftOf(transfer));
+      await this._move(
+        native,
+        `v1/transfers/${encodeURIComponent(id)}/reversals`,
+        { amount },
+        `hold-${id}-${String(transfer.amount_reversed ?? 0)}`,
+        signal,
+      );
+      above -= amount;
+    }
   }
 
   /**
-   * The fields of a destination charge: the whole charge goes to the seller's account, the fee
-   * comes back to the platform.
+   * Moves money between the platform and a seller, under a key made of what was moved before: the
+   * same state asked twice moves once. Stripe answers a saved failure of that key for a day, also
+   * after its reason is gone (an account that may take transfers now), so a failure answered again
+   * is tried under the next key; one of Stripe's side is not, since it may have moved the money.
    */
-  private _shareOf(
-    splits: readonly WireSplit[] | undefined,
-    op: 'create' | 'checkout',
-  ): StripeFields {
+  private async _move(
+    native: HttpClient,
+    path: string,
+    fields: StripeFields,
+    key: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    for (let count = 0; ; count++) {
+      const idempotencyKey = `leyyo-${key}-${String(count)}`;
+      const { status, headers } = await native.post(path, stripeWire.encode(fields), {
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Idempotency-Key': idempotencyKey,
+        },
+        signal,
+        retry: false,
+        shouldReturnErrorStatus: true,
+      });
+      if (status < 400) {
+        return;
+      }
+      const isSaved = headers['idempotent-replayed'] === 'true' && status < 500;
+      if (!isSaved || count + 1 >= MAX_KEYS) {
+        // The same key again, now thrown: Stripe answers what it saved, or checks the request anew.
+        await this._post(native, path, fields, signal, { idempotencyKey });
+        return;
+      }
+    }
+  }
+
+  /** @throws {PaymentRejectedError} always, with the reason. */
+  private _rejected(op: 'release-split' | 'hold-split' | 'refund', reason: string): never {
+    throw new PaymentRejectedError({ connection: this.name, driver: this.tech, op, reason });
+  }
+
+  /**
+   * The fields of a split payment. One seller is a destination charge: the whole charge goes to the
+   * seller's account and the fee comes back to the platform. Several get transfers of their own
+   * later (`releaseSplit`), found again by the `transfer_group`; their shares are in the metadata.
+   * @throws {PaymentInvalidError} `splits` for an id that is no `acct_...`.
+   */
+  private _shareOf(wire: WireCreate | WireCheckout, op: 'create' | 'checkout'): StripeFields {
+    const { splits } = wire;
     if (splits === undefined) {
       return {};
     }
-    const { seller, fee } = this._splitOf(splits, op);
+    const [split] = splits;
+    if (split === undefined || !splits.every((s) => stripeShares.isAccount(s.seller))) {
+      this.refuse(op, 'splits');
+    }
+    if (splits.length > 1) {
+      return { transfer_group: `leyyo_${wire.idempotencyKey}` };
+    }
     return {
-      application_fee_amount: fee === undefined ? undefined : this._amountOf(fee, op),
-      transfer_data: { destination: seller },
+      application_fee_amount: split.fee === undefined ? undefined : this._amountOf(split.fee, op),
+      transfer_data: { destination: split.seller },
     };
   }
 
   /**
-   * The payment of a capture or a refund with splits, read to check its seller.
-   * @throws {PaymentInvalidError} `splits` for a payment that has another seller or none.
+   * The payment of a capture or a refund with splits, read to check its sellers.
+   * @throws {PaymentInvalidError} `splits` for a payment that has other sellers or none.
    */
   private async _sharedIntentOf(
     native: HttpClient,
     paymentId: string,
-    split: WireSplit,
+    splits: readonly WireSplit[],
     op: 'capture' | 'refund',
     signal: AbortSignal,
   ): Promise<StripeIntent> {
     const intent = await this._intentOf(native, paymentId, signal);
-    if (intent.transfer_data?.destination !== split.seller) {
+    const one = intent.transfer_data?.destination;
+    const shares = stripeShares.of(intent);
+    if (!splits.every((s) => (one === undefined ? shares.has(s.seller) : s.seller === one))) {
       this.refuse(op, 'splits');
     }
     return intent;
   }
 
   /**
-   * The fee of a captured part. Without one Stripe keeps the fee of the whole payment, so a payment
-   * with a fee needs it named.
+   * The shares of a captured part. Of one seller it is the fee: without one Stripe keeps the fee of
+   * the whole payment, so a payment with a fee needs it named. Of several they replace the shares of
+   * the whole; a seller not named gets nothing.
    * @throws {PaymentInvalidError} `splits` without the fee of a payment that has one.
    */
   private async _captureShareOf(
@@ -756,11 +925,27 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     wire: WireCapture,
     signal: AbortSignal,
   ): Promise<StripeFields> {
-    if (wire.splits === undefined) {
+    const { splits } = wire;
+    const [split] = splits ?? [];
+    if (splits === undefined || split === undefined) {
       return {};
     }
-    const split = this._splitOf(wire.splits, 'capture');
-    const intent = await this._sharedIntentOf(native, wire.paymentId, split, 'capture', signal);
+    const intent = await this._sharedIntentOf(native, wire.paymentId, splits, 'capture', signal);
+    if (typeof intent.transfer_data?.destination !== 'string') {
+      const shares = stripeShares.of(intent);
+      const named = new Map(splits.map((s) => [s.seller, s]));
+      const metadata = stripeShares.toMetadata(
+        splits.map((s) => ({ ...s, reference: s.reference ?? shares.get(s.seller)?.reference })),
+        (s) => this._amountOf(s.amount, 'capture'),
+      );
+      const others = [...shares.keys()].filter((s) => !named.has(s));
+      return {
+        metadata: {
+          ...(metadata ?? this.refuse('capture', 'splits')),
+          ...Object.fromEntries(others.map((s) => [`split_${s}`, '0'])),
+        },
+      };
+    }
     if (split.fee === undefined) {
       if ((intent.application_fee_amount ?? 0) > 0) {
         this.refuse('capture', 'splits');
@@ -770,23 +955,105 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     return { application_fee_amount: this._amountOf(split.fee, 'capture') };
   }
 
-  /**
-   * Who bears a refund: `reverse_transfer` takes it from the seller, `refund_application_fee` gives
-   * the seller the fee back in proportion to the refund. Stripe knows no other division, so a fee
-   * must be exactly that proportion.
-   * @throws {PaymentInvalidError} `splits` for another fee.
-   */
-  private async _refundShareOf(
+  /** A refund: a plain one, one of a destination charge, or one of several sellers. */
+  private async _refundOf(
     native: HttpClient,
     wire: WireRefund,
     signal: AbortSignal,
-  ): Promise<StripeFields> {
-    if (wire.splits === undefined) {
-      return {};
+  ): Promise<StripeRefund> {
+    const { splits, paymentId } = wire;
+    // `reason` of Stripe is a fixed list; the text and the reference go into the metadata.
+    const metadata: StripeFields = { reason: wire.reason, reference: wire.reference };
+    const fields: StripeFields = {
+      payment_intent: paymentId,
+      amount: wire.amount === undefined ? undefined : this._amountOf(wire.amount, 'refund'),
+      metadata,
+    };
+    if (splits === undefined) {
+      return this._post<StripeRefund>(native, 'v1/refunds', fields, signal, wire);
     }
-    const split = this._splitOf(wire.splits, 'refund');
-    const intent = await this._sharedIntentOf(native, wire.paymentId, split, 'refund', signal);
-    if (split.fee === undefined) {
+    const intent = await this._sharedIntentOf(native, paymentId, splits, 'refund', signal);
+    if (typeof intent.transfer_data?.destination === 'string') {
+      const share = this._reversalOf(intent, splits);
+      return this._post<StripeRefund>(native, 'v1/refunds', { ...fields, ...share }, signal, wire);
+    }
+    return this._refundShared(native, wire, splits, intent, fields, metadata, signal);
+  }
+
+  /**
+   * A refund of a payment of several sellers: the refund first, since the customer waits for it,
+   * then what a seller got above the rest of the share comes back. The refund keeps what it takes
+   * from whom, so a later `releaseSplit` pays out only the rest, and the same call again after a
+   * failure makes no second refund but goes on with the sellers.
+   * @throws {PaymentRejectedError} (`above-share`) for more than is left of a seller's share;
+   * {PaymentProviderError} (`not-taken-back`, with the `sellers`) when the refund was made and a
+   * seller's part did not come back.
+   */
+  private async _refundShared(
+    native: HttpClient,
+    wire: WireRefund,
+    splits: readonly WireSplit[],
+    intent: StripeIntent,
+    fields: StripeFields,
+    metadata: StripeFields,
+    signal: AbortSignal,
+  ): Promise<StripeRefund> {
+    const [transfers, before] = await Promise.all([
+      this._transfersOf(native, intent, signal),
+      this._refundsOf(native, wire.paymentId, signal),
+    ]);
+    const amountOf = (s: WireSplit): number => this._amountOf(s.amount, 'refund');
+    const shares = stripeShares.of(intent);
+    const leftOf = (seller: string, refunds: readonly StripeRefund[]): number =>
+      (shares.get(seller)?.amount ?? 0) - stripeShares.refundedOf(refunds, seller);
+    let refund = stripeShares.findRefund(before, wire.idempotencyKey);
+    let refunds = before;
+    if (refund === undefined) {
+      if (splits.some((s) => amountOf(s) > leftOf(s.seller, before))) {
+        this._rejected('refund', 'above-share');
+      }
+      const kept = stripeShares.toRefund(splits, amountOf, wire.idempotencyKey);
+      refund = await this._post<StripeRefund>(
+        native,
+        'v1/refunds',
+        { ...fields, metadata: { ...metadata, ...kept } },
+        signal,
+        wire,
+      );
+      refunds = [refund, ...before];
+    }
+    const failed: string[] = [];
+    let cause: unknown;
+    for (const { seller } of splits) {
+      try {
+        await this._takeBack(native, transfers, seller, leftOf(seller, refunds), signal);
+      } catch (e) {
+        failed.push(seller);
+        cause ??= e;
+      }
+    }
+    if (failed.length > 0) {
+      throw PaymentProviderError.from(cause, {
+        connection: this.name,
+        driver: this.tech,
+        op: 'refund',
+        reason: 'not-taken-back',
+        refundId: refund.id,
+        sellers: failed,
+      });
+    }
+    return refund;
+  }
+
+  /**
+   * Who bears the refund of a destination charge: `reverse_transfer` takes it from the seller,
+   * `refund_application_fee` gives the seller the fee back in proportion to the refund. Stripe knows
+   * no other division, so a fee must be exactly that proportion.
+   * @throws {PaymentInvalidError} `splits` for another fee.
+   */
+  private _reversalOf(intent: StripeIntent, splits: readonly WireSplit[]): StripeFields {
+    const [split] = splits;
+    if (split?.fee === undefined) {
       return { reverse_transfer: true };
     }
     const charge = typeof intent.latest_charge === 'object' ? intent.latest_charge : undefined;
@@ -834,19 +1101,24 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
   }
 
   /**
-   * The metadata with the reference of the order.
-   * @throws {PaymentInvalidError} `metadata` when it holds `reference` or has no room for it.
+   * The metadata with the reference of the order and the shares of several sellers.
+   * @throws {PaymentInvalidError} `metadata` when it holds a key of the driver's own or has no room
+   * for them; `splits` for a reference of a share that is too long.
    */
-  private _metadataOf(
-    metadata: Readonly<Record<string, string>> | undefined,
-    reference: string,
-    op: 'create' | 'checkout',
-  ): StripeFields {
-    const given = metadata ?? {};
-    if (REFERENCE_KEY in given || Object.keys(given).length >= MAX_METADATA) {
+  private _metadataOf(wire: WireCreate | WireCheckout, op: 'create' | 'checkout'): StripeFields {
+    const given = wire.metadata ?? {};
+    const several = (wire.splits?.length ?? 0) > 1 ? wire.splits : undefined;
+    const shares =
+      several === undefined
+        ? {}
+        : (stripeShares.toMetadata(several, (s) => this._amountOf(s.amount, op)) ??
+          this.refuse(op, 'splits'));
+    const count = Object.keys(given).length + Object.keys(shares).length;
+    const isTaken = Object.keys(given).some((k) => k === REFERENCE_KEY || stripeShares.isOwnKey(k));
+    if (isTaken || count >= MAX_METADATA) {
       this.refuse(op, 'metadata');
     }
-    return { ...given, [REFERENCE_KEY]: reference };
+    return { ...given, ...shares, [REFERENCE_KEY]: wire.reference };
   }
 
   /**

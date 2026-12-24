@@ -710,9 +710,10 @@ if (payment.supports('release-split')) {
 - One shape for five providers; the shares and the fees are checked to the cent before any call.
 - What a provider cannot do is refused with the field, never sent in part.
 - A refund can say who gives the money back, where the provider lets the platform choose.
+- A complaint before the payout: `holdSplit` takes the release back (Stripe, iyzico, Craftgate).
 
 **payment-u506** payment-t494, payment-t495, payment-t496, payment-t497, payment-t498,
-payment-t499, payment-t500, payment-t501, payment-t502, payment-t503, payment-t504, payment-t505
+payment-t499, payment-t500, payment-t501, payment-t502, payment-t503, payment-t504, payment-t505, payment-t538, payment-t539, payment-t540
 
 ## Selling a subscription (2026-12-24)
 

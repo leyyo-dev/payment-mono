@@ -104,8 +104,8 @@ the provider (2026-12-19; `event` means the driver's `verify` names a dispute in
 
 The other drivers have none of them yet.
 
-A payment shared among the sellers of a marketplace (`splits`, 2026-12-24): Stripe (Connect, one
-seller), Adyen (for Platforms, several), PayPal (platform payments, one), Craftgate and iyzico
+A payment shared among the sellers of a marketplace (`splits`, 2026-12-24): Stripe (Connect,
+several, with `release-split`), Adyen (for Platforms, several), PayPal (platform payments, one), Craftgate and iyzico
 (sub-merchants, several, with `release-split`); the README of `@leyyo/payment` has the table of what
 each takes. The decisions of the base and of each driver are in
 `docs/design.md`; the providers without a driver (Alipay+, the Turkish banks' virtual POS), the
