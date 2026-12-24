@@ -9,7 +9,7 @@ interface InjectPayoutOptions {
 }
 
 const injectPayoutDef = builtin('leyyo.payout.InjectPayout', () =>
-  registry.define<InjectPayoutOptions>({
+  registry.define<InjectPayoutOptions, 'accessor'>({
     fqn: 'leyyo.payout.InjectPayout',
     targets: ['accessor'],
     category: 'di',

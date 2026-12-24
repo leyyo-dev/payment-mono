@@ -9,7 +9,7 @@ interface InjectPaymentOptions {
 }
 
 const injectPaymentDef = builtin('leyyo.payment.InjectPayment', () =>
-  registry.define<InjectPaymentOptions>({
+  registry.define<InjectPaymentOptions, 'accessor'>({
     fqn: 'leyyo.payment.InjectPayment',
     targets: ['accessor'],
     category: 'di',

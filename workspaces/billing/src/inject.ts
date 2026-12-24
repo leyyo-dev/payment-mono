@@ -9,7 +9,7 @@ interface InjectBillingOptions {
 }
 
 const injectBillingDef = builtin('leyyo.billing.InjectBilling', () =>
-  registry.define<InjectBillingOptions>({
+  registry.define<InjectBillingOptions, 'accessor'>({
     fqn: 'leyyo.billing.InjectBilling',
     targets: ['accessor'],
     category: 'di',
