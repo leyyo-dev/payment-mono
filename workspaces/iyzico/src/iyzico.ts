@@ -26,6 +26,8 @@ import {
   type WireCheckout,
   type WireNotification,
   type WireRefund,
+  type WireSplit,
+  type WireSplitRelease,
   type PaymentOperation,
   type PaymentTransport,
 } from '@leyyo/payment';
@@ -77,6 +79,10 @@ interface IyzicoPayment extends IyzicoAnswer {
 interface IyzicoItemTransaction {
   readonly paymentTransactionId?: string | number;
   readonly paidPrice?: number;
+  /** The id of the basket item: the seller's key in a payment with `splits`. */
+  readonly itemId?: string;
+  /** `1` waits for the platform's approval, `2` was approved. */
+  readonly transactionStatus?: number;
 }
 
 /** The answer of `checkoutform/initialize`. */
@@ -110,6 +116,9 @@ interface IyzicoWebhook {
 /** The currencies of iyzico's checkout form. */
 const CURRENCIES = new Set(['TRY', 'USD', 'EUR', 'GBP', 'NOK', 'CHF']);
 
+/** `transactionStatus` of an item the platform approved. */
+const APPROVED = 2;
+
 /** iyzico's payment ids are numbers; anything else is the token of a checkout form. */
 const NUMERIC = /^\d+$/;
 
@@ -141,6 +150,8 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
     'refund',
     'partial-refund',
     'verify',
+    'splits',
+    'release-split',
   ];
   /** iyzico takes no idempotency key: a call again is a new one. */
   override readonly idempotentOperations: readonly PaymentOperation[] = [];
@@ -227,6 +238,10 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
     if (!CURRENCIES.has(wire.amount.currency)) {
       this.refuse('checkout', 'currency');
     }
+    if (wire.splits !== undefined && wire.hasItems) {
+      // A basket item belongs to one seller; the driver makes one of each share.
+      this.refuse('checkout', 'items');
+    }
     const locale = this._localeOf(wire.locale);
     const { buyer, address } = this._buyerOf(wire.customer);
     const { itemCategory, itemType } = this.resolved();
@@ -244,13 +259,10 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
       buyer,
       billingAddress: address,
       ...(type === 'PHYSICAL' ? { shippingAddress: address } : {}),
-      // A line of iyzico has a price and no quantity: its total.
-      basketItems: wire.items.map((i, index) => ({
-        id: i.id ?? String(index + 1),
-        name: i.name,
+      basketItems: this._basketOf(wire).map((i) => ({
+        ...i,
         category1: itemCategory ?? 'General',
         itemType: type,
-        price: this._priceOf(i.total.decimal),
       })),
     };
     const answer = await this._call<IyzicoCheckout>(
@@ -272,6 +284,28 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
         ? { expiresAt: new Date(Date.now() + tokenExpireTime * 1000) }
         : {}),
     };
+  }
+
+  /**
+   * The basket: a line of iyzico has a price and no quantity, so its total. Of a payment with
+   * `splits`, one item per seller under the seller's key, which `itemTransactions` answers as
+   * `itemId`, with what the seller gets as `subMerchantPrice`.
+   */
+  private _basketOf(wire: WireCheckout): readonly Readonly<Record<string, unknown>>[] {
+    const name = wire.items[0]?.name ?? wire.reference;
+    return wire.splits === undefined
+      ? wire.items.map((i, index) => ({
+          id: i.id ?? String(index + 1),
+          name: i.name,
+          price: this._priceOf(i.total.decimal),
+        }))
+      : wire.splits.map((s: WireSplit) => ({
+          id: s.seller,
+          name,
+          price: this._priceOf(s.total.decimal),
+          subMerchantKey: s.seller,
+          subMerchantPrice: this._priceOf(s.amount.decimal),
+        }));
   }
 
   /** A payment by its id (`payment/detail`), or the result of a checkout form by its token. */
@@ -342,7 +376,7 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
   ): Promise<PaymentRefund> {
     const id = this._numberOf(wire.paymentId, 'refund');
     const payment = await this._detailOf(native, id, signal);
-    if ((payment.itemTransactions?.length ?? 0) > 1) {
+    if (wire.splits !== undefined || (payment.itemTransactions?.length ?? 0) > 1) {
       return this._refundItems(native, wire, id, payment, signal);
     }
     let price: string;
@@ -389,7 +423,8 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
 
   /**
    * A refund of a payment of several items: the amount (all of what was paid without one) is spread
-   * over the items in their order, each taking up to its `paidPrice`, and each share is a refund v1
+   * over the items in their order, each taking up to its `paidPrice` (with `splits`, over the items
+   * of the sellers they name), and each share is a refund v1
    * of its `paymentTransactionId`. The plan is made before any call, so an amount above what the
    * items were paid is `PaymentRejectedError` (`reason: 'above-items'`) with nothing sent. iyzico
    * refunds each item on its own: when a call fails after others went through, the error is
@@ -411,12 +446,24 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
     }
     let left = wire.amount?.value ?? paid.value;
     const plan: { readonly transaction: string; readonly value: number }[] = [];
-    for (const item of payment.itemTransactions ?? []) {
+    const items = payment.itemTransactions ?? [];
+    const { splits } = wire;
+    if (
+      splits?.some((s) => s.fee !== undefined || !items.some((i) => i.itemId === s.seller)) === true
+    ) {
+      // iyzico refunds a seller's item and divides it by its own rule: no fee of the platform's.
+      this.refuse('refund', 'splits');
+    }
+    for (const item of items) {
       const share = this._moneyOf(item.paidPrice, currency);
       if (item.paymentTransactionId === undefined || share === undefined) {
         throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
       }
-      const value = Math.min(left, share.value);
+      const asked =
+        splits === undefined
+          ? left
+          : (splits.find((s) => s.seller === item.itemId)?.amount.value ?? 0);
+      const value = Math.min(asked, share.value);
       if (value > 0) {
         plan.push({ transaction: String(item.paymentTransactionId), value });
         left -= value;
@@ -473,6 +520,38 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
       providerStatus: 'success',
       amount: { value: total, currency },
     };
+  }
+
+  /**
+   * Approves the item of a seller (`payment/iyzipos/item/approve`): iyzico holds the money of every
+   * item of a marketplace until then. An item approved before is not sent again.
+   * @throws {PaymentInvalidError} `seller` for one the payment has no item of.
+   */
+  protected override async releasePaymentSplit(
+    native: PaymentIyzicoNative,
+    wire: WireSplitRelease,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const op = 'release-split';
+    const id = this._numberOf(wire.paymentId, op);
+    const payment = await this._detailOf(native, id, signal);
+    const item = payment.itemTransactions?.find((i) => i.itemId === wire.seller);
+    if (item?.paymentTransactionId === undefined) {
+      this.refuse(op, 'seller');
+    }
+    if (item.transactionStatus === APPROVED) {
+      return;
+    }
+    await this._call<IyzicoAnswer>(
+      native,
+      'payment/iyzipos/item/approve',
+      {
+        conversationId: wire.idempotencyKey,
+        paymentTransactionId: String(item.paymentTransactionId),
+      },
+      signal,
+      op,
+    );
   }
 
   /**
@@ -751,7 +830,7 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
    * A payment id that is iyzico's number.
    * @throws {PaymentInvalidError} `payment-id` otherwise.
    */
-  private _numberOf(id: string, op: 'cancel' | 'refund'): string {
+  private _numberOf(id: string, op: 'cancel' | 'refund' | 'release-split'): string {
     if (!NUMERIC.test(id)) {
       this.refuse(op, 'payment-id');
     }

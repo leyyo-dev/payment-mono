@@ -1,7 +1,7 @@
 import { PaymentCraftgate } from '@leyyo/payment-craftgate';
 import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment-testing';
 import { attachFetch, useFakeApi, type FakeAnswer } from './fake-api.ts';
-import { answerOf, errorOf, KEYS, STORED_CARD, webhookOf } from './craftgate-api.ts';
+import { answerOf, errorOf, KEYS, SPLIT_ID, STORED_CARD, webhookOf } from './craftgate-api.ts';
 
 /** Craftgate's answer for each failure the suite asks for. */
 const FAILURES: Readonly<Record<PaymentSuiteFailure, FakeAnswer>> = {
@@ -30,6 +30,8 @@ paymentSuite(1, async () => {
     currency: 'TRY',
     paymentMethod: STORED_CARD,
     paymentId: '1',
+    sellers: ['11', '12'],
+    heldSplit: { paymentId: String(SPLIT_ID), seller: '11' },
     refuses: ['metadata', 'locale', 'expires-at'],
     failNext: (failure) => {
       api.next.push(FAILURES[failure]);

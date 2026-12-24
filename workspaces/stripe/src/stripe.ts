@@ -38,6 +38,7 @@ import {
   type WireMethodSave,
   type WireNotification,
   type WireRefund,
+  type WireSplit,
   type PaymentTransport,
 } from '@leyyo/payment';
 import {
@@ -69,6 +70,7 @@ interface StripeCharge {
   readonly amount_refunded?: number;
   readonly payment_intent?: string | null;
   readonly id?: string;
+  readonly application_fee_amount?: number | null;
 }
 
 /** A PaymentIntent, with what the driver reads. */
@@ -84,6 +86,8 @@ interface StripeIntent {
   readonly next_action?: { readonly redirect_to_url?: { readonly url?: string } } | null;
   readonly last_payment_error?: { readonly code?: string; readonly decline_code?: string } | null;
   readonly latest_charge?: StripeCharge | string | null;
+  readonly application_fee_amount?: number | null;
+  readonly transfer_data?: { readonly destination?: string } | null;
 }
 
 /** A Checkout Session, with what the driver reads. */
@@ -231,6 +235,9 @@ const DISPUTE_STATUSES: Readonly<Record<string, PaymentDisputeStatus>> = {
   lost: 'lost',
 };
 
+/** The id of a connected account. */
+const ACCOUNT = /^acct_[A-Za-z0-9]+$/;
+
 /** How many saved methods a page of the list holds, and how many pages are read at most. */
 const METHOD_PAGE = 100;
 const MAX_METHOD_PAGES = 10;
@@ -262,6 +269,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     'answer-dispute',
     'saved-customers',
     'saved-methods',
+    'splits',
   ];
 
   /** The setup of a Stripe connection; `main` without a name. */
@@ -351,6 +359,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
         confirm && wire.returnUrl === undefined
           ? { enabled: true, allow_redirects: 'never' }
           : undefined,
+      ...this._shareOf(wire.splits, 'create'),
       expand: ['latest_charge'],
     };
     const intent = await this._post<StripeIntent>(
@@ -391,6 +400,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
         capture_method: wire.capture === 'manual' ? 'manual' : undefined,
         description: wire.description,
         metadata,
+        ...this._shareOf(wire.splits, 'checkout'),
       },
     };
     const session = await this._post<StripeSession>(
@@ -419,11 +429,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     paymentId: string,
     signal: AbortSignal,
   ): Promise<Payment> {
-    const { body } = await native.get<StripeIntent>(
-      `v1/payment_intents/${encodeURIComponent(paymentId)}`,
-      { query: { 'expand[]': 'latest_charge' }, signal, retry: false },
-    );
-    return this._paymentOf(body);
+    return this._paymentOf(await this._intentOf(native, paymentId, signal));
   }
 
   protected override async capturePayment(
@@ -434,6 +440,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     const fields: StripeFields = {
       amount_to_capture:
         wire.amount === undefined ? undefined : this._amountOf(wire.amount, 'capture'),
+      ...(await this._captureShareOf(native, wire, signal)),
       expand: ['latest_charge'],
     };
     const path = `v1/payment_intents/${encodeURIComponent(wire.paymentId)}/capture`;
@@ -458,6 +465,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     const fields: StripeFields = {
       payment_intent: wire.paymentId,
       amount: wire.amount === undefined ? undefined : this._amountOf(wire.amount, 'refund'),
+      ...(await this._refundShareOf(native, wire, signal)),
       // `reason` of Stripe is a fixed list; the text and the reference go into the metadata.
       metadata: { reason: wire.reason, reference: wire.reference },
     };
@@ -696,6 +704,124 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     }
     const status = e.params['status'];
     return typeof status === 'number' ? this.classOfStatus(status) : undefined;
+  }
+
+  /** A PaymentIntent with its latest charge. */
+  private async _intentOf(
+    native: HttpClient,
+    paymentId: string,
+    signal: AbortSignal,
+  ): Promise<StripeIntent> {
+    const { body } = await native.get<StripeIntent>(
+      `v1/payment_intents/${encodeURIComponent(paymentId)}`,
+      { query: { 'expand[]': 'latest_charge' }, signal, retry: false },
+    );
+    return body;
+  }
+
+  /**
+   * The one connected account of a destination charge; several need transfers of their own.
+   * @throws {PaymentInvalidError} `splits` for several sellers or an id that is no `acct_...`.
+   */
+  private _splitOf(
+    splits: readonly WireSplit[],
+    op: 'create' | 'checkout' | 'capture' | 'refund',
+  ): WireSplit {
+    const [split] = splits;
+    if (split === undefined || splits.length > 1 || !ACCOUNT.test(split.seller)) {
+      this.refuse(op, 'splits');
+    }
+    return split;
+  }
+
+  /**
+   * The fields of a destination charge: the whole charge goes to the seller's account, the fee
+   * comes back to the platform.
+   */
+  private _shareOf(
+    splits: readonly WireSplit[] | undefined,
+    op: 'create' | 'checkout',
+  ): StripeFields {
+    if (splits === undefined) {
+      return {};
+    }
+    const { seller, fee } = this._splitOf(splits, op);
+    return {
+      application_fee_amount: fee === undefined ? undefined : this._amountOf(fee, op),
+      transfer_data: { destination: seller },
+    };
+  }
+
+  /**
+   * The payment of a capture or a refund with splits, read to check its seller.
+   * @throws {PaymentInvalidError} `splits` for a payment that has another seller or none.
+   */
+  private async _sharedIntentOf(
+    native: HttpClient,
+    paymentId: string,
+    split: WireSplit,
+    op: 'capture' | 'refund',
+    signal: AbortSignal,
+  ): Promise<StripeIntent> {
+    const intent = await this._intentOf(native, paymentId, signal);
+    if (intent.transfer_data?.destination !== split.seller) {
+      this.refuse(op, 'splits');
+    }
+    return intent;
+  }
+
+  /**
+   * The fee of a captured part. Without one Stripe keeps the fee of the whole payment, so a payment
+   * with a fee needs it named.
+   * @throws {PaymentInvalidError} `splits` without the fee of a payment that has one.
+   */
+  private async _captureShareOf(
+    native: HttpClient,
+    wire: WireCapture,
+    signal: AbortSignal,
+  ): Promise<StripeFields> {
+    if (wire.splits === undefined) {
+      return {};
+    }
+    const split = this._splitOf(wire.splits, 'capture');
+    const intent = await this._sharedIntentOf(native, wire.paymentId, split, 'capture', signal);
+    if (split.fee === undefined) {
+      if ((intent.application_fee_amount ?? 0) > 0) {
+        this.refuse('capture', 'splits');
+      }
+      return {};
+    }
+    return { application_fee_amount: this._amountOf(split.fee, 'capture') };
+  }
+
+  /**
+   * Who bears a refund: `reverse_transfer` takes it from the seller, `refund_application_fee` gives
+   * the seller the fee back in proportion to the refund. Stripe knows no other division, so a fee
+   * must be exactly that proportion.
+   * @throws {PaymentInvalidError} `splits` for another fee.
+   */
+  private async _refundShareOf(
+    native: HttpClient,
+    wire: WireRefund,
+    signal: AbortSignal,
+  ): Promise<StripeFields> {
+    if (wire.splits === undefined) {
+      return {};
+    }
+    const split = this._splitOf(wire.splits, 'refund');
+    const intent = await this._sharedIntentOf(native, wire.paymentId, split, 'refund', signal);
+    if (split.fee === undefined) {
+      return { reverse_transfer: true };
+    }
+    const charge = typeof intent.latest_charge === 'object' ? intent.latest_charge : undefined;
+    const taken = charge?.amount_captured ?? intent.amount_received ?? 0;
+    const kept = charge?.application_fee_amount ?? intent.application_fee_amount ?? 0;
+    // Products of amounts leave the safe integers.
+    const given = BigInt(this._amountOf(split.fee, 'refund')) * BigInt(taken);
+    if (given !== BigInt(kept) * BigInt(this._amountOf(split.total, 'refund'))) {
+      this.refuse('refund', 'splits');
+    }
+    return { reverse_transfer: true, refund_application_fee: true };
   }
 
   /** A `POST` of a form with the idempotency key of the call. */

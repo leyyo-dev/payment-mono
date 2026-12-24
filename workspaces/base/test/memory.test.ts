@@ -24,12 +24,19 @@ paymentSuite(4, async () => {
   await payment.connect();
   const made = await payment.create({ ...ORDER, paymentMethod: 'memory-card' });
   const dispute = payment.dispute(made.id);
+  const shared = await payment.create({
+    ...ORDER,
+    paymentMethod: 'memory-card',
+    splits: [{ seller: 'S-1', amount: ORDER.amount }],
+  });
   return {
     payment,
     paymentMethod: 'memory-card',
     notification: () => payment.notificationOf(made.id),
     disputeId: dispute.id,
     disputeNotification: () => payment.disputeNotificationOf(dispute.id),
+    sellers: ['S-1', 'S-2'],
+    heldSplit: { paymentId: shared.id, seller: 'S-1' },
   };
 });
 
@@ -249,5 +256,97 @@ describe('memory', () => {
     const second = await payment.saveMethod({ customerId: guest.id, paymentMethod: 'memory-card' });
     await payment.deleteMethod({ methodId: second.id });
     testMatch.same(await payment.listMethods(guest.id), []);
+  });
+
+  /** An amount in the currency of the tests. */
+  const eur = (value: number): { value: number; currency: string } => ({ value, currency: 'EUR' });
+
+  test('[payment-t497] a split payment: a captured part, refunds within the shares, releases', async () => {
+    const payment = await opened();
+    const made = await payment.create({
+      ...ORDER,
+      paymentMethod: 'memory-card',
+      capture: 'manual',
+      splits: [
+        { seller: 'S-1', amount: eur(600), fee: eur(50) },
+        { seller: 'S-2', amount: eur(400) },
+      ],
+    });
+    const held = await testTool.rejectionOf(
+      payment.releaseSplit({ paymentId: made.id, seller: 'S-1' }),
+    );
+    assert.ok(held instanceof PaymentRejectedError);
+    const stranger = await testTool.rejectionOf(
+      payment.capture({
+        paymentId: made.id,
+        amount: eur(500),
+        splits: [{ seller: 'S-3', amount: eur(500) }],
+      }),
+    );
+    assert.ok(stranger instanceof PaymentInvalidError);
+    assert.equal(stranger.params['field'], 'splits');
+    await payment.capture({
+      paymentId: made.id,
+      amount: eur(500),
+      splits: [{ seller: 'S-1', amount: eur(450), fee: eur(50) }],
+    });
+    testMatch.like(payment.last?.order.splits, [{ seller: 'S-1', amount: { value: 450 } }]);
+    const back = {
+      paymentId: made.id,
+      amount: eur(300),
+      splits: [{ seller: 'S-1', amount: eur(270), fee: eur(30) }],
+      idempotencyKey: 'back-1',
+    };
+    const refund = await payment.refund(back);
+    // The same key gives back once; more than what is left of the fee is refused.
+    testMatch.same(await payment.refund(back), refund);
+    await assert.rejects(
+      payment.refund({
+        paymentId: made.id,
+        amount: eur(30),
+        splits: [{ seller: 'S-1', amount: eur(5), fee: eur(25) }],
+      }),
+      PaymentRejectedError,
+    );
+    const other = await testTool.rejectionOf(
+      payment.refund({
+        paymentId: made.id,
+        amount: eur(10),
+        splits: [{ seller: 'S-2', amount: eur(10) }],
+      }),
+    );
+    assert.ok(other instanceof PaymentInvalidError);
+    await payment.releaseSplit({ paymentId: made.id, seller: 'S-1' });
+    await payment.releaseSplit({ paymentId: made.id, seller: 'S-1' });
+    testMatch.same(payment.last?.released, ['S-1']);
+    assert.equal(payment.last?.refundSplits.length, 1);
+  });
+
+  test('[payment-t498] a driver gets each share with its total and its decimal text', async () => {
+    const payment = await opened();
+    await payment.checkout({
+      ...ORDER,
+      returnUrl: 'https://velo.example/done',
+      splits: [
+        { seller: 'S-1', amount: eur(800), fee: eur(50), reference: 'R-1001-1' },
+        { seller: 'S-2', amount: eur(200) },
+      ],
+    });
+    assert.equal(payment.records.length, 1);
+    const wire = (value: number, decimal: string): object => ({
+      ...eur(value),
+      exponent: 2,
+      decimal,
+    });
+    testMatch.same(payment.last?.order.splits, [
+      {
+        seller: 'S-1',
+        amount: wire(800, '8.00'),
+        fee: wire(50, '0.50'),
+        total: wire(850, '8.50'),
+        reference: 'R-1001-1',
+      },
+      { seller: 'S-2', amount: wire(200, '2.00'), total: wire(200, '2.00') },
+    ]);
   });
 });

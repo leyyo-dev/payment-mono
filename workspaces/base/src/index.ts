@@ -41,6 +41,8 @@ export type {
   PaymentNotificationAnswer,
   PaymentOrder,
   PaymentRefundRequest,
+  PaymentSplit,
+  PaymentSplitReleaseRequest,
   WireAmount,
   WireCancel,
   WireCapture,
@@ -54,6 +56,8 @@ export type {
   WireNotification,
   WireOrder,
   WireRefund,
+  WireSplit,
+  WireSplitRelease,
 } from './request.ts';
 export { PaymentAuthenticationError } from './payment-authentication.error.ts';
 export { PaymentConflictError } from './payment-conflict.error.ts';

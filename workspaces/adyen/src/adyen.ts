@@ -31,6 +31,7 @@ import {
   type WireNotification,
   type WireOrder,
   type WireRefund,
+  type WireSplit,
   type PaymentTransport,
 } from '@leyyo/payment';
 import {
@@ -114,6 +115,9 @@ interface AdyenError {
   readonly errorType?: string;
   readonly errorCode?: string;
 }
+
+/** The id of a balance account of Adyen for Platforms. */
+const BALANCE_ACCOUNT = /^BA[A-Za-z0-9]+$/;
 
 /**
  * The digits Adyen takes for a currency where it differs from ISO 4217: CLP and ISK with two,
@@ -212,6 +216,7 @@ export class PaymentAdyen extends PaymentBase<HttpClient, PaymentAdyenOptions> {
     'partial-refund',
     'verify',
     'saved-methods',
+    'splits',
   ];
 
   /** The setup of an Adyen connection; `main` without a name. */
@@ -378,6 +383,7 @@ export class PaymentAdyen extends PaymentBase<HttpClient, PaymentAdyenOptions> {
     const body = {
       merchantAccount: this.resolved().merchantAccount,
       amount: this._amountOf(amount, 'capture'),
+      ...this._splitsOf(wire.splits, wire.idempotencyKey, 'capture'),
     };
     const answer = await this._post<AdyenModification>(native, path, body, signal, wire);
     return {
@@ -427,6 +433,7 @@ export class PaymentAdyen extends PaymentBase<HttpClient, PaymentAdyenOptions> {
       merchantAccount: this.resolved().merchantAccount,
       ...(amount === undefined ? {} : { amount: this._amountOf(amount, 'refund') }),
       reference: wire.reference,
+      ...this._splitsOf(wire.splits, wire.reference ?? wire.idempotencyKey, 'refund'),
     };
     const answer = await this._post<AdyenModification>(native, path, body, signal, wire);
     if (typeof answer.pspReference !== 'string') {
@@ -726,6 +733,50 @@ export class PaymentAdyen extends PaymentBase<HttpClient, PaymentAdyenOptions> {
             })),
           }
         : {}),
+      ...this._splitsOf(wire.splits, wire.reference, op),
+    };
+  }
+
+  /**
+   * The split instructions: one `BalanceAccount` per seller and the platform's fees together as one
+   * `Commission`. Adyen requires a reference of each; `reference` stands in for a missing one.
+   * @throws {PaymentInvalidError} `splits` for a seller that is no balance account: Adyen would
+   * book its money to the platform without an error.
+   */
+  private _splitsOf(
+    splits: readonly WireSplit[] | undefined,
+    reference: string,
+    op: PaymentOperation,
+  ): { readonly splits?: readonly Readonly<Record<string, unknown>>[] } {
+    if (splits === undefined) {
+      return {};
+    }
+    if (splits.some((s) => !BALANCE_ACCOUNT.test(s.seller))) {
+      this.refuse(op, 'splits');
+    }
+    const fees = splits.flatMap((s) => (s.fee === undefined ? [] : [s.fee]));
+    const [fee] = fees;
+    return {
+      splits: [
+        ...splits.map((s) => ({
+          type: 'BalanceAccount',
+          account: s.seller,
+          amount: this._amountOf(s.amount, op),
+          reference: s.reference ?? reference,
+        })),
+        ...(fee === undefined
+          ? []
+          : [
+              {
+                type: 'Commission',
+                amount: this._amountOf(
+                  { value: fees.reduce((sum, f) => sum + f.value, 0), currency: fee.currency },
+                  op,
+                ),
+                reference,
+              },
+            ]),
+      ],
     };
   }
 

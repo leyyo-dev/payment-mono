@@ -33,6 +33,8 @@ import {
   errorOf,
   KEYS,
   paymentOf,
+  SELLERS,
+  SPLIT_ID,
   webhookOf,
 } from './iyzico-api.ts';
 
@@ -470,5 +472,106 @@ describe('signatures', () => {
       empty['Authorization'],
       paymentIyzicoSigner.authorization(KEYS, String(empty['x-iyzi-rnd']), '/payment/detail', ''),
     );
+  });
+});
+
+describe('splits', () => {
+  test('[payment-t504] one basket item per seller, refunded by seller, approved once', async () => {
+    const payment = await connected();
+    const lira = (value: number): { value: number; currency: string } => ({
+      value,
+      currency: 'TRY',
+    });
+    const [one, two] = SELLERS;
+    const order = {
+      amount: lira(1050),
+      reference: 'R-1001',
+      description: 'Bike rental',
+      returnUrl: 'https://velo.example/done',
+      customer: CUSTOMER,
+      splits: [
+        { seller: one, amount: lira(550), fee: lira(50) },
+        { seller: two, amount: lira(400), fee: lira(50) },
+      ],
+    };
+    await payment.checkout(order);
+    testMatch.like(api.requests().at(-1)?.body, {
+      price: '10.5',
+      basketItems: [
+        {
+          id: one,
+          name: 'Bike rental',
+          price: '6.0',
+          subMerchantKey: one,
+          subMerchantPrice: '5.5',
+        },
+        {
+          id: two,
+          name: 'Bike rental',
+          price: '4.5',
+          subMerchantKey: two,
+          subMerchantPrice: '4.0',
+        },
+      ],
+    });
+    /** The bodies of the calls to `path` while `run` ran. */
+    const sentTo = async (path: string, run: () => Promise<unknown>): Promise<unknown[]> => {
+      const before = api.requests().length;
+      await run();
+      return api
+        .requests()
+        .slice(before)
+        .filter((r) => r.path === path)
+        .map((r) => r.body);
+    };
+    const paymentId = String(SPLIT_ID);
+    testMatch.like(
+      await sentTo('/payment/refund', () =>
+        payment.refund({
+          paymentId,
+          amount: lira(500),
+          splits: [
+            { seller: two, amount: lira(300) },
+            { seller: one, amount: lira(200) },
+          ],
+        }),
+      ),
+      [
+        { paymentTransactionId: '770', price: '2.0' },
+        { paymentTransactionId: '771', price: '3.0' },
+      ],
+    );
+    const approvals = (seller: string): Promise<unknown[]> =>
+      sentTo('/payment/iyzipos/item/approve', () => payment.releaseSplit({ paymentId, seller }));
+    testMatch.like(await approvals(one), [{ paymentTransactionId: '770' }]);
+    // Approved before: not sent again.
+    testMatch.same(await approvals(two), []);
+
+    const refund = (split: { seller: string; amount: number; fee?: number }): Promise<unknown> =>
+      payment.refund({
+        paymentId,
+        amount: lira(split.amount + (split.fee ?? 0)),
+        splits: [
+          {
+            seller: split.seller,
+            amount: lira(split.amount),
+            ...(split.fee === undefined ? {} : { fee: lira(split.fee) }),
+          },
+        ],
+      });
+    // More than the seller's item, a fee iyzico divides itself, an unknown seller.
+    const above = await testTool.rejectionOf(refund({ seller: two, amount: 500 }));
+    assert.ok(above instanceof PaymentRejectedError);
+    assert.equal(above.params['reason'], 'above-items');
+    const items = [{ name: 'City bike', quantity: 1, unitAmount: 1050 }];
+    for (const [field, run] of [
+      ['splits', () => refund({ seller: two, amount: 100, fee: 10 })],
+      ['splits', () => refund({ seller: 'velo-404', amount: 100 })],
+      ['items', () => payment.checkout({ ...order, items })],
+    ] as const) {
+      const e = await testTool.rejectionOf(run());
+      assert.ok(e instanceof PaymentInvalidError, String(e));
+      assert.equal(e.params['field'], field);
+    }
   });
 });

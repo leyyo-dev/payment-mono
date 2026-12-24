@@ -55,6 +55,7 @@ import type {
   PaymentNotification,
   PaymentNotificationAnswer,
   PaymentRefundRequest,
+  PaymentSplitReleaseRequest,
   WireCancel,
   WireCapture,
   WireCheckout,
@@ -65,6 +66,8 @@ import type {
   WireMethodSave,
   WireNotification,
   WireRefund,
+  WireSplit,
+  WireSplitRelease,
 } from './request.ts';
 import { wireBuilder } from './wire-builder.ts';
 
@@ -126,6 +129,7 @@ const KEYED: readonly PaymentOperation[] = [
   'answer-dispute',
   'save-customer',
   'save-method',
+  'release-split',
 ];
 
 /**
@@ -282,6 +286,7 @@ const NEEDS: Readonly<Record<PaymentOperation, PaymentFeature>> = {
   'save-method': 'saved-methods',
   'list-methods': 'saved-methods',
   'delete-method': 'saved-methods',
+  'release-split': 'release-split',
 };
 
 /**
@@ -500,6 +505,7 @@ export abstract class PaymentBase<
           // A provider's customer id means nothing to a driver that keeps no customers.
           this.refuse('create', 'customer-id');
         }
+        this._paymentCheckSplits(wire, 'create');
         return this.createPayment?.(native, wire, signal) ?? this._paymentMissing('create');
       },
       keyed.idempotencyKey,
@@ -521,6 +527,7 @@ export abstract class PaymentBase<
       (signal, native) => {
         const wire = wireBuilder.checkout(keyed, this._paymentWire);
         this._paymentCheckCapture(wire.capture, 'checkout');
+        this._paymentCheckSplits(wire, 'checkout');
         return this.createCheckout?.(native, wire, signal) ?? this._paymentMissing('checkout');
       },
       keyed.idempotencyKey,
@@ -560,6 +567,7 @@ export abstract class PaymentBase<
         const wire = wireBuilder.capture(keyed, this._paymentWire);
         if (wire.amount !== undefined) {
           this._paymentAssertFeature('partial-capture', 'capture');
+          this._paymentCheckSplits(wire, 'capture');
           await this._paymentCheckCurrency(native, wire, 'capture', signal);
         }
         return this.capturePayment?.(native, wire, signal) ?? this._paymentMissing('capture');
@@ -602,10 +610,33 @@ export abstract class PaymentBase<
         const wire = wireBuilder.refund(keyed, this._paymentWire);
         if (wire.amount !== undefined) {
           this._paymentAssertFeature('partial-refund', 'refund');
+          this._paymentCheckSplits(wire, 'refund');
           await this._paymentCheckCurrency(native, wire, 'refund', signal);
         }
         return this.refundPayment?.(native, wire, signal) ?? this._paymentMissing('refund');
       },
+      keyed.idempotencyKey,
+    );
+  }
+
+  /**
+   * Releases a seller's share of a split payment that the provider holds until the platform says
+   * so (iyzico, Craftgate): the seller is paid with the provider's next payout. One share at a
+   * time, so nothing is half done; a share released before is left as it is.
+   * @throws {PaymentInvalidError} for a wrong request, or `seller` for one the payment has no share
+   * of; {PaymentUnsupportedError} for a driver whose provider holds nothing;
+   * {PaymentRejectedError} when the provider does not release it; the other mapped error classes.
+   */
+  releaseSplit(request: PaymentSplitReleaseRequest): Promise<void> {
+    const keyed = this._paymentKeyed(request);
+    return this._paymentRun(
+      'release-split',
+      (signal, native) =>
+        this.releasePaymentSplit?.(
+          native,
+          wireBuilder.splitRelease(keyed, this._paymentWire),
+          signal,
+        ) ?? this._paymentMissing('release-split'),
       keyed.idempotencyKey,
     );
   }
@@ -1229,6 +1260,13 @@ export abstract class PaymentBase<
     signal: AbortSignal,
   ): Promise<PaymentRefund>;
 
+  /** `releaseSplit` of a driver with the `release-split` feature. */
+  protected releasePaymentSplit?(
+    native: N,
+    wire: WireSplitRelease,
+    signal: AbortSignal,
+  ): Promise<void>;
+
   /** `verify` of a driver with the `verify` feature. */
   protected verifyNotification?(
     native: N,
@@ -1343,6 +1381,19 @@ export abstract class PaymentBase<
   private _paymentCheckCapture(capture: string, op: PaymentOperation): void {
     if (capture === 'manual' && !this.supports('capture')) {
       this.refuse(op, 'capture');
+    }
+  }
+
+  /**
+   * Shares of sellers need the `splits` feature.
+   * @throws {PaymentUnsupportedError} when the driver lacks it.
+   */
+  private _paymentCheckSplits(
+    wire: { readonly splits?: readonly WireSplit[] | undefined },
+    op: PaymentOperation,
+  ): void {
+    if (wire.splits !== undefined) {
+      this._paymentAssertFeature('splits', op);
     }
   }
 

@@ -13,6 +13,7 @@ import {
   PaymentUnavailableError,
   payments,
   type PaymentErrorClass,
+  type PaymentSplit,
 } from '@leyyo/payment';
 import {
   PAYMENT_CRAFTGATE_BASE_URL,
@@ -29,6 +30,7 @@ import {
   KEYS,
   paymentOf,
   signatureOf,
+  SPLIT_ID,
   STORED_CARD,
   webhookOf,
 } from './craftgate-api.ts';
@@ -329,5 +331,107 @@ describe('errors', () => {
     const e = await testTool.rejectionOf(payment.get('1'));
     assert.ok(e instanceof BaseError, String(e));
     assert.equal(e.toPublicJSON().params['reason'], 'NOT_SUFFICIENT_FUNDS');
+  });
+});
+
+describe('splits', () => {
+  test('[payment-t505] one item per member, refunded by member, approved once', async () => {
+    const payment = await connected();
+    const lira = (value: number): { value: number; currency: string } => ({
+      value,
+      currency: 'TRY',
+    });
+    const order = {
+      amount: lira(1050),
+      reference: 'R-1001',
+      splits: [
+        { seller: '11', amount: lira(550), fee: lira(50), reference: 'R-1001-1' },
+        { seller: '12', amount: lira(400), fee: lira(50) },
+      ],
+    };
+    const items = [
+      {
+        name: 'R-1001',
+        price: 6,
+        externalId: 'R-1001-1',
+        subMerchantMemberId: 11,
+        subMerchantMemberPrice: 5.5,
+      },
+      { name: 'R-1001', price: 4.5, subMerchantMemberId: 12, subMerchantMemberPrice: 4 },
+    ];
+    await payment.create({ ...order, paymentMethod: STORED_CARD });
+    testMatch.same((api.requests().at(-1)?.body as { items?: unknown }).items, items);
+    await payment.checkout({ ...order, returnUrl: 'https://velo.example/done' });
+    testMatch.same((api.requests().at(-1)?.body as { items?: unknown }).items, items);
+
+    const paymentId = String(SPLIT_ID);
+    await payment.refund({
+      paymentId,
+      amount: lira(300),
+      splits: [{ seller: '12', amount: lira(300) }],
+    });
+    const refund = api.requests().at(-1);
+    assert.equal(refund?.path, '/payment/v1/refund-transactions');
+    testMatch.like(refund.body, { paymentTransactionId: 771, refundPrice: 3 });
+
+    await payment.releaseSplit({ paymentId, seller: '11', idempotencyKey: 'release-1' });
+    const release = api.requests().at(-1);
+    assert.equal(release?.path, '/settlement/v1/payment-transactions/approve');
+    assert.equal(release.headers['x-idempotency-key'], 'release-1');
+    testMatch.same(release.body, { paymentTransactionIds: [770] });
+    // Approved before: only read.
+    await payment.releaseSplit({ paymentId, seller: '12' });
+    assert.equal(api.requests().at(-1)?.method, 'GET');
+    // A failed approval comes with HTTP 200.
+    api.next.push(
+      paymentOf(SPLIT_ID, 'SUCCESS', 'AUTH', {
+        paymentTransactions: [{ id: 770, subMerchantMemberId: 11 }],
+      }),
+      {
+        body: { data: { size: 1, items: [{ approvalStatus: 'FAILURE', failedReasonCode: '10' }] } },
+      },
+    );
+    const failed = await testTool.rejectionOf(payment.releaseSplit({ paymentId, seller: '11' }));
+    assert.ok(failed instanceof PaymentRejectedError);
+    assert.equal(failed.params['reason'], '10');
+
+    const line = [{ name: 'City bike', quantity: 1, unitAmount: 1050 }];
+    const back = (splits: readonly PaymentSplit[]): Promise<unknown> =>
+      payment.refund({ paymentId, amount: lira(100), splits });
+    for (const [field, run] of [
+      ['items', () => payment.create({ ...order, items: line, paymentMethod: STORED_CARD })],
+      [
+        'splits',
+        () =>
+          payment.create({
+            ...order,
+            splits: [{ seller: 'velo', amount: lira(1050) }],
+            paymentMethod: STORED_CARD,
+          }),
+      ],
+      ['splits', () => back([{ seller: '11', amount: lira(90), fee: lira(10) }])],
+      [
+        'splits',
+        () =>
+          back([
+            { seller: '11', amount: lira(50) },
+            { seller: '12', amount: lira(50) },
+          ]),
+      ],
+      ['splits', () => back([{ seller: '13', amount: lira(100) }])],
+      [
+        'splits',
+        () =>
+          payment.capture({
+            paymentId,
+            amount: lira(100),
+            splits: [{ seller: '11', amount: lira(100) }],
+          }),
+      ],
+    ] as const) {
+      const e = await testTool.rejectionOf(run());
+      assert.ok(e instanceof PaymentInvalidError, `${field}: ${String(e)}`);
+      assert.equal(e.params['field'], field);
+    }
   });
 });

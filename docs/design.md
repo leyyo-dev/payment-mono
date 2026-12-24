@@ -183,7 +183,7 @@ Alipay+ and the Turkish banks' virtual POS have no package; why is in the decisi
     pays, tax included. Paddle's subscriptions are with the other billing work (decision 15).
 15. **Later phases** (2026-11-21): subscriptions and billing (Stripe Billing, Paddle Billing,
     Mollie subscriptions, Chargebee, Recurly, Zuora, Maxio, Lago, Orb, Polar: the scope of Laravel
-    Cashier), marketplaces and split payments are `docs/todo.md` of leyyo/common-mono
+    Cashier) are `docs/todo.md` of leyyo/common-mono
     items, not half-built here. Payouts to third parties were built on 2026-12-23 (decision 23). Disputes and saved cards and customers were built on 2026-12-19
     (decisions 21 and 22).
 16. **The provider's reference rules win** (2026-11-21): the base takes references of 1 to 64
@@ -500,6 +500,38 @@ attached after the start failed`) and the operation fails with it; the next one 
     the application runs gets no decorated classes; what the start binds to the connections it finds
     is not bound again. Tests: payment-t489 … payment-t491
     (`workspaces/base/test/late-attach.test.ts`, on the fake driver).
+
+26. **Marketplaces: splits on the port there is, with a fee per seller** (2026-12-24, payment-14;
+    decided by proposal (2026-12-24), by the agent that built it, not by the user yet):
+    - **The shape.** `splits` on an order, a capture and a refund, each with `seller`, `amount`,
+      `fee` and `reference` (the last two optional): `amount` is the seller's and `fee` the platform's
+      of that seller's sale. The
+      base checks them once (each seller once, one currency, `amount` and `fee` of all adding up to
+      the amount; a capture or a refund with splits needs its amount) and hands drivers `WireSplit`
+      with the `total` of each. Two features: `splits`, and `release-split` for `releaseSplit`.
+    - **A fee per seller**, not one `platformFee` of the payment (rejected): PayPal, iyzico and
+      Craftgate need the gross price of each seller's sale, which one total cannot tell; Stripe has one
+      seller and Adyen takes the sum, so both follow from the fees.
+    - **Not on the items** (rejected): Stripe, Adyen and PayPal share an amount, not lines. iyzico and
+      Craftgate share lines, so their driver makes one line of each split and refuses `items` beside
+      them, rather than guess whose line is whose.
+    - **No port of its own** (rejected): a split payment is read, captured, refunded and notified like
+      any other; a second port would repeat the first.
+    - **One seller on Stripe.** Several need transfers after the charge, which no refund reverses and
+      which can fail after the customer paid (rejected here). One seller on PayPal too: an order of
+      several may complete for some of them only, which no `PaymentStatus` tells.
+    - **A refund or a captured part without `splits` is the provider's rule**, told in each README. The
+      base cannot refuse it (it does not know that a payment was split without a read), and a driver
+      that chose who pays would move money nobody asked it to. What a provider cannot do as asked is
+      refused: a fee out of proportion on Stripe, any fee of a refund on iyzico and Craftgate, whose
+      documents do not tell how they divide a refund.
+    - **`releaseSplit` is one seller a call**, so it is never half done; one released before is left.
+      Taking an approval back (iyzico, Craftgate) and PayPal's `DELAYED` (its guide does not show the
+      answer of the release) are not there.
+    - **No onboarding of sellers**: Stripe's account links, Adyen's legal entities, PayPal's partner
+      referrals, iyzico's and Craftgate's sub-merchant records have nothing in common but the word.
+    - Sources and what each driver refuses are in the driver READMEs. Nothing was run against a real
+      account. Tests: payment-t494 … payment-t505.
 
 ## `@PaymentWebhook` on a controller under a method's `@Public()` (2026-12-24)
 

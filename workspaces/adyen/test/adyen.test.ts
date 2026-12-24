@@ -600,3 +600,65 @@ describe('package', () => {
     assert.equal(typeof PaymentAdyenConfig, 'function');
   });
 });
+
+describe('splits', () => {
+  test('[payment-t501] split instructions on a payment, a session, a capture and a refund', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const eur = (value: number): { value: number; currency: string } => ({
+      value,
+      currency: 'EUR',
+    });
+    const [one, two] = ['BA00000000000000000000001', 'BA00000000000000000000002'];
+    const order = {
+      amount: eur(1050),
+      reference: 'R-1001',
+      returnUrl: 'https://velo.example/done',
+      splits: [
+        { seller: one, amount: eur(600), fee: eur(50), reference: 'R-1001-1' },
+        { seller: two, amount: eur(380), fee: eur(20) },
+      ],
+    };
+    await payment.create({ ...order, paymentMethod: CARD });
+    await payment.checkout(order);
+    const part = [{ seller: one, amount: eur(450), fee: eur(50) }];
+    await payment.capture({
+      paymentId: 'PSP1',
+      amount: eur(500),
+      splits: part,
+      idempotencyKey: 'capture-1',
+    });
+    await payment.refund({
+      paymentId: 'PSP1',
+      amount: eur(500),
+      splits: [{ seller: one, amount: eur(500) }],
+      reference: 'REF-1',
+    });
+    const sent = api
+      .requests()
+      .slice(before)
+      .map((r) => (r.body as { splits?: unknown }).splits);
+    const whole = [
+      { type: 'BalanceAccount', account: one, amount: eur(600), reference: 'R-1001-1' },
+      { type: 'BalanceAccount', account: two, amount: eur(380), reference: 'R-1001' },
+      // Adyen takes the fees of the platform as one commission.
+      { type: 'Commission', amount: eur(70), reference: 'R-1001' },
+    ];
+    testMatch.same(sent, [
+      whole,
+      whole,
+      [
+        { type: 'BalanceAccount', account: one, amount: eur(450), reference: 'capture-1' },
+        { type: 'Commission', amount: eur(50), reference: 'capture-1' },
+      ],
+      [{ type: 'BalanceAccount', account: one, amount: eur(500), reference: 'REF-1' }],
+    ]);
+    // Adyen would book the money of an unknown account to the platform without an error.
+    const e = await testTool.rejectionOf(
+      payment.checkout({ ...order, splits: [{ seller: 'velo', amount: eur(1050) }] }),
+    );
+    assert.ok(e instanceof PaymentInvalidError);
+    assert.equal(e.params['field'], 'splits');
+    assert.equal(api.requests().length, before + 4);
+  });
+});

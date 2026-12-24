@@ -19,6 +19,32 @@ export const CUSTOMER: PaymentCustomer = {
   address: { line: 'Moda Cd. 1', city: 'Istanbul', country: 'TR', postalCode: '34710' },
 };
 
+/** The keys of sub-merchants: made up; iyzico's are base64, with `/`, `+` and `=`. */
+export const SELLERS = ['veloSub/One+1=', 'veloSub/Two+2='] as const;
+
+/** A payment shared among `SELLERS`: 6.00, waiting for its approval, and 4.50, approved. */
+export const SPLIT_ID = 77;
+
+/** The items of the shared payment, as iyzico answers them. */
+const SPLIT_ITEMS = [
+  {
+    itemId: SELLERS[0],
+    paymentTransactionId: '770',
+    transactionStatus: 1,
+    price: 6,
+    paidPrice: 6,
+    subMerchantPrice: 5.5,
+  },
+  {
+    itemId: SELLERS[1],
+    paymentTransactionId: '771',
+    transactionStatus: 2,
+    price: 4.5,
+    paidPrice: 4.5,
+    subMerchantPrice: 4,
+  },
+];
+
 /** The hex HMAC-SHA256 of `data` with the secret key, as iyzico signs. */
 function hmacOf(data: string, key = KEYS.secretKey): string {
   return createHmac('sha256', key).update(data).digest('hex');
@@ -138,7 +164,17 @@ export function answerOf(request: TestHttpRequest, count: number): TestHttpReply
       };
     }
     case '/payment/detail':
-      return paymentOf(Number(body['paymentId']));
+      return Number(body['paymentId']) === SPLIT_ID
+        ? paymentOf(SPLIT_ID, { itemTransactions: SPLIT_ITEMS })
+        : paymentOf(Number(body['paymentId']));
+    case '/payment/iyzipos/item/approve':
+      return {
+        body: {
+          status: 'success',
+          conversationId: String(body['conversationId']),
+          paymentTransactionId: String(body['paymentTransactionId']),
+        },
+      };
     case '/payment/cancel':
       return {
         body: {

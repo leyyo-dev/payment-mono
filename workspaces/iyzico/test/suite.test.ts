@@ -1,7 +1,7 @@
 import { PaymentIyzico } from '@leyyo/payment-iyzico';
 import { paymentSuite, type PaymentSuiteFailure } from '@leyyo/payment-testing';
 import { attachFetch, useFakeApi, type FakeAnswer } from './fake-api.ts';
-import { answerOf, CUSTOMER, errorOf, KEYS, webhookOf } from './iyzico-api.ts';
+import { answerOf, CUSTOMER, errorOf, KEYS, SELLERS, SPLIT_ID, webhookOf } from './iyzico-api.ts';
 
 /** iyzico's answer for each failure the suite asks for. */
 const FAILURES: Readonly<Record<PaymentSuiteFailure, FakeAnswer>> = {
@@ -30,6 +30,8 @@ paymentSuite(1, async () => {
     currency: 'TRY',
     customer: CUSTOMER,
     paymentId: '1',
+    sellers: [SELLERS[0], SELLERS[1]],
+    heldSplit: { paymentId: String(SPLIT_ID), seller: SELLERS[0] },
     refuses: ['metadata', 'cancel-url', 'expires-at'],
     failNext: (failure) => {
       api.next.push(FAILURES[failure]);

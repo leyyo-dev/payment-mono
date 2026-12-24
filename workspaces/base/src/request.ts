@@ -74,6 +74,32 @@ export interface PaymentIdempotent {
   readonly idempotencyKey?: string | undefined;
 }
 
+/**
+ * The share of one seller in a payment the platform takes for others (a marketplace): what the
+ * seller gets and what the platform keeps of the seller's sale. The splits of an order, a capture
+ * or a refund add up to its amount, `amount` and `fee` of each.
+ */
+export interface PaymentSplit {
+  /**
+   * The provider's id of the seller: a connected account of Stripe (`acct_...`), a balance account
+   * of Adyen (`BA...`), a merchant id of PayPal, a sub-merchant key of iyzico, the number of a
+   * sub-merchant member of Craftgate; 1 to 255 characters. Each seller once.
+   */
+  readonly seller: string;
+  /** What the seller gets; in a refund, what comes back from the seller. */
+  readonly amount: PaymentAmount;
+  /**
+   * What the platform keeps of this seller's sale; in a refund, what the platform gives back of
+   * it. Nothing when missing.
+   */
+  readonly fee?: PaymentAmount | undefined;
+  /**
+   * The application's own id of the share, for a provider that keeps one (Adyen, Craftgate): 1 to
+   * 64 characters.
+   */
+  readonly reference?: string | undefined;
+}
+
 /** What `create` and `checkout` share: the money, the order and the customer. */
 export interface PaymentOrder extends PaymentIdempotent {
   /** How much, in minor units, and in which currency. */
@@ -109,6 +135,11 @@ export interface PaymentOrder extends PaymentIdempotent {
   readonly capture?: PaymentCaptureMode | undefined;
   /** The language of the provider's pages, BCP 47 (`en`, `tr-TR`). */
   readonly locale?: string | undefined;
+  /**
+   * How the money is shared among sellers and the platform: 1 to 100 shares that add up to the
+   * amount; only for a driver with `splits`, and at most as many sellers as its provider takes.
+   */
+  readonly splits?: readonly PaymentSplit[] | undefined;
 }
 
 /**
@@ -153,6 +184,12 @@ export interface PaymentCaptureRequest extends PaymentIdempotent {
    * `partial-capture` takes no amount.
    */
   readonly amount?: PaymentAmount | undefined;
+  /**
+   * How a captured part is shared, instead of the splits of the order: they add up to `amount`,
+   * which they need. Name them for a part of a split payment: what happens without them is the
+   * provider's rule (the README of the driver tells it).
+   */
+  readonly splits?: readonly PaymentSplit[] | undefined;
 }
 
 /** A cancel (void) of a payment whose money was not taken. */
@@ -174,6 +211,20 @@ export interface PaymentRefundRequest extends PaymentIdempotent {
   readonly reason?: string | undefined;
   /** The application's own id of the refund: 1 to 64 characters. */
   readonly reference?: string | undefined;
+  /**
+   * Who gives the money of a split payment back: from each seller (`amount`) and from the
+   * platform's fee (`fee`); they add up to `amount` of the refund, which they need. Without them
+   * the provider's rule decides who bears the refund (the README of the driver tells it).
+   */
+  readonly splits?: readonly PaymentSplit[] | undefined;
+}
+
+/** A seller's share of a payment to pay out (`releaseSplit`). */
+export interface PaymentSplitReleaseRequest extends PaymentIdempotent {
+  /** The provider's id of the payment. */
+  readonly paymentId: string;
+  /** The provider's id of the seller, as the `splits` of the order named it. */
+  readonly seller: string;
 }
 
 /** An answer to a dispute (`answerDispute`). */
@@ -269,6 +320,20 @@ export interface WireItem {
   readonly total: WireAmount;
 }
 
+/** A seller's share as drivers get it, checked. */
+export interface WireSplit {
+  /** The provider's id of the seller. */
+  readonly seller: string;
+  /** What the seller gets, or gives back. */
+  readonly amount: WireAmount;
+  /** What the platform keeps, or gives back; missing for nothing. */
+  readonly fee?: WireAmount | undefined;
+  /** `amount` and `fee` together. */
+  readonly total: WireAmount;
+  /** The application's own id of the share. */
+  readonly reference?: string | undefined;
+}
+
 /** An order as drivers get it, checked: every field normalized, the items always there. */
 export interface WireOrder {
   /** The idempotency key, given or generated. */
@@ -287,6 +352,8 @@ export interface WireOrder {
   /** `automatic` when the request gave none. */
   readonly capture: PaymentCaptureMode;
   readonly locale?: string | undefined;
+  /** The shares of the sellers, adding up to the amount; only for a driver with `splits`. */
+  readonly splits?: readonly WireSplit[] | undefined;
 }
 
 /** A `create` as drivers get it. */
@@ -302,11 +369,12 @@ export interface WireCheckout extends WireOrder {
   readonly expiresAt?: Date | undefined;
 }
 
-/** A `capture` as drivers get it. */
+/** A `capture` as drivers get it: `splits` only with an `amount`. */
 export interface WireCapture {
   readonly idempotencyKey: string;
   readonly paymentId: string;
   readonly amount?: WireAmount | undefined;
+  readonly splits?: readonly WireSplit[] | undefined;
 }
 
 /** A `cancel` as drivers get it. */
@@ -315,13 +383,21 @@ export interface WireCancel {
   readonly paymentId: string;
 }
 
-/** A `refund` as drivers get it. */
+/** A `refund` as drivers get it: `splits` only with an `amount`. */
 export interface WireRefund {
   readonly idempotencyKey: string;
   readonly paymentId: string;
   readonly amount?: WireAmount | undefined;
   readonly reason?: string | undefined;
   readonly reference?: string | undefined;
+  readonly splits?: readonly WireSplit[] | undefined;
+}
+
+/** A `releaseSplit` as drivers get it. */
+export interface WireSplitRelease {
+  readonly idempotencyKey: string;
+  readonly paymentId: string;
+  readonly seller: string;
 }
 
 /** An `answerDispute` as drivers get it: the evidence always there for `contest`. */

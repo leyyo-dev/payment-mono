@@ -28,6 +28,8 @@ import {
   type PaymentFeature,
   type PaymentNotification,
   type PaymentSavedMethod,
+  type PaymentAmount,
+  type PaymentSplit,
 } from '@leyyo/payment';
 
 /** A failure the suite asks a driver to fake, by the error class it must come out as. */
@@ -140,6 +142,13 @@ export interface PaymentSuiteTarget {
    * pays with a new token its card form makes from the saved card and the security code.
    */
   readonly savedPaymentMethod?: (saved: PaymentSavedMethod) => string;
+  /**
+   * The ids of sellers the driver's provider shares a payment among, for a driver with `splits`:
+   * one, or several when the provider takes several in one payment.
+   */
+  readonly sellers?: readonly string[];
+  /** A share the fake holds until it is released, for a driver with `release-split`. */
+  readonly heldSplit?: { readonly paymentId: string; readonly seller: string };
   /** Removes what the suite left behind, after the connection was closed. */
   readonly dispose?: () => Promise<void>;
 }
@@ -467,6 +476,16 @@ export function paymentSuite(_file: number, create: PaymentSuiteFactory): void {
           'answer-dispute': () => payment.answerDispute({ disputeId: 'dp-1', action: 'accept' }),
           'saved-customers': () => payment.saveCustomer({ customer: CUSTOMER }),
           'saved-methods': () => payment.listMethods('cus-1'),
+          splits: () => {
+            const splits = [
+              { seller: 'S-1', amount: { value: value() - 50, currency: currency() } },
+              { seller: 'S-2', amount: { value: 50, currency: currency() } },
+            ];
+            return has('checkout')
+              ? payment.checkout(request({ splits }))
+              : payment.create(request({ splits }, 'create'));
+          },
+          'release-split': () => payment.releaseSplit({ paymentId: id, seller: 'S-1' }),
         };
         const run = running[feature];
         if (run === undefined || (feature === 'partial-capture' && !has('capture'))) {
@@ -479,6 +498,112 @@ export function paymentSuite(_file: number, create: PaymentSuiteFactory): void {
         assert.ok(e instanceof PaymentUnsupportedError, `${feature}: ${String(e)}`);
       }
       assert.equal(calls?.(), before);
+    });
+  });
+
+  describe(`splits`, () => {
+    /** An order without lines: a provider that shares by its lines takes none beside the splits. */
+    const shared = (
+      splits: readonly PaymentSplit[],
+      op: 'create' | 'checkout',
+    ): PaymentCheckoutRequest => request({ items: undefined, splits }, op);
+
+    test(`[payment-t494] shares a payment among its sellers`, async (context) => {
+      const { payment, paymentMethod, sellers } = opened();
+      if (!has('splits') || sellers === undefined) {
+        context.skip();
+        return;
+      }
+      const each = Math.floor(value() / sellers.length);
+      const splits = sellers.map((seller, i) => ({
+        seller,
+        // The first share takes the rest of the division.
+        amount: {
+          value: each - 10 + (i === 0 ? value() - each * sellers.length : 0),
+          currency: currency(),
+        },
+        fee: { value: 10, currency: currency() },
+      }));
+      if (has('checkout')) {
+        assert.notEqual((await payment.checkout(shared(splits, 'checkout'))).id, '');
+      }
+      if (has('create')) {
+        const made = await payment.create({
+          ...shared(splits, 'create'),
+          ...(paymentMethod === undefined ? {} : { paymentMethod }),
+        });
+        assertPayment(made);
+        assert.equal(made.amount?.value, value());
+      }
+    });
+
+    test(`[payment-t495] refuses wrong splits before the call`, async () => {
+      const { payment, calls } = opened();
+      const before = calls?.();
+      const money = (amount: number, code = currency()): PaymentAmount => ({
+        value: amount,
+        currency: code,
+      });
+      const seller = opened().sellers?.[0] ?? 'S-1';
+      const whole = money(value());
+      const cases: readonly (readonly PaymentSplit[])[] = [
+        [],
+        // Below and above the amount, the fee counted.
+        [{ seller, amount: money(value() - 1) }],
+        [{ seller, amount: whole, fee: money(1) }],
+        // A seller twice, without an id, with a control character.
+        [
+          { seller, amount: money(value() - 50) },
+          { seller, amount: money(50) },
+        ],
+        [{ seller: ' ', amount: whole }],
+        [{ seller: 'a\nb', amount: whole }],
+        // Another currency, no money, a fraction, no fee at all.
+        [{ seller, amount: money(value(), currency() === 'USD' ? 'EUR' : 'USD') }],
+        [{ seller, amount: money(0), fee: whole }],
+        [{ seller, amount: money(value() - 0.5), fee: money(0.5) }],
+        [{ seller, amount: whole, fee: money(0) }],
+        [{ seller, amount: whole, reference: '' }],
+        [null as unknown as PaymentSplit],
+      ];
+      const op = has('checkout') ? 'checkout' : has('create') ? 'create' : undefined;
+      for (const [index, splits] of op === undefined ? [] : cases.entries()) {
+        const order = shared(splits, op ?? 'checkout');
+        const e = await testTool.rejectionOf(
+          op === 'checkout' ? payment.checkout(order) : payment.create(order),
+        );
+        assert.ok(e instanceof PaymentInvalidError, `case ${String(index)}: ${String(e)}`);
+        assert.equal(e.params['field'], 'splits', `case ${String(index)}`);
+      }
+      if (has('refund')) {
+        // The splits of a refund divide its amount.
+        const e = await testTool.rejectionOf(
+          payment.refund({
+            paymentId: opened().paymentId ?? 'pay-1',
+            splits: [{ seller, amount: whole }],
+          }),
+        );
+        assert.ok(e instanceof PaymentInvalidError, String(e));
+        assert.equal(e.params['field'], 'amount');
+      }
+      assert.equal(calls?.(), before);
+    });
+
+    test(`[payment-t496] releases a held share, and none of an unknown seller`, async (context) => {
+      const { payment, heldSplit } = opened();
+      if (!has('release-split') || heldSplit === undefined) {
+        context.skip();
+        return;
+      }
+      await payment.releaseSplit(heldSplit);
+      const unknown = await testTool.rejectionOf(
+        payment.releaseSplit({ ...heldSplit, seller: '404' }),
+      );
+      assert.ok(unknown instanceof PaymentInvalidError, String(unknown));
+      assert.equal(unknown.params['field'], 'seller');
+      const wrong = await testTool.rejectionOf(payment.releaseSplit({ ...heldSplit, seller: '' }));
+      assert.ok(wrong instanceof PaymentInvalidError, String(wrong));
+      assert.equal(wrong.params['field'], 'seller');
     });
   });
 

@@ -82,6 +82,8 @@ the time of the first delivery when it retries a webhook (below).
 | `cancel`          | `POST /payment/cancel` (the whole payment, on the day it was made)                           |
 | `refund`, partial | `POST /v2/payment/refund` (by the payment's id); `POST /payment/refund` per item for several |
 | `verify`          | `X-IYZ-SIGNATURE-V3`                                                                         |
+| `splits`          | one basket item per sub-merchant                                                             |
+| `release-split`   | `POST /payment/iyzipos/item/approve`                                                         |
 
 `create` and `capture` are not built: iyzico's API payments take the card number on the server
 (`docs/design.md` decision 4), and its pre-authorization form (`.../initialize/preauth/ecom` with
@@ -145,6 +147,28 @@ the time of the first delivery when it retries a webhook (below).
   | a `cancel` or `refund` of an id that is no number (a token) | `payment-id`                           |
 
 - No retries (`docs/design.md`).
+
+## Splits
+
+The marketplace product (payment-t504; written against the documentation on 2026-12-24 and tested
+against the fake only: it needs a marketplace account):
+
+- `seller` is the sub-merchant key; each split is one basket item under that key with
+  `subMerchantKey`, `subMerchantPrice` (what the seller gets) and the price with the fee. An item
+  belongs to one seller, so `items` beside `splits` are refused (`items`); the item has the order's
+  description, else its reference, as its name. iyzico's commission comes out of the platform's part.
+- `releaseSplit` approves the seller's item: iyzico holds the money of every item until then. One
+  already approved is only read.
+- **A refund with `splits`** is of the items of the sellers it names, one call each (what was refunded
+  when a later one fails: `partly-refunded`). A `fee` is refused (`splits`): iyzico divides the refund
+  by its own rule, which its documentation does not tell.
+- **A refund of a part without `splits`** takes the items in their order, as for any basket, so it
+  comes out of the first seller's item: name the splits.
+- The `reference` of a split is dropped: a basket item has no field for it.
+
+Relied on: [marketplace payments](https://docs.iyzico.com/en/products/marketplace/marketplace-implementation/online-payment),
+[approval](https://docs.iyzico.com/en/products/marketplace/marketplace-implementation/approval),
+[refund and cancel](https://docs.iyzico.com/en/advanced/refund-and-cancel).
 
 ## Statuses
 

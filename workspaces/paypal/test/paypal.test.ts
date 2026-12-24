@@ -37,8 +37,11 @@ import {
   ORDER_ID,
   orderOf,
   PAYMENTS,
+  SELLER,
   SETUP_CARD,
   SETUP_WALLET,
+  SPLIT_ORDER_ID,
+  splitOrderOf,
   VAULT_CUSTOMER,
 } from './paypal-api.ts';
 
@@ -876,5 +879,129 @@ describe('package', () => {
     assert.equal(PAYMENT_PAYPAL_BASE_URL, 'https://api-m.paypal.com');
     assert.equal(PAYMENT_PAYPAL_SANDBOX_URL, 'https://api-m.sandbox.paypal.com');
     assert.equal(typeof PaymentPaypalConfig, 'function');
+  });
+});
+
+describe('splits', () => {
+  const eur = (value: number): { value: number; currency: string } => ({ value, currency: 'EUR' });
+  const ORDER = {
+    amount: eur(1050),
+    reference: 'R-1001',
+    returnUrl: 'https://velo.example/done',
+  };
+
+  /** The claims of the unsigned token in `PayPal-Auth-Assertion`; `undefined` without the header. */
+  const claimsOf = (
+    request: { headers: Readonly<Record<string, unknown>> } | undefined,
+  ): unknown => {
+    const header = request?.headers['paypal-auth-assertion'];
+    if (typeof header !== 'string') {
+      return undefined;
+    }
+    const [head, claims, signature] = header.split('.');
+    assert.equal(Buffer.from(head ?? '', 'base64url').toString(), '{"alg":"none"}');
+    assert.equal(signature, '');
+    return JSON.parse(Buffer.from(claims ?? '', 'base64url').toString());
+  };
+  const CLAIMS = { iss: KEYS.clientId, payer_id: SELLER };
+
+  test('[payment-t502] an order of one seller, and a captured part with its own fee', async () => {
+    const payment = await connected({ partnerAttributionId: 'Velo_BN' });
+    await payment.checkout({
+      ...ORDER,
+      splits: [{ seller: SELLER, amount: eur(1000), fee: eur(50) }],
+    });
+    const order = api.requests().at(-1);
+    assert.equal(order?.headers['paypal-partner-attribution-id'], 'Velo_BN');
+    testMatch.like(order.body, {
+      purchase_units: [
+        {
+          amount: { currency_code: 'EUR', value: '10.50' },
+          payee: { merchant_id: SELLER },
+          payment_instruction: {
+            disbursement_mode: 'INSTANT',
+            platform_fees: [{ amount: { currency_code: 'EUR', value: '0.50' } }],
+          },
+        },
+      ],
+    });
+    const before = api.requests().length;
+    for (const splits of [
+      [{ seller: 'seller@velo.example', amount: eur(1050) }],
+      [
+        { seller: SELLER, amount: eur(1000) },
+        { seller: 'VYYFH3WJ4JPJR', amount: eur(50) },
+      ],
+    ]) {
+      const e = await testTool.rejectionOf(payment.checkout({ ...ORDER, splits }));
+      assert.ok(e instanceof PaymentInvalidError);
+      assert.equal(e.params['field'], 'splits');
+    }
+    assert.equal(api.requests().length, before);
+
+    const authorized = splitOrderOf('COMPLETED', { authorizations: PAYMENTS.authorizations });
+    api.next.push(authorized, authorized);
+    const part = {
+      paymentId: SPLIT_ORDER_ID,
+      amount: eur(500),
+      splits: [{ seller: SELLER, amount: eur(480), fee: eur(20) }],
+    };
+    await payment.capture(part);
+    const capture = api.requests().findLast((r) => r.method === 'POST');
+    assert.ok(capture !== undefined);
+    assert.ok(capture.path.startsWith('/v2/payments/authorizations/'));
+    testMatch.same(claimsOf(capture), CLAIMS);
+    testMatch.like(capture.body, {
+      amount: { value: '5.00' },
+      payment_instruction: { platform_fees: [{ amount: { value: '0.20' } }] },
+    });
+    // An order of intent CAPTURE is captured as it was made.
+    const approved = splitOrderOf('APPROVED', {}, 'CAPTURE');
+    api.next.push(approved, approved);
+    const whole = { ...part, amount: eur(1050), splits: [{ seller: SELLER, amount: eur(1050) }] };
+    const e = await testTool.rejectionOf(payment.capture(whole));
+    assert.ok(e instanceof PaymentInvalidError);
+    assert.equal(e.params['field'], 'splits');
+  });
+
+  test('[payment-t503] a refund acts for the seller and names what the platform gives back', async () => {
+    const payment = await connected();
+    // The token first, so the answers below meet the calls.
+    await payment.get(ORDER_ID);
+    const paid = splitOrderOf('COMPLETED', PAYMENTS);
+    const refund = (seller = SELLER): Promise<unknown> =>
+      payment.refund({
+        paymentId: SPLIT_ORDER_ID,
+        amount: eur(500),
+        splits: [{ seller, amount: eur(480), fee: eur(20) }],
+      });
+    api.next.push(paid, paid);
+    await refund();
+    const sent = api.requests().at(-1);
+    testMatch.same(claimsOf(sent), CLAIMS);
+    testMatch.same((sent?.body as Record<string, unknown>)['payment_instruction'], {
+      platform_fees: [{ amount: { currency_code: 'EUR', value: '0.20' } }],
+    });
+    // Without splits the seller still gives it back; an order of the application asserts nobody.
+    api.next.push(paid);
+    await payment.refund({ paymentId: SPLIT_ORDER_ID });
+    testMatch.same(claimsOf(api.requests().at(-1)), CLAIMS);
+    await payment.refund({ paymentId: ORDER_ID });
+    assert.equal(claimsOf(api.requests().at(-1)), undefined);
+    const held = splitOrderOf('COMPLETED', { authorizations: PAYMENTS.authorizations });
+    api.next.push(held);
+    await payment.cancel({ paymentId: SPLIT_ORDER_ID });
+    testMatch.same(claimsOf(api.requests().findLast((r) => r.path.endsWith('/void'))), CLAIMS);
+    const before = api.requests().length;
+    api.next.push(paid, paid);
+    const e = await testTool.rejectionOf(refund('VYYFH3WJ4JPJR'));
+    assert.ok(e instanceof PaymentInvalidError);
+    assert.equal(e.params['field'], 'splits');
+    assert.ok(
+      api
+        .requests()
+        .slice(before)
+        .every((r) => r.method === 'GET'),
+    );
   });
 });

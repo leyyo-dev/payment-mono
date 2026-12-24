@@ -33,6 +33,8 @@ import {
   type WireNotification,
   type WireOrder,
   type WireRefund,
+  type WireSplit,
+  type WireSplitRelease,
 } from '@leyyo/payment';
 
 /** The options of a memory connection: only those every driver shares (the limits). */
@@ -49,6 +51,10 @@ export interface PaymentMemoryRecord {
   readonly order: WireOrder;
   /** The refunds of the payment, oldest first. */
   readonly refunds: readonly PaymentRefund[];
+  /** The shares given back so far, as the refunds named them. */
+  readonly refundSplits: readonly WireSplit[];
+  /** The sellers whose share was released. */
+  readonly released: readonly string[];
 }
 
 /** The header that carries the signature of a memory notification. */
@@ -65,7 +71,9 @@ export class PaymentMemorySetup extends PaymentSetup<PaymentMemory, PaymentMemor
  * `requires-action` until `complete(id)`; `capture` takes an authorized payment, `cancel` voids
  * one whose money was not taken, `refund` gives back at most what is left. The same idempotency
  * key answers the first result again, and with another request fails with
- * `PaymentConflictError`. `notificationOf(id)` makes a signed notification that `verify` takes.
+ * `PaymentConflictError`. The `splits` of an order stay in its record (`order.splits`, those of a
+ * partial capture instead of them), a refund takes from each seller and fee at most what it got,
+ * and `releaseSplit` adds the seller to `released`. `notificationOf(id)` makes a signed notification that `verify` takes.
  * `failNext(e)` makes the next operation fail, `failOpen(e)` every open until it is cleared,
  * `$testDrop(e)` (only for tests) the pings and operations of the open connection. It has no
  * config: `.configure(...)` takes only options (`leyyo.core.config.no-config` otherwise).
@@ -88,6 +96,8 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
     'answer-dispute',
     'saved-customers',
     'saved-methods',
+    'splits',
+    'release-split',
   ];
 
   private readonly _disputes = new Map<string, PaymentDispute>();
@@ -301,7 +311,7 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
               action: { kind: 'client' as const, token: `${payment.id}_secret` },
             }
           : this._paid(payment, wire);
-      return this._put({ payment: done, order: wire, refunds: [] }, done).payment;
+      return this._put(this._recordOf(done, wire), done).payment;
     });
   }
 
@@ -313,7 +323,7 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
       const payment = this._new(wire, 'requires-action');
       const url = `https://payment.memory.invalid/checkout/${payment.id}`;
       const waiting: PaymentMemoryPayment = { ...payment, action: { kind: 'redirect', url } };
-      this._put({ payment: waiting, order: wire, refunds: [] }, waiting);
+      this._put(this._recordOf(waiting, wire), waiting);
       return {
         id: `${payment.id}-checkout`,
         url,
@@ -341,13 +351,18 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
       if (payment.status !== 'authorized') {
         this._reject('capture');
       }
+      const { splits } = wire;
+      if (splits?.some((s) => !this._hasSeller(record, s.seller)) === true) {
+        this.refuse('capture', 'splits');
+      }
       const captured: PaymentMemoryPayment = {
         ...payment,
         status: 'succeeded',
         providerStatus: 'succeeded',
         capturedAmount: { value: taken, currency: payment.amount.currency },
       };
-      return this._put(record, captured).payment;
+      const order = splits === undefined ? record.order : { ...record.order, splits };
+      return this._put({ ...record, order }, captured).payment;
     });
   }
 
@@ -376,6 +391,8 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
       if (payment.status !== 'succeeded' && payment.status !== 'partially-refunded') {
         this._reject('refund');
       }
+      const splits = wire.splits ?? [];
+      this._checkGivenBack(record, splits);
       const captured = payment.capturedAmount?.value ?? payment.amount.value;
       const left = captured - (payment.refundedAmount?.value ?? 0);
       const value = this._within(wire.amount, payment.amount, left, 'refund');
@@ -399,8 +416,29 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
           refundedAmount: { value: refunded, currency },
         },
         refunds: [...record.refunds, refund],
+        refundSplits: [...record.refundSplits, ...splits],
       });
       return refund;
+    });
+  }
+
+  protected override releasePaymentSplit(
+    _native: Map<string, PaymentMemoryRecord>,
+    wire: WireSplitRelease,
+  ): Promise<void> {
+    return this._once(wire.idempotencyKey, wire, () => {
+      const record = this._get(wire.paymentId, 'release-split');
+      const { payment, released } = record;
+      if (!this._hasSeller(record, wire.seller)) {
+        this.refuse('release-split', 'seller');
+      }
+      if (released.includes(wire.seller)) {
+        return;
+      }
+      if (payment.status !== 'succeeded' && payment.status !== 'partially-refunded') {
+        this._reject('release-split');
+      }
+      this._records.set(payment.id, { ...record, released: [...released, wire.seller] });
     });
   }
 
@@ -597,6 +635,35 @@ export class PaymentMemory extends PaymentBase<Map<string, PaymentMemoryRecord>>
     };
     this._disputes.set(disputeId, moved);
     return moved;
+  }
+
+  /** The record of a new payment. */
+  private _recordOf(payment: PaymentMemoryPayment, order: WireOrder): PaymentMemoryRecord {
+    return { payment, order, refunds: [], refundSplits: [], released: [] };
+  }
+
+  private _hasSeller(record: PaymentMemoryRecord, seller: string): boolean {
+    return record.order.splits?.some((s) => s.seller === seller) === true;
+  }
+
+  /**
+   * Checks the shares of a refund against what the sellers and the platform got.
+   * @throws {PaymentInvalidError} `splits` for a seller without a share of the payment;
+   * {PaymentRejectedError} for more than what is left of a share or of its fee.
+   */
+  private _checkGivenBack(record: PaymentMemoryRecord, splits: readonly WireSplit[]): void {
+    for (const split of splits) {
+      const share = record.order.splits?.find((s) => s.seller === split.seller);
+      if (share === undefined) {
+        this.refuse('refund', 'splits');
+      }
+      const back = [...record.refundSplits, split].filter((s) => s.seller === split.seller);
+      const amount = back.reduce((sum, s) => sum + s.amount.value, 0);
+      const fee = back.reduce((sum, s) => sum + (s.fee?.value ?? 0), 0);
+      if (amount > share.amount.value || fee > (share.fee?.value ?? 0)) {
+        this._reject('refund');
+      }
+    }
   }
 
   /** A new payment of an order, in `status`. */

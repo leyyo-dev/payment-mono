@@ -36,6 +36,8 @@ paymentSuite(1, async () => {
     calls: () => api.requests().length,
     notification: () => notificationOf(SUCCEEDED),
     disputeId: 'dp_1',
+    // A destination charge has one connected account.
+    sellers: ['acct_1Velo'],
     disputeNotification: () => notificationOf(DISPUTED),
   };
 });

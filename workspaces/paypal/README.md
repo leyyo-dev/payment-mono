@@ -54,16 +54,17 @@ FetchProvider.create().client({ timeoutMs: 30_000 }).attach();
 PaymentPaypal.configure(PAYMENT_PAYPAL_CONFIG); // `main`, PAYMENT_PAYPAL_*
 ```
 
-| Option                | `PAYMENT_PAYPAL_*`      | Default                    | What it is                                                                                                   |
-| --------------------- | ----------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `clientId`            | `CLIENT_ID`             | required                   | the client id of the REST app                                                                                |
-| `clientSecret`        | `CLIENT_SECRET`         | required                   | the secret of the REST app                                                                                   |
-| `webhookId`           | `WEBHOOK_ID`            | none                       | the id of the app's webhook; `verify` needs it                                                               |
-| `shouldVerifyOffline` | `SHOULD_VERIFY_OFFLINE` | off                        | `verify` checks with PayPal's certificate, without the API                                                   |
-| `baseUrl`             | `BASE_URL`              | `https://api-m.paypal.com` | the API; `https://api-m.sandbox.paypal.com` for the sandbox                                                  |
-| `insecure`            | `INSECURE_REASON`       | none                       | `{ reason }`: the exception from the transport policy of `@leyyo/core` for an `http://` baseUrl off loopback |
-| `callTimeoutMs`       | `CALL_TIMEOUT_MS`       | 1 minute                   | one call; also the client's limit; `0` for none                                                              |
-| `eager`               | `EAGER`                 | off                        | open the connection at start, not on its first operation; `PAYMENT_EAGER` wins over it                       |
+| Option                 | `PAYMENT_PAYPAL_*`       | Default                    | What it is                                                                                                   |
+| ---------------------- | ------------------------ | -------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `clientId`             | `CLIENT_ID`              | required                   | the client id of the REST app                                                                                |
+| `clientSecret`         | `CLIENT_SECRET`          | required                   | the secret of the REST app                                                                                   |
+| `webhookId`            | `WEBHOOK_ID`             | none                       | the id of the app's webhook; `verify` needs it                                                               |
+| `shouldVerifyOffline`  | `SHOULD_VERIFY_OFFLINE`  | off                        | `verify` checks with PayPal's certificate, without the API                                                   |
+| `partnerAttributionId` | `PARTNER_ATTRIBUTION_ID` | none                       | the BN code of an approved partner, for `splits` (`PayPal-Partner-Attribution-Id`)                           |
+| `baseUrl`              | `BASE_URL`               | `https://api-m.paypal.com` | the API; `https://api-m.sandbox.paypal.com` for the sandbox                                                  |
+| `insecure`             | `INSECURE_REASON`        | none                       | `{ reason }`: the exception from the transport policy of `@leyyo/core` for an `http://` baseUrl off loopback |
+| `callTimeoutMs`        | `CALL_TIMEOUT_MS`        | 1 minute                   | one call; also the client's limit; `0` for none                                                              |
+| `eager`                | `EAGER`                  | off                        | open the connection at start, not on its first operation; `PAYMENT_EAGER` wins over it                       |
 
 Since 2026-12-02 (common-1660) an `http://` `baseUrl` off loopback is refused when the connection is attached, or at start for a config (`leyyo.core.transport.refused`), not on its first call; `insecure: { reason }` (`PAYMENT_PAYPAL_INSECURE_REASON`) or the trusted network of the deployment (`TRANSPORT_TRUSTED_HOSTS`) lets it through; loopback needs neither.
 
@@ -82,6 +83,7 @@ sends no correlation id and no baggage. `connectTimeoutMs` and `webhookTolerance
 | `cancel`                   | `POST /v2/payments/authorizations/{id}/void`                                                                    |
 | `refund`, partial, several | `POST /v2/payments/captures/{id}/refund`                                                                        |
 | `verify`                   | `POST /v1/notifications/verify-webhook-signature`                                                               |
+| `splits`                   | an order of one seller (`payee`) with `platform_fees`                                                           |
 | `create`                   | `POST /v2/checkout/orders` with `payment_source.<kind>.vault_id` (a saved method only)                          |
 | `get-dispute`              | `GET /v1/customer/disputes/{id}`                                                                                |
 | `answer-dispute`           | `POST /v1/customer/disputes/{id}/accept-claim` (`accept` only)                                                  |
@@ -155,6 +157,32 @@ sends no correlation id and no baggage. `connectTimeoutMs` and `webhookTolerance
   | a fraction of HUF, JPY or TWD                   | `amount`     |
 
 - No retries (`docs/design.md`).
+
+## Splits
+
+PayPal's platform payments (payment-t502, payment-t503; written against the documentation on
+2026-12-24 and tested against the fake only: PayPal opens them to approved partners):
+
+- **One seller**: `seller` is the merchant id of the seller's account (13 letters and digits), sent as
+  the `payee` of the order; `fee` is `payment_instruction.platform_fees`. An e-mail address or
+  several sellers are refused (`splits`). PayPal takes up to 10 sellers in one order, but captures
+  them one by one and may complete only some, which no `PaymentStatus` tells.
+- `partnerAttributionId` is the BN code PayPal gives the partner. Captures, voids and refunds of such
+  an order carry `PayPal-Auth-Assertion`, which names the seller the platform acts for; the driver
+  knows the order by its `payment_instruction`.
+- PayPal's own fee comes out of the seller's money.
+- **A refund** comes from the seller; the `fee` of its split is what the platform gives back
+  (`platform_fees` of the refund). Without `splits` the platform names no part of its own.
+- **A capture** takes `splits` only for an order of a manual capture; one of an automatic capture is
+  captured as it was made (`splits`).
+- The money goes to the seller at once (`disbursement_mode: INSTANT`), so there is no
+  `release-split`: PayPal's `DELAYED` needs a permission of its own, and the answer of its release
+  call is not in its guide. The `reference` of a split is dropped.
+
+Relied on: [multiparty payments](https://developer.paypal.com/docs/multiparty/checkout/multiseller-payments/),
+[delayed disbursement](https://developer.paypal.com/platforms/checkout/delayed-disbursement),
+[refunds](https://developer.paypal.com/docs/multiparty/issue-refund/) and the OpenAPI files of
+[paypal-rest-api-specifications](https://github.com/paypal/paypal-rest-api-specifications).
 
 ## Statuses
 

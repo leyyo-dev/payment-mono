@@ -12,6 +12,27 @@ export const KEYS = {
 /** A stored card of Craftgate's card storage: `<cardUserKey>:<cardToken>`, made up. */
 export const STORED_CARD = 'velo-user:velo-card';
 
+/** A payment shared among the members 11 (6.00, held) and 12 (4.50, approved). */
+export const SPLIT_ID = 77;
+
+/** The transactions of the shared payment, as Craftgate answers them. */
+const SPLIT_TRANSACTIONS = [
+  {
+    id: 770,
+    price: 6,
+    subMerchantMemberId: 11,
+    subMerchantMemberPrice: 5.5,
+    transactionStatus: 'WAITING_FOR_APPROVAL',
+  },
+  {
+    id: 771,
+    price: 4.5,
+    subMerchantMemberId: 12,
+    subMerchantMemberPrice: 4,
+    transactionStatus: 'APPROVED',
+  },
+];
+
 /** The signature Craftgate expects of a request to `baseUrl`. */
 export function signatureOf(request: TestHttpRequest, baseUrl: string): string {
   const rnd = String(request.headers['x-rnd-key']);
@@ -104,12 +125,19 @@ export function answerOf(request: TestHttpRequest, count: number): TestHttpReply
   if (path === '/payment/v1/refunds') {
     return refundOf(count, 10.5, 'CANCEL');
   }
+  if (path === '/settlement/v1/payment-transactions/approve') {
+    const ids = body['paymentTransactionIds'] as readonly number[];
+    const items = ids.map((i) => ({ paymentTransactionId: i, approvalStatus: 'SUCCESS' }));
+    return { body: { data: { size: items.length, items } } };
+  }
   if (path === '/payment/v1/refund-transactions') {
     return refundOf(count, Number(body['refundPrice'] ?? 0));
   }
   const id = /^\/payment\/v1\/card-payments\/(\d+)$/.exec(path)?.[1];
   if (id !== undefined) {
-    return paymentOf(Number(id));
+    return Number(id) === SPLIT_ID
+      ? paymentOf(SPLIT_ID, 'SUCCESS', 'AUTH', { paymentTransactions: SPLIT_TRANSACTIONS })
+      : paymentOf(Number(id));
   }
   if (path.startsWith('/payment/v1/checkout-payments/')) {
     return paymentOf(7);

@@ -6,6 +6,7 @@
   "leyyo.payment.paypal.PaymentPaypalConfig.clientSecret": "2.0.0",
   "leyyo.payment.paypal.PaymentPaypalConfig.eager": "2.0.0",
   "leyyo.payment.paypal.PaymentPaypalConfig.insecure": "2.0.0",
+  "leyyo.payment.paypal.PaymentPaypalConfig.partnerAttributionId": "2.0.0",
   "leyyo.payment.paypal.PaymentPaypalConfig.shouldVerifyOffline": "2.0.0",
   "leyyo.payment.paypal.PaymentPaypalConfig.webhookId": "2.0.0"
 }

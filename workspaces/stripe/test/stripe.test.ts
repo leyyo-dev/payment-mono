@@ -643,3 +643,120 @@ describe('package', () => {
     assert.equal(typeof PaymentStripeConfig, 'function');
   });
 });
+
+describe('splits', () => {
+  /** An amount in the currency of the tests. */
+  const eur = (value: number): { value: number; currency: string } => ({ value, currency: 'EUR' });
+  const ORDER = { amount: eur(1050), reference: 'R-1001' };
+  const SELLER = 'acct_1Velo';
+
+  /** A payment of the seller with a fee of 1.05, as Stripe answers it. */
+  const shared = (extra: Readonly<Record<string, unknown>> = {}): ReturnType<typeof intentOf> =>
+    intentOf('pi_9', 'succeeded', {
+      application_fee_amount: 105,
+      transfer_data: { destination: SELLER },
+      latest_charge: { id: 'ch_9', amount_captured: 1050, application_fee_amount: 105 },
+      ...extra,
+    });
+
+  test('[payment-t499] a destination charge: the account, the fee, on both kinds of payment', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const splits = [{ seller: SELLER, amount: eur(945), fee: eur(105), reference: 'S-1' }];
+    await payment.create({ ...ORDER, splits });
+    await payment.create({ ...ORDER, splits: [{ seller: SELLER, amount: eur(1050) }] });
+    await payment.checkout({ ...ORDER, returnUrl: 'https://velo.example/done', splits });
+    const [paid, whole, page] = since(before).map(formOf);
+    testMatch.like(paid, {
+      amount: '1050',
+      application_fee_amount: '105',
+      'transfer_data[destination]': SELLER,
+    });
+    assert.equal(whole?.['transfer_data[destination]'], SELLER);
+    assert.equal(whole['application_fee_amount'], undefined);
+    testMatch.like(page, {
+      'payment_intent_data[application_fee_amount]': '105',
+      'payment_intent_data[transfer_data][destination]': SELLER,
+    });
+    const sent = api.requests().length;
+    for (const wrong of [
+      [{ seller: 'velo', amount: eur(1050) }],
+      [
+        { seller: SELLER, amount: eur(1000) },
+        { seller: 'acct_2Velo', amount: eur(50) },
+      ],
+    ]) {
+      const e = await testTool.rejectionOf(payment.create({ ...ORDER, splits: wrong }));
+      assert.ok(e instanceof PaymentInvalidError);
+      assert.equal(e.params['field'], 'splits');
+    }
+    assert.equal(api.requests().length, sent);
+  });
+
+  test('[payment-t500] a refund and a capture with splits say only what Stripe can do', async () => {
+    const payment = await connected();
+    /** The form of the change `run` sends, each read before it answered with `intent`. */
+    const sentBy = async (
+      run: () => Promise<unknown>,
+      intent = shared(),
+    ): Promise<Readonly<Record<string, string>>> => {
+      const before = api.requests().length;
+      // The base reads the payment for its currency, the driver for its seller.
+      api.next.push(intent, intent);
+      await run();
+      const last = since(before).at(-1);
+      assert.equal(last?.method, 'POST');
+      return formOf(last);
+    };
+    const refund = (amount: number, fee?: number, seller = SELLER): Promise<unknown> =>
+      payment.refund({
+        paymentId: 'pi_9',
+        amount: eur(amount),
+        splits: [
+          {
+            seller,
+            amount: eur(amount - (fee ?? 0)),
+            ...(fee === undefined ? {} : { fee: eur(fee) }),
+          },
+        ],
+      });
+    // The seller bears all of it; then the fee goes back in proportion.
+    const alone = await sentBy(() => refund(500));
+    testMatch.like(alone, { amount: '500', reverse_transfer: 'true' });
+    assert.equal(alone['refund_application_fee'], undefined);
+    testMatch.like(await sentBy(() => refund(500, 50)), {
+      amount: '500',
+      reverse_transfer: 'true',
+      refund_application_fee: 'true',
+    });
+    const capture = (fee?: number): Promise<unknown> =>
+      payment.capture({
+        paymentId: 'pi_9',
+        amount: eur(500),
+        splits: [
+          {
+            seller: SELLER,
+            amount: eur(500 - (fee ?? 0)),
+            ...(fee === undefined ? {} : { fee: eur(fee) }),
+          },
+        ],
+      });
+    testMatch.like(await sentBy(() => capture(40)), {
+      amount_to_capture: '500',
+      application_fee_amount: '40',
+    });
+    // Another proportion, another seller, a capture that leaves the fee of the whole.
+    for (const run of [
+      () => refund(500, 60),
+      () => refund(500, undefined, 'acct_2Velo'),
+      () => capture(),
+    ]) {
+      const before = api.requests().length;
+      api.next.push(shared(), shared());
+      const e = await testTool.rejectionOf(run());
+      assert.ok(e instanceof PaymentInvalidError, String(e));
+      assert.equal(e.params['field'], 'splits');
+      assert.ok(since(before).every((r) => r.method === 'GET'));
+    }
+  });
+});

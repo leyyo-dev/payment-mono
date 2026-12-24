@@ -70,6 +70,7 @@ class OrderPayments {
 | `answerDispute({ disputeId, action, evidence? })`     | accepts a dispute, or contests it with a text of evidence                    | `answer-dispute`             |
 | `saveCustomer({ customer })`, `deleteCustomer(id)`    | keeps a customer at the provider, the owner of saved methods; deletes it     | `saved-customers`            |
 | `saveMethod`, `listMethods`, `deleteMethod`           | saves a payment method from the provider's token, lists and forgets them     | `saved-methods`              |
+| `releaseSplit({ paymentId, seller })`                 | pays out a seller's share the provider holds                                 | `release-split`              |
 
 `payment.features` lists what the driver can do and `payment.supports(feature)` asks it; an
 operation outside them fails with `PaymentUnsupportedError` (501) before any call. A manual
@@ -127,26 +128,76 @@ A driver with `saved-customers` needs the `customerId` of `saveMethod` (`custome
 without it (PayPal) refuses `customerId` on `create`. The customer must have agreed to the saving;
 the platform still never sees a card number.
 
+## Marketplaces: a payment shared among sellers
+
+`splits` of a `create` or a `checkout` shares its money among sellers and the platform (since
+2026-12-24): each names the provider's id of the `seller`, the `amount` the seller gets, the `fee` the
+platform keeps of that sale and an optional `reference`. The `amount` and the `fee` of all splits add
+up to the amount of the payment, checked by the base (payment-t495, payment-t498):
+
+```ts
+await payment.checkout({
+  amount: { value: 10_000, currency: 'TRY' },
+  reference: order.number,
+  returnUrl,
+  splits: [
+    {
+      seller: shop.id,
+      amount: { value: 5400, currency: 'TRY' },
+      fee: { value: 600, currency: 'TRY' },
+    },
+    { seller: courier.id, amount: { value: 4000, currency: 'TRY' } },
+  ],
+});
+await payment.releaseSplit({ paymentId, seller: shop.id }); // iyzico, Craftgate: after the delivery
+await payment.refund({
+  paymentId,
+  amount: { value: 4000, currency: 'TRY' },
+  splits: [{ seller: courier.id, amount: { value: 4000, currency: 'TRY' } }],
+});
+```
+
+- A driver without the `splits` feature fails with `PaymentUnsupportedError`; one whose provider
+  cannot do the splits asked refuses them (`splits`), never sends less than was asked.
+- `splits` of a capture or a refund need its `amount` and divide it: of a refund, `amount` comes back
+  from the seller and `fee` from the platform.
+- **A refund or a captured part without `splits` follows the provider's rule**, and the rules differ:
+  Stripe leaves the whole refund to the platform. The table says what each takes, its README the rest.
+- `releaseSplit` pays out the share of one seller that the provider holds; a share released before is
+  left as it is.
+- Sellers are registered at the provider (their papers, their bank account) with its own API or
+  panel; the platform has no call for it.
+
+| Driver    | Sellers | `items` beside | Capture             | Refund                                   | `releaseSplit` |
+| --------- | ------- | :------------: | ------------------- | ---------------------------------------- | :------------: |
+| Stripe    | one     |       ✓        | with the new fee    | the fee only in proportion to the refund |       ·        |
+| Adyen     | several |       ✓        | ✓                   | ✓                                        |       ·        |
+| PayPal    | one     |       ✓        | of a manual capture | ✓                                        |       ·        |
+| Craftgate | several |       ·        | ·                   | one seller, no `fee`                     |       ✓        |
+| iyzico    | several |       ·        | has none            | several sellers, no `fee`                |       ✓        |
+
 ## Requests
 
 Every request is checked before a driver gets it, so no invalid request reaches a provider
 (`PaymentInvalidError`, 400, with the `field`):
 
-| Field                      | Rule                                                                                              |
-| -------------------------- | ------------------------------------------------------------------------------------------------- |
-| `amount`                   | `{ value, currency }`: `value` a safe integer above 0 in the minor unit (cents), never a fraction |
-| `currency`                 | an active ISO 4217 code in upper case (`EUR`, `TRY`, `JPY`, `KWD`)                                |
-| `reference`                | the application's order id: 1 to 64 characters, no control characters                             |
-| `description`              | at most 500 characters                                                                            |
-| `customer`                 | an e-mail address, a phone in E.164, an IP address, a country of ISO 3166-1 alpha-2               |
-| `items`                    | 1 to 100 lines whose `quantity` times `unitAmount` add up to the amount                           |
-| `return-url`, `cancel-url` | absolute `https` URLs (`http` only for `localhost`), without credentials                          |
-| `metadata`                 | at most 50 keys of 1 to 40 letters, digits, `_`, `-`, `.`; values of at most 500 characters       |
-| `capture`                  | `automatic` (the default) or `manual`                                                             |
-| `locale`                   | BCP 47 (`en`, `tr-TR`)                                                                            |
-| `idempotency-key`          | 1 to 64 letters, digits, `-`, `_`, `.`, `:`                                                       |
-| `payment-id`               | 1 to 255 letters, digits and `._:=~+-`: no `/`, `?`, `#`, `%` or space, as it goes into a path    |
-| `expires-at`               | a date in the future                                                                              |
+| Field                      | Rule                                                                                                                               |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `amount`                   | `{ value, currency }`: `value` a safe integer above 0 in the minor unit (cents), never a fraction                                  |
+| `currency`                 | an active ISO 4217 code in upper case (`EUR`, `TRY`, `JPY`, `KWD`)                                                                 |
+| `reference`                | the application's order id: 1 to 64 characters, no control characters                                                              |
+| `description`              | at most 500 characters                                                                                                             |
+| `customer`                 | an e-mail address, a phone in E.164, an IP address, a country of ISO 3166-1 alpha-2                                                |
+| `items`                    | 1 to 100 lines whose `quantity` times `unitAmount` add up to the amount                                                            |
+| `splits`                   | 1 to 100 shares, each seller once, in the currency of the amount; `amount` (above 0) and `fee` (above 0, or left out) add up to it |
+| `seller`                   | 1 to 255 characters, no control characters                                                                                         |
+| `return-url`, `cancel-url` | absolute `https` URLs (`http` only for `localhost`), without credentials                                                           |
+| `metadata`                 | at most 50 keys of 1 to 40 letters, digits, `_`, `-`, `.`; values of at most 500 characters                                        |
+| `capture`                  | `automatic` (the default) or `manual`                                                                                              |
+| `locale`                   | BCP 47 (`en`, `tr-TR`)                                                                                                             |
+| `idempotency-key`          | 1 to 64 letters, digits, `-`, `_`, `.`, `:`                                                                                        |
+| `payment-id`               | 1 to 255 letters, digits and `._:=~+-`: no `/`, `?`, `#`, `%` or space, as it goes into a path                                     |
+| `expires-at`               | a date in the future                                                                                                               |
 
 A driver gets the wire form: the amount with its exponent and its decimal text
 (`{ value: 1050, currency: 'EUR', exponent: 2, decimal: '10.50' }`), the items always there (one
@@ -174,7 +225,7 @@ rescaled by its driver, and an amount that does not fit is refused (`amount`).
 ## Idempotency
 
 Every operation that changes something (`create`, `checkout`, `capture`, `cancel`, `refund`,
-`answerDispute`, `saveCustomer`, `saveMethod`; the deletes are safe to repeat by themselves)
+`answerDispute`, `saveCustomer`, `saveMethod`, `releaseSplit`; the deletes are safe to repeat by themselves)
 carries an idempotency key: the given `idempotencyKey`, else a new UUID. The driver sends it the
 way its provider takes it (`Idempotency-Key`, `PayPal-Request-Id`, `X-Idempotency-Key`,
 `idempotency_key` in the body); each README says how, and which providers have none.
@@ -403,8 +454,10 @@ another request; `notificationOf(id)` makes a signed notification; `failNext(e)`
 make failures, and `$testDrop(e)` (only for tests) cuts the open connection from its provider
 until it is given `undefined`. `dispute(paymentId)` opens a dispute, `disputeNotificationOf(id)`
 signs its notification and `resolveDispute(id, 'won' | 'lost')` ends it; customers and saved
-methods are kept in memory, and a saved method pays only for its own customer. It reads no environment variable and is for tests, not for a running application.
+methods are kept in memory, and a saved method pays only for its own customer. The `splits`
+of an order stay in its record, a refund takes from a seller and its fee at most what they got, and
+`releaseSplit` puts the seller into `released` (payment-t497). It reads no environment variable and is for tests, not for a running application.
 
 `paymentSuite(file, factory)` is the behaviour every driver passes against a fake of its provider
 (`refuses`, `failNext`, `calls`, `notification`, `tampered`, `reference`, `explicitAmounts`,
-`disputeId`, `disputeActions`, `disputeNotification`, `methodToken`, `methodOwner` of the target); `PaymentMemory` passes it too.
+`disputeId`, `disputeActions`, `disputeNotification`, `methodToken`, `methodOwner`, `sellers`, `heldSplit` of the target); `PaymentMemory` passes it too.

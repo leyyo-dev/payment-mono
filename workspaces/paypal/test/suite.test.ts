@@ -10,6 +10,7 @@ import {
   KEYS,
   notificationOf,
   ORDER_ID,
+  SELLER,
   SETUP_CARD,
   VAULT_CUSTOMER,
 } from './paypal-api.ts';
@@ -47,6 +48,7 @@ paymentSuite(1, async () => {
     methodToken: SETUP_CARD,
     methodOwner: VAULT_CUSTOMER,
     disputeId: DISPUTE_ID,
+    sellers: [SELLER],
     // Contesting a claim needs documents; only `accept` goes through the driver.
     disputeActions: ['accept'],
     disputeNotification: () => notificationOf(DISPUTED),

@@ -83,6 +83,8 @@ webhook is the event's (below).
 | `cancel`                   | `POST /payment/v1/refunds` (Craftgate cancels a payment not settled yet)             |
 | `refund`, partial, several | `POST /payment/v1/refunds`; a part: `POST /payment/v1/refund-transactions`           |
 | `verify`                   | `x-cg-signature-v1`                                                                  |
+| `splits`                   | one item per sub-merchant member                                                     |
+| `release-split`            | `POST /settlement/v1/payment-transactions/approve`                                   |
 
 - **The signature**: every request has `x-api-key`, `x-rnd-key` (16 random letters and digits, new
   each time), `x-auth-version: 1` and `x-signature`, the base64 SHA-256 (no HMAC) of the request's
@@ -122,6 +124,26 @@ webhook is the event's (below).
   | a `capture`, `cancel` or `refund` of an id that is no number (a token)    | `payment-id`           |
 
 - No retries (`docs/design.md`).
+
+## Splits
+
+Sub-merchant members (payment-t505; written on 2026-12-24 against the source of Craftgate's own
+client, since its documentation needs a login, and tested against the fake only):
+
+- `seller` is the number of the member; each split is one item with `subMerchantMemberId`,
+  `subMerchantMemberPrice` (what the member gets), the price with the fee and the split's `reference`
+  as `externalId`. An item belongs to one member, so `items` beside `splits` are refused (`items`);
+  the item has the order's description, else its reference, as its name.
+- `releaseSplit` approves the member's transaction, so the next settlement pays it. One already
+  approved is only read; a failure Craftgate answers with HTTP 200 is `PaymentRejectedError` with its
+  code as the `reason`.
+- **A refund with `splits`** is of one member's transaction, without a `fee`: Craftgate divides it by
+  its own rule. Several members are refused (`splits`): refund them one by one. A part of a payment
+  of several members needs the split.
+- **A capture** takes no `splits`: the post-auth has a price only.
+
+Relied on: [craftgate-node-client](https://github.com/craftgate/craftgate-node-client) (the request
+and response models, the samples of payments and settlements).
 
 ## Statuses
 

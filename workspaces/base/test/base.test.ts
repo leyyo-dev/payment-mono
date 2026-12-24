@@ -175,6 +175,7 @@ describe('features', () => {
       'answer-dispute',
       'save-customer',
       'save-method',
+      'release-split',
     ]);
   });
 

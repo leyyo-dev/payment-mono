@@ -674,3 +674,42 @@ if (dispute.status === 'needs-response') {
 - Nothing is told that the provider did not tell: no guessed outcome.
 
 **payment-u488** payment-t480, payment-t481, payment-t482
+
+## A payment shared among the shops of a marketplace (2026-12-24)
+
+**Situation.** The bike rental lets other shops rent out their bikes on its site. The rider pays once;
+the shop gets its part, the platform keeps a fee, and the shop's money waits until the bike was handed
+over. In Turkey this runs on iyzico, abroad on Adyen.
+
+**In NestJS.** Each provider's marketplace is another request built by hand: sub-merchant prices per
+basket item at iyzico, split instructions at Adyen. A sum that is a cent off is found by the provider,
+or books the difference to the wrong account, and a refund comes out of whichever pocket the provider
+picks.
+
+**What Leyyo offers.** `splits` on the same `checkout`, `capture` and `refund`, and `releaseSplit`
+where the provider holds the money:
+
+```ts
+const lira = (value: number) => ({ value, currency: 'TRY' });
+const { url } = await payment.checkout({
+  amount: lira(30_000),
+  reference: rental.number,
+  returnUrl,
+  customer,
+  splits: [{ seller: shop.providerId, amount: lira(27_000), fee: lira(3000) }],
+});
+
+// The bike was handed over: the shop's money may go.
+if (payment.supports('release-split')) {
+  await payment.releaseSplit({ paymentId, seller: shop.providerId });
+}
+```
+
+**What it brings.**
+
+- One shape for five providers; the shares and the fees are checked to the cent before any call.
+- What a provider cannot do is refused with the field, never sent in part.
+- A refund can say who gives the money back, where the provider lets the platform choose.
+
+**payment-u506** payment-t494, payment-t495, payment-t496, payment-t497, payment-t498,
+payment-t499, payment-t500, payment-t501, payment-t502, payment-t503, payment-t504, payment-t505

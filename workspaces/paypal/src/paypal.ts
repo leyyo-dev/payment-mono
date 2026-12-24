@@ -41,6 +41,7 @@ import {
   type WireNotification,
   type WireOrder,
   type WireRefund,
+  type WireSplit,
   type PaymentTransport,
 } from '@leyyo/payment';
 import {
@@ -85,6 +86,9 @@ interface PaypalPart {
 interface PaypalUnit {
   readonly custom_id?: string;
   readonly amount?: PaypalMoney;
+  readonly payee?: { readonly merchant_id?: string };
+  /** Only on an order made with `splits`: the driver always sends one there. */
+  readonly payment_instruction?: object;
   readonly payments?: {
     readonly captures?: readonly PaypalPart[];
     readonly authorizations?: readonly PaypalPart[];
@@ -285,6 +289,8 @@ const VAULT_SOURCES: Readonly<Record<string, readonly ('return_url' | 'cancel_ur
     apple_pay: ['return_url', 'cancel_url'],
   };
 
+/** The merchant id (`payer_id`) of a PayPal account. */
+const MERCHANT_ID = /^[2-9A-HJ-NP-Z]{13}$/;
 /** An id of the vault (a payment token, a setup token, a customer): 7 to 36 characters. */
 const VAULT_ID = /^[0-9a-zA-Z_-]{7,36}$/;
 
@@ -337,6 +343,7 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
     'get-dispute',
     'answer-dispute',
     'saved-methods',
+    'splits',
   ];
   /**
    * The calls that send `PayPal-Request-Id`: PayPal's reference lists the header for orders,
@@ -382,7 +389,8 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
    * @throws {DeveloperError} `leyyo.payment.paypal.missing-credentials`.
    */
   protected open(): Promise<HttpClient> {
-    const { clientId, clientSecret, baseUrl, callTimeoutMs } = this.resolved();
+    const { clientId, clientSecret, baseUrl, callTimeoutMs, partnerAttributionId } =
+      this.resolved();
     if (clientId === '' || clientSecret === '') {
       throw new DeveloperError(
         'leyyo.payment.paypal.missing-credentials',
@@ -410,7 +418,12 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
           clientId,
           clientSecret,
         }),
-        headers: { Prefer: 'return=representation' },
+        headers: {
+          Prefer: 'return=representation',
+          ...(partnerAttributionId === undefined
+            ? {}
+            : { 'PayPal-Partner-Attribution-Id': partnerAttributionId }),
+        },
         // 0 leaves the time to the client's provider.
         ...(timeoutMs === 0 ? {} : { timeoutMs }),
       }),
@@ -544,7 +557,12 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
   ): Promise<Payment> {
     const id = encodeURIComponent(wire.paymentId);
     let order = await this._order(native, wire.paymentId, signal);
+    const seller = this._sellerOf(order, wire.splits, 'capture');
     if (order.intent === 'CAPTURE') {
+      if (wire.splits !== undefined) {
+        // It is captured as it was made; only the capture of an authorization takes its own fee.
+        this.refuse('capture', 'splits');
+      }
       const full = this._amountOf(order.purchase_units?.[0]?.amount);
       if (wire.amount !== undefined && wire.amount.value !== full?.value) {
         // An order of intent CAPTURE is captured in full.
@@ -567,6 +585,7 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
         {},
         signal,
         `${wire.idempotencyKey}-capture`,
+        seller,
       );
       return this._paymentOf(order);
     }
@@ -577,6 +596,7 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
         {},
         signal,
         `${wire.idempotencyKey}-authorize`,
+        seller,
       );
     }
     const authorization = this._partsOf(order, 'authorizations').find(
@@ -594,9 +614,11 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
       {
         final_capture: true,
         ...(wire.amount === undefined ? {} : { amount: this._moneyFor(wire.amount, 'capture') }),
+        ...this._instructionOf(wire.splits, 'capture'),
       },
       signal,
       `${wire.idempotencyKey}-capture`,
+      seller,
     );
     return this._paymentOf(await this._order(native, wire.paymentId, signal));
   }
@@ -624,6 +646,7 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
       undefined,
       signal,
       wire.idempotencyKey,
+      this._sellerOf(order, undefined, 'cancel'),
     );
     return this._paymentOf(await this._order(native, wire.paymentId, signal));
   }
@@ -643,6 +666,7 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
     }
     const amount = wire.amount === undefined ? undefined : this._moneyFor(wire.amount, 'refund');
     const order = await this._order(native, wire.paymentId, signal);
+    const seller = this._sellerOf(order, wire.splits, 'refund');
     const capture = this._partsOf(order, 'captures').find(
       (c) => c.status === 'COMPLETED' || c.status === 'PARTIALLY_REFUNDED',
     );
@@ -656,9 +680,11 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
         ...(amount === undefined ? {} : { amount }),
         ...(wire.reason === undefined ? {} : { note_to_payer: wire.reason }),
         ...(wire.reference === undefined ? {} : { invoice_id: wire.reference }),
+        ...this._instructionOf(wire.splits, 'refund'),
       },
       signal,
       wire.idempotencyKey,
+      seller,
     );
     const money = this._amountOf(refund.amount ?? capture.amount);
     if (typeof refund.id !== 'string' || typeof refund.status !== 'string' || money === undefined) {
@@ -1068,7 +1094,68 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
             })),
           }
         : {}),
+      ...(wire.splits === undefined
+        ? {}
+        : { payee: { merchant_id: this._splitOf(wire.splits, op).seller } }),
+      ...this._instructionOf(wire.splits, op),
     };
+  }
+
+  /**
+   * The one seller of an order of the driver.
+   * @throws {PaymentInvalidError} `splits` for several sellers or an id that is no merchant id.
+   */
+  private _splitOf(splits: readonly WireSplit[], op: PaymentOperation): WireSplit {
+    const [split] = splits;
+    if (split === undefined || splits.length > 1 || !MERCHANT_ID.test(split.seller)) {
+      this.refuse(op, 'splits');
+    }
+    return split;
+  }
+
+  /**
+   * The platform's fee of an order or a capture; of a refund, what the platform gives back of it
+   * (PayPal takes no `disbursement_mode` there).
+   */
+  private _instructionOf(
+    splits: readonly WireSplit[] | undefined,
+    op: PaymentOperation,
+  ): { readonly payment_instruction?: Readonly<Record<string, unknown>> } {
+    if (splits === undefined) {
+      return {};
+    }
+    const { fee } = this._splitOf(splits, op);
+    const fees = fee === undefined ? {} : { platform_fees: [{ amount: this._moneyFor(fee, op) }] };
+    if (op === 'refund') {
+      return fee === undefined ? {} : { payment_instruction: fees };
+    }
+    return { payment_instruction: { disbursement_mode: 'INSTANT', ...fees } };
+  }
+
+  /**
+   * The seller of an order made with `splits`, whose money the platform acts on; `undefined` for
+   * an order of the application itself.
+   * @throws {PaymentInvalidError} `splits` when the request names another seller.
+   */
+  private _sellerOf(
+    order: PaypalOrder,
+    splits: readonly WireSplit[] | undefined,
+    op: PaymentOperation,
+  ): string | undefined {
+    const unit = order.purchase_units?.[0];
+    const seller = unit?.payment_instruction === undefined ? undefined : unit.payee?.merchant_id;
+    if (splits !== undefined && this._splitOf(splits, op).seller !== seller) {
+      this.refuse(op, 'splits');
+    }
+    return seller;
+  }
+
+  /** `PayPal-Auth-Assertion`: an unsigned JWT that names the seller the platform acts for. */
+  private _assertionOf(seller: string): string {
+    const encode = (value: object): string =>
+      Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
+    const { clientId } = this.resolved();
+    return `${encode({ alg: 'none' })}.${encode({ iss: clientId, payer_id: seller })}.`;
   }
 
   /** The kind of a payment token: the name of its payment source (`card`, `paypal`). */
@@ -1160,9 +1247,13 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
     body: unknown,
     signal: AbortSignal,
     key?: string,
+    seller?: string,
   ): Promise<T> {
     const answer = await native.post<T>(path, body ?? {}, {
-      ...(key === undefined ? {} : { headers: { 'PayPal-Request-Id': key } }),
+      headers: {
+        ...(key === undefined ? {} : { 'PayPal-Request-Id': key }),
+        ...(seller === undefined ? {} : { 'PayPal-Auth-Assertion': this._assertionOf(seller) }),
+      },
       signal,
       retry: false,
     });

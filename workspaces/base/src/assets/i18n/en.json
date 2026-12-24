@@ -29,7 +29,9 @@
     "get-dispute": "Read a dispute",
     "answer-dispute": "Answer a dispute",
     "saved-customers": "Customers kept at the provider",
-    "saved-methods": "Saved payment methods"
+    "saved-methods": "Saved payment methods",
+    "splits": "Share a payment among sellers",
+    "release-split": "Release a seller's share"
   },
   "leyyo.payment.PaymentDisputeStatus": {
     "inquiry": "Inquiry",

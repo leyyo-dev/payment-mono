@@ -25,6 +25,11 @@ export interface PaymentPaypalOptions extends PaymentOptions {
    */
   readonly shouldVerifyOffline?: boolean | undefined;
   /**
+   * The BN code PayPal gives an approved partner, sent as `PayPal-Partner-Attribution-Id` with
+   * every call; a platform that shares payments with sellers (`splits`) has one.
+   */
+  readonly partnerAttributionId?: string | undefined;
+  /**
    * The address of the API: `https://api-m.paypal.com` when missing,
    * `https://api-m.sandbox.paypal.com` for the sandbox.
    */
@@ -54,6 +59,10 @@ export class PaymentPaypalConfig implements PaymentPaypalOptions {
   @Field('boolean | undefined')
   @Sealed()
   shouldVerifyOffline: boolean | undefined;
+  /** `PAYMENT_PAYPAL_PARTNER_ATTRIBUTION_ID`: the BN code of an approved partner. */
+  @Field('leyyo.core.PlainText | undefined')
+  @Sealed()
+  partnerAttributionId: string | undefined;
   /** `PAYMENT_PAYPAL_BASE_URL`: the address of the API; the live one when missing. */
   @Field('leyyo.core.PlainText | undefined')
   @Sealed()

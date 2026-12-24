@@ -15,6 +15,10 @@ export const ORDER_ID = '5O190127TN364715T';
 /** The capture of the order the fake knows. */
 export const CAPTURE_ID = '2GG279541U471931P';
 
+/** The merchant id of a seller, and an order made with `splits` for that seller. */
+export const SELLER = 'VYYFH3WJ4JPJQ';
+export const SPLIT_ORDER_ID = '8XK40127TN364715S';
+
 /** The dispute the fake knows, of that capture. */
 export const DISPUTE_ID = 'PP-D-27803';
 
@@ -67,6 +71,26 @@ export function orderOf(
       ...extra,
     },
   };
+}
+
+/** An order made with `splits`: the seller as payee, the platform's fee. */
+export function splitOrderOf(
+  status: string,
+  payments: Readonly<Record<string, unknown>> = {},
+  intent = 'AUTHORIZE',
+): TestHttpReply {
+  const unit = {
+    reference_id: 'default',
+    custom_id: 'R-1001',
+    amount: money('10.50'),
+    payee: { merchant_id: SELLER },
+    payment_instruction: {
+      disbursement_mode: 'INSTANT',
+      platform_fees: [{ amount: money('0.50') }],
+    },
+    payments,
+  };
+  return orderOf(SPLIT_ORDER_ID, status, { intent, purchase_units: [unit] });
 }
 
 /** The payments of a completed order of intent AUTHORIZE: an authorization and a capture. */

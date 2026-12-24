@@ -28,6 +28,8 @@ import {
   type WireNotification,
   type WireOrder,
   type WireRefund,
+  type WireSplit,
+  type WireSplitRelease,
   type PaymentTransport,
 } from '@leyyo/payment';
 import {
@@ -66,7 +68,23 @@ interface CraftgatePayment {
   readonly paymentStatus?: string;
   readonly paymentPhase?: string;
   readonly paymentError?: { readonly errorCode?: string; readonly errorGroup?: string } | null;
-  readonly paymentTransactions?: readonly { readonly id?: number }[] | null;
+  readonly paymentTransactions?: readonly CraftgateTransaction[] | null;
+}
+
+/** A line of a payment, with what the driver reads. */
+interface CraftgateTransaction {
+  readonly id?: number;
+  readonly subMerchantMemberId?: number | null;
+  /** `WAITING_FOR_APPROVAL`, `APPROVED` or `PAYOUT_STARTED`. */
+  readonly transactionStatus?: string;
+}
+
+/** The answer of an approval: one entry per transaction, a failed one with HTTP 200. */
+interface CraftgateApprovals {
+  readonly items?: readonly {
+    readonly approvalStatus?: string;
+    readonly failedReasonCode?: string;
+  }[];
 }
 
 /** The answer of `checkout-payments/init`. */
@@ -142,6 +160,11 @@ const AUTH_EVENTS = new Set([...PAYMENT_EVENTS, 'CHECKOUTFORM_AUTH']);
 /** The events whose `payloadId` is a refund's id. */
 const REFUND_EVENTS = new Set(['REFUND', 'REFUND_TX']);
 
+/** The number of a sub-merchant member. */
+const MEMBER = /^[1-9][0-9]{0,14}$/;
+/** The statuses of a transaction the platform approved. */
+const RELEASED: ReadonlySet<string> = new Set(['APPROVED', 'PAYOUT_STARTED']);
+
 /** A payment id of Craftgate: a number; anything else is the token of a checkout. */
 const NUMERIC = /^\d+$/;
 
@@ -170,6 +193,8 @@ export class PaymentCraftgate extends PaymentBase<PaymentCraftgateNative, Paymen
     'refund',
     'partial-refund',
     'verify',
+    'splits',
+    'release-split',
   ];
 
   /** The setup of a Craftgate connection; `main` without a name. */
@@ -325,6 +350,10 @@ export class PaymentCraftgate extends PaymentBase<PaymentCraftgateNative, Paymen
     wire: WireCapture,
     signal: AbortSignal,
   ): Promise<Payment> {
+    if (wire.splits !== undefined) {
+      // The post-auth takes a price only, nothing of the sellers.
+      this.refuse('capture', 'splits');
+    }
     const id = this._numberOf(wire.paymentId, 'capture');
     const body =
       wire.amount === undefined
@@ -380,7 +409,10 @@ export class PaymentCraftgate extends PaymentBase<PaymentCraftgateNative, Paymen
   /**
    * A refund of the whole payment (`refunds`), or of a part of a payment of one transaction
    * (`refund-transactions`, `refundPrice`); a part of a payment of several transactions is
-   * refused by the provider's shape (`PaymentRejectedError`).
+   * refused by the provider's shape (`PaymentRejectedError`), unless the split names the seller
+   * whose transaction it is.
+   * @throws {PaymentInvalidError} `splits` for several sellers, a fee, or a seller without a
+   * transaction.
    */
   protected override async refundPayment(
     native: PaymentCraftgateNative,
@@ -388,6 +420,7 @@ export class PaymentCraftgate extends PaymentBase<PaymentCraftgateNative, Paymen
     signal: AbortSignal,
   ): Promise<PaymentRefund> {
     const id = this._numberOf(wire.paymentId, 'refund');
+    const member = this._refundMemberOf(wire.splits);
     const conversation = wire.reference === undefined ? {} : { conversationId: wire.reference };
     let refund: CraftgateRefund;
     if (wire.amount === undefined) {
@@ -407,8 +440,13 @@ export class PaymentCraftgate extends PaymentBase<PaymentCraftgateNative, Paymen
         `payment/v1/card-payments/${id}`,
         signal,
       );
-      const transactions = payment.paymentTransactions ?? [];
+      const all = payment.paymentTransactions ?? [];
+      const transactions =
+        member === undefined ? all : all.filter((t) => t.subMerchantMemberId === member);
       const [transaction] = transactions;
+      if (member !== undefined && transaction === undefined) {
+        this.refuse('refund', 'splits');
+      }
       if (transactions.length !== 1 || transaction?.id === undefined) {
         throw new PaymentRejectedError({
           connection: this.name,
@@ -438,6 +476,72 @@ export class PaymentCraftgate extends PaymentBase<PaymentCraftgateNative, Paymen
       providerStatus: refund.status,
       amount,
     };
+  }
+
+  /**
+   * Approves the transaction of a seller (`settlement/v1/payment-transactions/approve`), so its
+   * next settlement pays it. One approved before, or whose payout started, is not sent again.
+   * @throws {PaymentInvalidError} `seller` for one the payment has no transaction of;
+   * {PaymentRejectedError} with Craftgate's code when it answers a failure.
+   */
+  protected override async releasePaymentSplit(
+    native: PaymentCraftgateNative,
+    wire: WireSplitRelease,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const op = 'release-split';
+    const id = this._numberOf(wire.paymentId, op);
+    const member = MEMBER.test(wire.seller) ? Number(wire.seller) : this.refuse(op, 'seller');
+    const payment = await this._call<CraftgatePayment>(
+      native,
+      'GET',
+      `payment/v1/card-payments/${id}`,
+      signal,
+    );
+    const transaction = payment.paymentTransactions?.find((t) => t.subMerchantMemberId === member);
+    if (transaction?.id === undefined) {
+      this.refuse(op, 'seller');
+    }
+    if (RELEASED.has(transaction.transactionStatus ?? '')) {
+      return;
+    }
+    const { items } = await this._call<CraftgateApprovals>(
+      native,
+      'POST',
+      'settlement/v1/payment-transactions/approve',
+      signal,
+      { paymentTransactionIds: [transaction.id] },
+      wire.idempotencyKey,
+    );
+    const approval = items?.[0];
+    if (approval?.approvalStatus !== 'SUCCESS') {
+      throw new PaymentRejectedError({
+        connection: this.name,
+        driver: this.tech,
+        op,
+        ...(approval?.failedReasonCode === undefined ? {} : { reason: approval.failedReasonCode }),
+      });
+    }
+  }
+
+  /**
+   * The member whose transaction a refund with splits is of: one, since Craftgate answers a refund
+   * per transaction, and without a fee, since it divides the refund by its own rule.
+   */
+  private _refundMemberOf(splits: readonly WireSplit[] | undefined): number | undefined {
+    if (splits === undefined) {
+      return undefined;
+    }
+    const [split] = splits;
+    if (
+      split === undefined ||
+      splits.length > 1 ||
+      split.fee !== undefined ||
+      !MEMBER.test(split.seller)
+    ) {
+      this.refuse('refund', 'splits');
+    }
+    return Number(split.seller);
   }
 
   /**
@@ -584,13 +688,42 @@ export class PaymentCraftgate extends PaymentBase<PaymentCraftgateNative, Paymen
       paymentPhase: wire.capture === 'manual' ? 'PRE_AUTH' : 'AUTH',
       conversationId: wire.reference,
       ...(wire.customer?.ip === undefined ? {} : { clientIp: wire.customer.ip }),
-      // Craftgate's items have a price and no quantity: a line is its total.
-      items: wire.items.map((i) => ({
+      items: this._itemsOf(wire, op),
+    };
+  }
+
+  /**
+   * The items: a price and no quantity, so a line is its total. Of a payment with `splits`, one
+   * item per seller with what the seller gets as `subMerchantMemberPrice`.
+   * @throws {PaymentInvalidError} `items` given beside `splits` (an item belongs to one seller),
+   * `splits` for a seller that is no member number.
+   */
+  private _itemsOf(
+    wire: WireOrder,
+    op: 'create' | 'checkout',
+  ): readonly Readonly<Record<string, unknown>>[] {
+    const { splits } = wire;
+    if (splits === undefined) {
+      return wire.items.map((i) => ({
         name: i.name,
         price: Number(i.total.decimal),
         ...(i.id === undefined ? {} : { externalId: i.id }),
-      })),
-    };
+      }));
+    }
+    if (wire.hasItems) {
+      this.refuse(op, 'items');
+    }
+    if (splits.some((s) => !MEMBER.test(s.seller))) {
+      this.refuse(op, 'splits');
+    }
+    const name = wire.items[0]?.name ?? wire.reference;
+    return splits.map((s) => ({
+      name,
+      price: Number(s.total.decimal),
+      ...(s.reference === undefined ? {} : { externalId: s.reference }),
+      subMerchantMemberId: Number(s.seller),
+      subMerchantMemberPrice: Number(s.amount.decimal),
+    }));
   }
 
   /**
@@ -624,7 +757,7 @@ export class PaymentCraftgate extends PaymentBase<PaymentCraftgateNative, Paymen
    * A payment id that is Craftgate's number.
    * @throws {PaymentInvalidError} `payment-id` otherwise.
    */
-  private _numberOf(id: string, op: 'capture' | 'cancel' | 'refund'): string {
+  private _numberOf(id: string, op: 'capture' | 'cancel' | 'refund' | 'release-split'): string {
     if (!NUMERIC.test(id)) {
       this.refuse(op, 'payment-id');
     }

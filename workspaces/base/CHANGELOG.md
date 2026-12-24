@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.41 (2026-12-24)
+
+marketplaces: a payment, a capture and a refund split among sellers, releaseSplit (payment-t494 to payment-t505)
+
 ## 0.1.40 (2026-12-23)
 
 a source attached after the start is opened, health-checked and closed (record-39)

@@ -83,6 +83,7 @@ Since 2026-12-02 (common-1660) an `http://` `baseUrl` off loopback is refused wh
 | `cancel`                   | `POST /v1/payment_intents/{id}/cancel`                                 |
 | `refund`, partial, several | `POST /v1/refunds` (`payment_intent`, `amount`)                        |
 | `verify`                   | `Stripe-Signature`                                                     |
+| `splits`                   | a destination charge of one connected account                          |
 | `get-dispute`              | `GET /v1/disputes/{id}`                                                |
 | `answer-dispute`           | `POST /v1/disputes/{id}/close`, `POST /v1/disputes/{id}` (`submit`)    |
 | `saved-customers`          | `POST /v1/customers`, `DELETE /v1/customers/{id}`                      |
@@ -139,6 +140,32 @@ Since 2026-12-02 (common-1660) an `http://` `baseUrl` off loopback is refused wh
   `payment_method`, `confirm=true`); the driver sends no `off_session`, so a payment made while
   the customer is away is set up through `native`.
 - No retries (`docs/design.md`).
+
+## Splits
+
+Stripe Connect, as a destination charge (payment-t499, payment-t500; written against the
+documentation on 2026-12-24 and tested against the fake only, not on a test account with Connect):
+
+- **One seller**: `seller` is the connected account (`acct_...`), sent as
+  `transfer_data[destination]`; `fee` is `application_fee_amount`. Several sellers, or another id,
+  are refused (`splits`): Stripe shares a payment among several accounts with transfers made after
+  the charge (`POST /v1/transfers`), which refunds do not reverse; make them through `native`.
+- The platform pays Stripe's fees, the refunds and the chargebacks of a destination charge.
+- **A refund without `splits` is paid by the platform**: the seller keeps the money and the platform
+  its fee. With `splits` the driver reads the payment, checks its seller and sends
+  `reverse_transfer=true`; with a `fee` also `refund_application_fee=true`. Stripe gives the fee back
+  in proportion to the refund and in no other way, so a `fee` that is not exactly that proportion is
+  refused (`splits`).
+- **A captured part**: without `splits` Stripe keeps the fee of the whole payment, up to all of the
+  part. With `splits` the `fee` is the new `application_fee_amount`; a payment that has a fee needs
+  it named.
+- Nothing is held, so there is no `release-split`. The `reference` of a split is dropped.
+- `on_behalf_of` is not sent: when the platform and the seller are in regions for which Stripe
+  requires it, Stripe refuses the payment (`PaymentRejectedError`).
+
+Relied on: [destination charges](https://docs.stripe.com/connect/destination-charges),
+[separate charges and transfers](https://docs.stripe.com/connect/separate-charges-and-transfers),
+[create a refund](https://docs.stripe.com/api/refunds/create).
 
 ## Statuses
 

@@ -19,6 +19,8 @@ import type {
   PaymentNotification,
   PaymentOrder,
   PaymentRefundRequest,
+  PaymentSplit,
+  PaymentSplitReleaseRequest,
   WireAmount,
   WireCancel,
   WireCapture,
@@ -32,6 +34,8 @@ import type {
   WireNotification,
   WireOrder,
   WireRefund,
+  WireSplit,
+  WireSplitRelease,
 } from './request.ts';
 
 /** Control characters (C0, DEL, C1); none in a text sent to a provider. */
@@ -51,6 +55,9 @@ const MAX_REFERENCE = 64;
 /** The longest evidence text of a dispute. */
 const MAX_EVIDENCE = 5000;
 const MAX_ITEMS = 100;
+const MAX_SPLITS = 100;
+/** The longest id of a seller; it never goes into a path, so any text is one. */
+const MAX_SELLER = 255;
 /** The largest notification body the base reads: 1 MiB. */
 const MAX_NOTIFICATION_BYTES = 1024 * 1024;
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -70,6 +77,7 @@ interface WireBuilder {
   capture(request: PaymentCaptureRequest, connection: WireConnection): WireCapture;
   cancel(request: PaymentCancelRequest, connection: WireConnection): WireCancel;
   refund(request: PaymentRefundRequest, connection: WireConnection): WireRefund;
+  splitRelease(request: PaymentSplitReleaseRequest, connection: WireConnection): WireSplitRelease;
   paymentId(id: unknown, connection: WireConnection, op: string, field?: string): string;
   disputeAnswer(
     request: PaymentDisputeAnswerRequest,
@@ -123,12 +131,15 @@ class WireBuilderImpl implements WireBuilder {
   }
 
   capture(request: PaymentCaptureRequest, connection: WireConnection): WireCapture {
+    const paymentId = this.paymentId(request.paymentId, connection, 'capture');
+    const amount =
+      request.amount === undefined ? undefined : this.amount(request.amount, connection, 'capture');
+    const splits = this._splits(request.splits, amount, connection, 'capture');
     return {
       idempotencyKey: this._key(request.idempotencyKey, connection, 'capture'),
-      paymentId: this.paymentId(request.paymentId, connection, 'capture'),
-      ...(request.amount === undefined
-        ? {}
-        : { amount: this.amount(request.amount, connection, 'capture') }),
+      paymentId,
+      ...(amount === undefined ? {} : { amount }),
+      ...(splits === undefined ? {} : { splits }),
     };
   }
 
@@ -147,15 +158,28 @@ class WireBuilderImpl implements WireBuilder {
     if (reference !== undefined && !this._isText(reference, MAX_REFERENCE)) {
       this._refuse(connection, 'refund', 'reference');
     }
+    const paymentId = this.paymentId(request.paymentId, connection, 'refund');
+    const amount =
+      request.amount === undefined ? undefined : this.amount(request.amount, connection, 'refund');
+    const splits = this._splits(request.splits, amount, connection, 'refund');
     return {
       idempotencyKey: this._key(request.idempotencyKey, connection, 'refund'),
-      paymentId: this.paymentId(request.paymentId, connection, 'refund'),
-      ...(request.amount === undefined
-        ? {}
-        : { amount: this.amount(request.amount, connection, 'refund') }),
+      paymentId,
+      ...(amount === undefined ? {} : { amount }),
       ...(reason === undefined ? {} : { reason }),
       ...(reference === undefined ? {} : { reference }),
+      ...(splits === undefined ? {} : { splits }),
     };
+  }
+
+  splitRelease(request: PaymentSplitReleaseRequest, connection: WireConnection): WireSplitRelease {
+    const op = 'release-split';
+    const { seller } = request as Partial<PaymentSplitReleaseRequest>;
+    const paymentId = this.paymentId(request.paymentId, connection, op);
+    if (!this._isText(seller, MAX_SELLER)) {
+      this._refuse(connection, op, 'seller');
+    }
+    return { idempotencyKey: this._key(request.idempotencyKey, connection, op), paymentId, seller };
   }
 
   paymentId(id: unknown, connection: WireConnection, op: string, field = 'payment-id'): string {
@@ -321,6 +345,7 @@ class WireBuilderImpl implements WireBuilder {
             ),
           ]
         : this._items(items, amount, connection, op);
+    const splits = this._splits(order.splits, amount, connection, op);
     return {
       idempotencyKey: this._key(order.idempotencyKey, connection, op),
       amount,
@@ -334,7 +359,82 @@ class WireBuilderImpl implements WireBuilder {
       ...(metadata === undefined ? {} : { metadata }),
       capture: capture ?? 'automatic',
       ...(locale === undefined ? {} : { locale }),
+      ...(splits === undefined ? {} : { splits }),
     };
+  }
+
+  /**
+   * The shares of the sellers, checked: 1 to `MAX_SPLITS`, each seller once, all in the currency of
+   * the amount, `amount` and `fee` of each adding up to it. A capture or a refund with splits needs
+   * its amount.
+   */
+  private _splits(
+    splits: readonly PaymentSplit[] | undefined,
+    amount: WireAmount | undefined,
+    connection: WireConnection,
+    op: string,
+  ): readonly WireSplit[] | undefined {
+    if (splits === undefined) {
+      return undefined;
+    }
+    if (amount === undefined) {
+      this._refuse(connection, op, 'amount');
+    }
+    if (!Array.isArray(splits) || splits.length === 0 || splits.length > MAX_SPLITS) {
+      this._refuse(connection, op, 'splits');
+    }
+    const sellers = new Set<string>();
+    const result: WireSplit[] = [];
+    let sum = 0;
+    for (const split of splits as readonly (Partial<PaymentSplit> | null)[]) {
+      const { seller, reference } = split ?? {};
+      if (
+        !this._isText(seller, MAX_SELLER) ||
+        sellers.has(seller) ||
+        (reference !== undefined && !this._isText(reference, MAX_REFERENCE))
+      ) {
+        this._refuse(connection, op, 'splits');
+      }
+      const share = this._shareOf(split?.amount, amount, connection, op);
+      const fee =
+        split?.fee === undefined ? undefined : this._shareOf(split.fee, amount, connection, op);
+      const total = share.value + (fee?.value ?? 0);
+      sum += total;
+      if (sum > amount.value) {
+        this._refuse(connection, op, 'splits');
+      }
+      sellers.add(seller);
+      result.push({
+        seller,
+        amount: share,
+        ...(fee === undefined ? {} : { fee }),
+        total: this._wireAmount(total, amount.currency),
+        ...(reference === undefined ? {} : { reference }),
+      });
+    }
+    if (sum !== amount.value) {
+      this._refuse(connection, op, 'splits');
+    }
+    return result;
+  }
+
+  /** The money of a share: above 0, in the currency of the whole. */
+  private _shareOf(
+    share: PaymentAmount | undefined,
+    whole: WireAmount,
+    connection: WireConnection,
+    op: string,
+  ): WireAmount {
+    const { value, currency } = (share ?? {}) as Partial<PaymentAmount>;
+    if (
+      currency !== whole.currency ||
+      typeof value !== 'number' ||
+      !Number.isSafeInteger(value) ||
+      value <= 0
+    ) {
+      this._refuse(connection, op, 'splits');
+    }
+    return this._wireAmount(value, currency);
   }
 
   /** The items, checked: each one valid, at most `MAX_ITEMS`, adding up to the amount. */

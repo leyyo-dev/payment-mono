@@ -15,7 +15,8 @@ export type PaymentOperation =
   | 'delete-customer'
   | 'save-method'
   | 'list-methods'
-  | 'delete-method';
+  | 'delete-method'
+  | 'release-split';
 
 /**
  * How an operation ended: `ok`, or the error class it failed with (`invalid`, `unsupported`,

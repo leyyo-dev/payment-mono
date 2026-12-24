@@ -32,6 +32,7 @@ paymentSuite(1, async () => {
     // the `customer.id` of the suite's payments.
     methodOwner: 'C-1',
     methodOwnerOnSave: true,
+    sellers: ['BA00000000000000000000001', 'BA00000000000000000000002'],
     // Adyen's captures and refunds always carry their amount.
     explicitAmounts: true,
     // Hosted Checkout and the payments come back to the return URL only.
