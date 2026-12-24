@@ -19,6 +19,7 @@ import type {
   BillingPortalRequest,
   BillingResumeRequest,
   BillingSubscribeRequest,
+  BillingUsageRequest,
   WireBillingCheckout,
   WireBillingItem,
   WireBillingNotification,
@@ -30,6 +31,7 @@ import type {
   WireResume,
   WireStop,
   WireSubscribe,
+  WireUsage,
 } from './request.ts';
 
 /** The connection a request is checked for, as errors name it. */
@@ -48,6 +50,11 @@ const MAX_NAME = 255;
 /** What Stripe takes on one subscription; Paddle takes more. */
 const MAX_ITEMS = 20;
 const MAX_QUANTITY = 1_000_000;
+const MAX_METER = 100;
+const MAX_USAGE = 1_000_000_000_000;
+const USAGE_DECIMALS = 6;
+/** How far, as a share of the value, a sum of decimals may be off its 6 decimals. */
+const USAGE_NOISE = 1e-9;
 const MAX_TRIAL_DAYS = 730;
 const MAX_INTERVAL = 365;
 const MAX_INVOICES = 100;
@@ -83,6 +90,8 @@ export interface BillingWireBuilder {
   invoices(request: BillingInvoicesRequest, connection: WireConnection): WireInvoices;
   /** @throws {BillingInvalidError} `customer-id`, `return-url`. */
   portal(request: BillingPortalRequest, connection: WireConnection): WirePortal;
+  /** @throws {BillingInvalidError} `customer-id`, `meter`, `value`, `used-at`, `idempotency-key`. */
+  usage(request: BillingUsageRequest, connection: WireConnection): WireUsage;
   /**
    * An id of the provider.
    * @throws {BillingInvalidError} with `field`.
@@ -180,6 +189,35 @@ class BillingWireBuilderImpl implements BillingWireBuilder {
     };
   }
 
+  usage(request: BillingUsageRequest, connection: WireConnection): WireUsage {
+    const op = 'record-usage';
+    // A caller without types may give anything.
+    const { customerId, meter, value, usedAt, idempotencyKey } =
+      request as Partial<BillingUsageRequest>;
+    if (!this._isText(meter, MAX_METER)) {
+      this._refuse(connection, op, 'meter');
+    }
+    if (typeof value !== 'number' || !(value > 0 && value <= MAX_USAGE)) {
+      this._refuse(connection, op, 'value');
+    }
+    const decimal = value.toFixed(USAGE_DECIMALS);
+    // More decimals than are sent would bill another amount than was asked for; the noise of a sum
+    // of decimals (0.1 + 0.2) is none.
+    if (Math.abs(Number(decimal) - value) > value * USAGE_NOISE) {
+      this._refuse(connection, op, 'value');
+    }
+    if (usedAt !== undefined && !(usedAt instanceof Date && !Number.isNaN(usedAt.getTime()))) {
+      this._refuse(connection, op, 'used-at');
+    }
+    return {
+      idempotencyKey: this._key(idempotencyKey, connection, op),
+      customerId: this.id(customerId, 'customer-id', connection, op),
+      meter,
+      value: decimal.replace(/\.?0+$/, ''),
+      ...(usedAt === undefined ? {} : { usedAt }),
+    };
+  }
+
   id(id: unknown, field: string, connection: WireConnection, op: string): string {
     // `.` and `..` would leave the path they are put into.
     if (!this._matches(id, ID) || /^\.+$/.test(id)) {
@@ -258,7 +296,7 @@ class BillingWireBuilderImpl implements BillingWireBuilder {
     if (typeof item !== 'object' || item === null) {
       this._refuse(connection, op, 'items');
     }
-    const { priceId, plan, quantity } = item as BillingItemRequest;
+    const { priceId, plan, quantity, isMetered = false } = item as BillingItemRequest;
     // Exactly one of them says what is billed.
     if ((priceId === undefined) === (plan === undefined)) {
       this._refuse(connection, op, 'items');
@@ -266,11 +304,16 @@ class BillingWireBuilderImpl implements BillingWireBuilder {
     if (quantity !== undefined && !this._isCount(quantity, MAX_QUANTITY)) {
       this._refuse(connection, op, 'quantity');
     }
+    // The usage says how many: a quantity beside it would be dropped by the provider or refused.
+    if (typeof isMetered !== 'boolean' || (isMetered && (quantity ?? plan) !== undefined)) {
+      this._refuse(connection, op, 'is-metered');
+    }
     return {
       ...(plan === undefined
         ? { priceId: this.id(priceId, 'price-id', connection, op) }
         : { plan: this._plan(plan, connection, op) }),
       ...(quantity === undefined ? {} : { quantity }),
+      ...(isMetered ? { isMetered } : {}),
     };
   }
 

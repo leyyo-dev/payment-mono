@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.13 (2026-12-24)
+
+billing: recordUsage and metered prices (Stripe), @BillingWebhook in @leyyo/payment-http/billing (payment-12)
+
 ## 0.1.12 (2026-12-24)
 
 a self-securing rule on a controller stays under a method's @Public (core 2.0.277)

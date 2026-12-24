@@ -64,6 +64,37 @@ const subscriptionId = SUBSCRIPTION;
 const PATH = `/v1/subscriptions/${SUBSCRIPTION}`;
 
 describe('requests', () => {
+  test('[payment-t536] usage is a meter event with the key as its identifier; a metered price goes into a checkout without a quantity', async () => {
+    const billing = await connected();
+    api.next.push({ status: 200, body: { object: 'billing.meter_event' } });
+    await billing.recordUsage({
+      customerId: 'cus_velo',
+      meter: 'velo_api_calls',
+      value: 12.5,
+      usedAt: new Date(START * 1000 + 900),
+      idempotencyKey: 'job-1',
+    });
+    const request = api.requests().at(-1);
+    assert.equal(request?.path, '/v1/billing/meter_events');
+    assert.equal(request.headers['idempotency-key'], 'job-1');
+    testMatch.same(formOf(request), {
+      event_name: 'velo_api_calls',
+      'payload[stripe_customer_id]': 'cus_velo',
+      'payload[value]': '12.5',
+      identifier: 'job-1',
+      timestamp: String(START),
+    });
+    await billing.checkout({
+      items: [{ priceId: 'price_pro' }, { priceId: 'price_usage', isMetered: true }],
+      reference: 'S-1001',
+      returnUrl: 'https://velo.example/done',
+    });
+    const form = formOf(api.requests().at(-1)) as Record<string, string>;
+    assert.equal(form['line_items[0][quantity]'], '1');
+    assert.equal(form['line_items[1][price]'], 'price_usage');
+    assert.equal('line_items[1][quantity]' in form, false);
+  });
+
   test('[payment-t521] subscribe, checkout, list, invoices and portal send the forms of Stripe, with the key and the pinned version, and map the answers', async () => {
     const billing = await connected();
     const made = await billing.subscribe({

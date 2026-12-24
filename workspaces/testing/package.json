@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/payment-testing",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "description": "The shared tests of the payment and billing packages of the Leyyo platform, on Vitest (paymentSuite, billingSuite): a dev dependency of their tests, never of production code",
   "keywords": [
     "leyyo",

@@ -88,3 +88,24 @@ class PaymentNotificationApi {
   before, the method's `@Public()` dropped it and that route was open): only the user is not
   asked for, and an unsigned notification is still 401 (payment-t492, payment-t493).
 - The decorator's FQN is `leyyo.payment.http.PaymentWebhook`.
+
+## Subscriptions: `@BillingWebhook`
+
+The entry `@leyyo/payment-http/billing` does the same for a connection of `@leyyo/billing` (an
+optional peer: only this entry needs it). `ctx.get(BILLING_EVENTS)` gives the events of `verify`;
+what does not verify is `BillingSignatureError`, 401 (payment-t537).
+
+```ts
+import { BILLING_EVENTS, BillingWebhook } from '@leyyo/payment-http/billing';
+
+  @Post('/stripe/notifications')
+  @BillingWebhook('stripe') // the connection by its name in billings; `main` without one
+  @Input('unknown')
+  @Output('undefined')
+  @Status(204)
+  async stripe(_input: unknown, ctx?: HandlerContext): Promise<void> {
+    for (const event of ctx?.get(BILLING_EVENTS) ?? []) {
+      // read the subscription with billing.get(event.subscriptionId), once per event.id
+    }
+  }
+```

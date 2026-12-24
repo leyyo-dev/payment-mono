@@ -61,7 +61,9 @@
     "quantities": "Quantities",
     "trial": "Trial",
     "coupon": "Coupon",
-    "proration": "Choice of proration"
+    "proration": "Choice of proration",
+    "metered-prices": "Prices by usage",
+    "record-usage": "Record a usage"
   },
   "leyyo.billing.error": {
     "BillingAuthenticationError": "Billing connection {{connection}} was refused its credentials ({{op}})",

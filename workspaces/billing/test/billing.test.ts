@@ -200,6 +200,47 @@ describe('requests', () => {
     assert.equal(billing.records.length, 0);
   });
 
+  test('[payment-t535] recorded usage is checked, sent as plain decimal text and counted once for a key; a metered price takes no quantity', async () => {
+    const billing = await fake();
+    const usage = { customerId: 'cus_1', meter: 'api_calls', value: 0.1, idempotencyKey: 'job-1' };
+    await billing.recordUsage(usage);
+    await billing.recordUsage(usage);
+    const usedAt = new Date('2026-12-24T10:00:00.000Z');
+    await billing.recordUsage({ customerId: 'cus_1', meter: 'api_calls', value: 0.000001, usedAt });
+    await billing.recordUsage({ customerId: 'cus_1', meter: 'api_calls', value: 1e12 });
+    await billing.recordUsage({ customerId: 'cus_1', meter: 'api_calls', value: 1200 });
+    await billing.recordUsage({ customerId: 'cus_1', meter: 'api_calls', value: 0.1 + 0.2 });
+    assert.deepEqual(
+      billing.usages.map((u) => u.value),
+      ['0.1', '0.000001', '1000000000000', '1200', '0.3'],
+    );
+    assert.equal(billing.usages[0]?.idempotencyKey, 'job-1');
+    assert.equal(billing.usages[1]?.usedAt, usedAt);
+    await assert.rejects(billing.recordUsage({ ...usage, value: 2 }), BillingConflictError);
+    const metered = { priceId: 'price_usage', isMetered: true };
+    const made = await billing.subscribe({ ...ORDER, items: [metered] });
+    assert.equal(made.items[0]?.quantity, undefined);
+    const wrong: [string, () => Promise<unknown>][] = [
+      ['customer-id', () => billing.recordUsage({ ...usage, customerId: '' })],
+      ['meter', () => billing.recordUsage({ ...usage, meter: ' ' })],
+      ...[0, -1, Number.NaN, Infinity, 1e13, 0.0000001].map(
+        (value): [string, () => Promise<unknown>] => [
+          'value',
+          () => billing.recordUsage({ ...usage, value }),
+        ],
+      ),
+      ['used-at', () => billing.recordUsage({ ...usage, usedAt: new Date(Number.NaN) })],
+      ['idempotency-key', () => billing.recordUsage({ ...usage, idempotencyKey: 'a b' })],
+      ['is-metered', () => billing.subscribe({ ...ORDER, items: [{ ...metered, quantity: 2 }] })],
+    ];
+    for (const [field, call] of wrong) {
+      const e = await testTool.rejectionOf(call());
+      assert.ok(e instanceof BillingInvalidError, `${field}: ${String(e)}`);
+      assert.equal(e.params['field'], field);
+    }
+    assert.equal(billing.usages.length, 5);
+  });
+
   test('[payment-t509] what the driver lacks is refused before any call: an operation, a part of a request; an operation listed without its method is a developer error', async () => {
     const billing = await fake();
     const all = billing.features;
@@ -209,6 +250,16 @@ describe('requests', () => {
       ['pause', 'pause', () => billing.pause({ subscriptionId: 'sub_1', at: 'now' })],
       ['portal', 'portal', () => billing.portal({ customerId: 'cus_1' })],
       ['verify', 'verify', () => billing.verify({ headers: {}, body: '{}' })],
+      [
+        'record-usage',
+        'record-usage',
+        () => billing.recordUsage({ customerId: 'cus_1', meter: 'api_calls', value: 1 }),
+      ],
+      [
+        'metered-prices',
+        'subscribe',
+        () => billing.subscribe({ ...ORDER, items: [{ priceId: 'price_usage', isMetered: true }] }),
+      ],
       ['trial', 'subscribe', () => billing.subscribe({ ...ORDER, trialDays: 7 })],
       ['coupon', 'subscribe', () => billing.subscribe({ ...ORDER, coupon: 'WELCOME' })],
       ['price-ids', 'subscribe', () => billing.subscribe(ORDER)],

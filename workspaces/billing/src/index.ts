@@ -35,6 +35,7 @@ export type {
   BillingResumeRequest,
   BillingInvoicesRequest,
   BillingPortalRequest,
+  BillingUsageRequest,
   WireBillingInterval,
   WireBillingPlan,
   WireBillingItem,
@@ -46,6 +47,7 @@ export type {
   WireResume,
   WireInvoices,
   WirePortal,
+  WireUsage,
   WireBillingNotification,
 } from './request.ts';
 export { BillingAuthenticationError } from './billing-authentication.error.ts';

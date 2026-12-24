@@ -31,6 +31,11 @@ export interface BillingItemRequest {
    * has. A positive integer.
    */
   readonly quantity?: number | undefined;
+  /**
+   * Whether the price is billed by the usage `recordUsage` tells the provider, for a driver with
+   * `metered-prices`; such an item has no quantity. Off when missing.
+   */
+  readonly isMetered?: boolean | undefined;
 }
 
 /** A request with a key that makes it safe to repeat. */
@@ -112,6 +117,18 @@ export interface BillingInvoicesRequest {
   readonly limit?: number | undefined;
 }
 
+/** What a customer used, for a price that is billed by it. */
+export interface BillingUsageRequest extends BillingIdempotent {
+  /** The provider's id of the customer that used it. */
+  readonly customerId: string;
+  /** The provider's name of what is counted (the event name of a Stripe meter); up to 100 characters. */
+  readonly meter: string;
+  /** How much was used: above 0, up to 1,000,000,000,000, with at most 6 decimals. */
+  readonly value: number;
+  /** When it was used; now when missing. How old it may be is the provider's rule. */
+  readonly usedAt?: Date | undefined;
+}
+
 /** A link to the provider's page for a customer. */
 export interface BillingPortalRequest {
   readonly customerId: string;
@@ -138,6 +155,8 @@ export interface WireBillingItem {
   readonly plan?: WireBillingPlan | undefined;
   /** The quantity asked for; `undefined` when the request gave none. */
   readonly quantity?: number | undefined;
+  /** Whether the price is billed by its recorded usage: it has no quantity then. */
+  readonly isMetered?: true | undefined;
 }
 
 /** What `subscribe` and `checkout` share, checked. */
@@ -161,6 +180,16 @@ export interface WireBillingCheckout extends WireBillingOrder {
   readonly customerId?: string | undefined;
   readonly returnUrl?: string | undefined;
   readonly cancelUrl?: string | undefined;
+}
+
+/** A recorded usage as drivers get it, checked. */
+export interface WireUsage {
+  readonly idempotencyKey: string;
+  readonly customerId: string;
+  readonly meter: string;
+  /** The value as decimal text, never in exponent form. */
+  readonly value: string;
+  readonly usedAt?: Date | undefined;
 }
 
 /** A change as drivers get it, checked. */

@@ -97,6 +97,9 @@ export function answerOf(request: TestHttpRequest): TestHttpReply {
       body: { id: 'cs_1', url: 'https://checkout.stripe.com/c/pay/cs_1', expires_at: END },
     };
   }
+  if (path === '/v1/billing/meter_events') {
+    return { status: 200, body: { object: 'billing.meter_event' } };
+  }
   if (path === '/v1/billing_portal/sessions') {
     return { status: 200, body: { id: 'bps_1', url: 'https://billing.stripe.com/p/session/1' } };
   }

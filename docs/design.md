@@ -580,9 +580,15 @@ attached after the start failed`) and the operation fails with it; the next one 
     - **`list` reads at most 1000** subscriptions; a customer with more is not a customer.
     - **The suite is `@leyyo/payment-testing/billing`**, an entry of its own, so a payment driver's
       tests need no `@leyyo/billing`.
-    - **Not there**: a decorator for the webhook route (`verify` with the raw body does it),
-      usage records, a usage-based price in a Stripe checkout (the driver sends a quantity),
-      schedules, one-off charges on a subscription, metadata beyond the reference.
+    - **`@BillingWebhook` is an entry of `@leyyo/payment-http`** (`/billing`, second round), like the
+      suite: `@leyyo/billing` is an optional peer there, so a payment route loads none of it.
+    - **Not there**: schedules, one-off charges on a subscription, metadata beyond the reference.
+    - **Usage** (second round, 2026-12-24): `recordUsage` sends one number for a customer and a meter,
+      and the price is named with `isMetered`, since nothing in a price id says that it takes no
+      quantity and a read of the price before each checkout is a call for a thing the caller knows.
+      Only positive values with 6 decimals: what Stripe does with a zero or a negative one is not
+      documented. No adding up in the driver: a sum in memory is lost with the process, so the
+      application adds up where it counts. Only Stripe has it.
     - Sources are in the driver READMEs. Nothing was run against a real account. Tests: payment-t507
       … payment-t532.
 

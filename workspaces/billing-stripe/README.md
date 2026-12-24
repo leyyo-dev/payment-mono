@@ -82,19 +82,20 @@ sends no correlation id and no baggage.
 
 ## Operations
 
-| Operation   | Stripe                                                                           |
-| ----------- | -------------------------------------------------------------------------------- |
-| `subscribe` | `POST /v1/subscriptions`                                                         |
-| `checkout`  | `POST /v1/checkout/sessions` with `mode=subscription`                            |
-| `get`       | `GET /v1/subscriptions/:id`                                                      |
-| `list`      | `GET /v1/subscriptions?customer=...&status=all`, up to 10 pages of 100           |
-| `change`    | `GET`, then `POST /v1/subscriptions/:id` with the items that differ              |
-| `cancel`    | `DELETE /v1/subscriptions/:id`, or `cancel_at_period_end=true`                   |
-| `pause`     | `POST /v1/subscriptions/:id/pause` with `type=subscription`                      |
-| `resume`    | `GET`, then `POST /v1/subscriptions/:id/resume`, or `cancel_at_period_end=false` |
-| `invoices`  | `GET /v1/invoices?subscription=...`                                              |
-| `portal`    | `POST /v1/billing_portal/sessions`                                               |
-| `verify`    | `Stripe-Signature`, without a call                                               |
+| Operation     | Stripe                                                                           |
+| ------------- | -------------------------------------------------------------------------------- |
+| `subscribe`   | `POST /v1/subscriptions`                                                         |
+| `checkout`    | `POST /v1/checkout/sessions` with `mode=subscription`                            |
+| `get`         | `GET /v1/subscriptions/:id`                                                      |
+| `list`        | `GET /v1/subscriptions?customer=...&status=all`, up to 10 pages of 100           |
+| `change`      | `GET`, then `POST /v1/subscriptions/:id` with the items that differ              |
+| `cancel`      | `DELETE /v1/subscriptions/:id`, or `cancel_at_period_end=true`                   |
+| `pause`       | `POST /v1/subscriptions/:id/pause` with `type=subscription`                      |
+| `resume`      | `GET`, then `POST /v1/subscriptions/:id/resume`, or `cancel_at_period_end=false` |
+| `invoices`    | `GET /v1/invoices?subscription=...`                                              |
+| `portal`      | `POST /v1/billing_portal/sessions`                                               |
+| `recordUsage` | `POST /v1/billing/meter_events`                                                  |
+| `verify`      | `Stripe-Signature`, without a call                                               |
 
 Missing: `inline-plans` (make the price in Stripe) and `pause-at-period-end`.
 
@@ -104,8 +105,15 @@ Missing: `inline-plans` (make the price in Stripe) and `pause-at-period-end`.
   a confirmation or the card is declined, the subscription is `incomplete` with the `paymentUrl` of
   its invoice; it ends after 23 hours without a payment.
 - **Coupon**: `promo_...` is a promotion code, anything else a coupon's id.
-- **Quantity**: `subscribe` sends none when none is given, so a price billed by its usage works; a
-  checkout sends 1, so such a price cannot be bought through `checkout` yet.
+- **Quantity**: `subscribe` sends none when none is given, a checkout
+  sends 1; an item with `isMetered: true` gets none in either.
+- **Usage**: `meter` is the event name of a Stripe meter that keeps its default payload keys
+  (`stripe_customer_id`, `value`). The key is also the `identifier` of the event, which Stripe counts
+  once within at least 24 hours: do not send a sum again later than that. `usedAt` may be up to 35
+  days old and 5 minutes ahead. Stripe checks the event **after** it answered: a wrong customer, meter
+  or value comes as `v1.billing.meter.error_report_triggered` or `v1.billing.meter.no_meter_found` to
+  an event destination for thin events, which `verify` does not read. 1000 events a second per
+  account, one at a time per customer and meter (`BillingQuotaError` past it).
 - **Change** reads the subscription and sends only what differs; when nothing does, nothing is
   sent. `proration`: `now` is `always_invoice`, `next-invoice` `create_prorations`, `none` `none`.
 - **Pause** needs a subscription in Stripe's flexible billing mode, and is refused during a trial or
@@ -113,7 +121,7 @@ Missing: `inline-plans` (make the price in Stripe) and `pause-at-period-end`.
 - **Resume** of a paused subscription collects the payment first; it stays `paused` when that
   fails. One with a cancel date of its own (`cancel_at`, set elsewhere) is refused with the reason
   `cancel-at`, one that is over with its status.
-- **Idempotency**: `Idempotency-Key` on `subscribe`, `checkout`, `change` and `resume`; Stripe keeps
+- **Idempotency**: `Idempotency-Key` on `subscribe`, `checkout`, `change`, `resume` and `recordUsage`; Stripe keeps
   a key for at least 24 hours.
 - No retries.
 

@@ -34,6 +34,7 @@ import type {
   WireResume,
   WireStop,
   WireSubscribe,
+  WireUsage,
 } from '../request.ts';
 import { BillingSetup } from '../setup.ts';
 
@@ -88,6 +89,7 @@ export class BillingMemory extends BillingBase<Map<string, BillingMemoryRecord>>
   private readonly _checkouts = new Map<string, WireBillingCheckout>();
   /** What was done for each operation and idempotency key. */
   private readonly _keys = new Map<string, KeyedAnswer>();
+  private readonly _usages: WireUsage[] = [];
   private readonly _secret = randomBytes(16).toString('hex');
   private _count = 0;
   private _next: Error | undefined;
@@ -114,6 +116,11 @@ export class BillingMemory extends BillingBase<Map<string, BillingMemoryRecord>>
   /** The subscriptions made so far, oldest first. */
   get records(): readonly BillingMemoryRecord[] {
     return [...this._records.values()];
+  }
+
+  /** The usage recorded so far, oldest first. */
+  get usages(): readonly WireUsage[] {
+    return this._usages;
   }
 
   /**
@@ -344,6 +351,16 @@ export class BillingMemory extends BillingBase<Map<string, BillingMemoryRecord>>
     return this._failing(() => ({ url: `https://billing.example/portal/${wire.customerId}` }));
   }
 
+  /** Keeps the usage in `usages`; the same key once. */
+  protected override sendUsage(
+    _native: Map<string, BillingMemoryRecord>,
+    wire: WireUsage,
+  ): Promise<void> {
+    return this._once('record-usage', wire, () => {
+      this._usages.push(wire);
+    });
+  }
+
   protected override verifyNotification(
     _native: Map<string, BillingMemoryRecord>,
     wire: WireBillingNotification,
@@ -400,7 +417,7 @@ export class BillingMemory extends BillingBase<Map<string, BillingMemoryRecord>>
             unitAmount: { value: plan.amount.value, currency: plan.amount.currency },
             interval: plan.interval,
           }),
-      quantity: item.quantity ?? kept?.quantity ?? 1,
+      ...(item.isMetered === true ? {} : { quantity: item.quantity ?? kept?.quantity ?? 1 }),
     };
   }
 

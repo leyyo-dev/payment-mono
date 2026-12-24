@@ -12,6 +12,7 @@ export type BillingOperation =
   | 'resume'
   | 'invoices'
   | 'portal'
+  | 'record-usage'
   | 'verify';
 
 /**

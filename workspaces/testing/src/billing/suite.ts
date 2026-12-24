@@ -119,6 +119,7 @@ export function billingSuite(_file: number, create: BillingSuiteFactory): void {
       pause: () => billing.pause({ subscriptionId, at: 'now' }),
       invoices: () => billing.invoices({ subscriptionId }),
       portal: () => billing.portal({ customerId }),
+      'record-usage': () => billing.recordUsage({ customerId, meter: 'velo_api_calls', value: 25 }),
       verify: () => billing.verify(opened().notification()),
       'cancel-at-period-end': () => billing.cancel({ subscriptionId, at: 'period-end' }),
       'pause-now': () => billing.pause({ subscriptionId, at: 'now' }),
@@ -127,6 +128,7 @@ export function billingSuite(_file: number, create: BillingSuiteFactory): void {
       'inline-plans': () => ordered({ items: [{ plan }] }),
       'several-items': () => ordered({ items: [...items, ...items] }),
       quantities: () => ordered({ items: items.map((i) => ({ ...i, quantity: 2 })) }),
+      'metered-prices': () => ordered({ items: [{ priceId: 'price_usage', isMetered: true }] }),
       trial: () => ordered({ trialDays: 14 }),
       coupon: () => ordered({ coupon: 'WELCOME' }),
       proration: () =>
@@ -198,6 +200,9 @@ export function billingSuite(_file: number, create: BillingSuiteFactory): void {
       if (has('portal')) {
         const { url } = (await callsOf().portal()) as { url: string };
         assert.match(url, /^https?:\/\//);
+      }
+      if (has('record-usage')) {
+        assert.equal(await callsOf()['record-usage'](), undefined);
       }
     });
 

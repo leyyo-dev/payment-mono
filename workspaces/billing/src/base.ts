@@ -47,6 +47,7 @@ import type {
   BillingPortalRequest,
   BillingResumeRequest,
   BillingSubscribeRequest,
+  BillingUsageRequest,
   WireBillingCheckout,
   WireBillingItem,
   WireBillingNotification,
@@ -57,6 +58,7 @@ import type {
   WireResume,
   WireStop,
   WireSubscribe,
+  WireUsage,
 } from './request.ts';
 import { billingWireBuilder } from './wire-builder.ts';
 
@@ -114,10 +116,17 @@ const CHANGING: readonly BillingOperation[] = [
   'cancel',
   'pause',
   'resume',
+  'record-usage',
 ];
 
 /** The operations that carry an idempotency key. */
-const KEYED: readonly BillingOperation[] = ['subscribe', 'checkout', 'change', 'resume'];
+const KEYED: readonly BillingOperation[] = [
+  'subscribe',
+  'checkout',
+  'change',
+  'resume',
+  'record-usage',
+];
 
 /**
  * The network codes of a connection that broke once it was made: reset, aborted or closed by the
@@ -576,6 +585,23 @@ export abstract class BillingBase<
   }
 
   /**
+   * Tells the provider what a customer used, for a price billed by it (`isMetered`): `value` is
+   * added to the `meter` of the customer. Give an `idempotencyKey` of your own (the id of the job or
+   * the call that was used), so telling it again counts once. The provider may check it later than
+   * it answers (Stripe): a wrong customer or meter then comes as its own notification, not as an
+   * error here.
+   * @throws {BillingInvalidError}, {BillingUnsupportedError} before anything is sent;
+   * {BillingOutcomeUnknownError} when it may or may not have been counted; the other error classes.
+   */
+  recordUsage(request: BillingUsageRequest): Promise<void> {
+    return this._billingKeyed('record-usage', request.idempotencyKey, (signal, native, keep) => {
+      const wire = billingWireBuilder.usage(request, this._billingWire);
+      keep(wire.idempotencyKey);
+      return this.sendUsage?.(native, wire, signal) ?? this._billingMissing('record-usage');
+    });
+  }
+
+  /**
    * Verifies a notification (a webhook) of the provider and maps it into billing events: the
    * signature over the raw body (an HMAC compared in constant time), or the provider's own
    * confirmation. Its headers and raw body go in as they came; nothing of it is trusted before
@@ -992,6 +1018,9 @@ export abstract class BillingBase<
   /** `portal` of a driver with the feature. */
   protected createPortal?(native: N, wire: WirePortal, signal: AbortSignal): Promise<BillingPortal>;
 
+  /** `recordUsage` of a driver with the feature `record-usage`. */
+  protected sendUsage?(native: N, wire: WireUsage, signal: AbortSignal): Promise<void>;
+
   /** `verify`: checks the notification and maps it; `unverified(...)` when it cannot be trusted. */
   protected verifyNotification?(
     native: N,
@@ -1049,6 +1078,9 @@ export abstract class BillingBase<
       this._billingAssertFeature(item.plan === undefined ? 'price-ids' : 'inline-plans', op);
       if ((item.quantity ?? 1) !== 1) {
         this._billingAssertFeature('quantities', op);
+      }
+      if (item.isMetered === true) {
+        this._billingAssertFeature('metered-prices', op);
       }
     }
   }

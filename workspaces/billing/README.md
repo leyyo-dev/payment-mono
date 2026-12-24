@@ -83,6 +83,7 @@ registers a health check `billing-<name>` per connection.
 | `resume(request)`      | starts a paused one again, or takes back a scheduled cancel; one that runs is answered as it is |
 | `invoices(request)`    | its newest invoices (`limit` 1 to 100, 20 when missing)                                         |
 | `portal(request)`      | a link to the provider's page where the customer manages cards, invoices and subscriptions      |
+| `recordUsage(request)` | tells the provider what a customer used, for a price billed by it                               |
 | `verify(notification)` | verifies a webhook of the provider (raw body and headers) and maps its events                   |
 
 What the providers lack is in `features`; ask with `billing.supports('pause')`. An operation or a
@@ -101,6 +102,7 @@ part of a request without its feature is `BillingUnsupportedError` before any ca
 | `price-ids`                                                     |   ✓    |   ✓    |   ·    |
 | `inline-plans`                                                  |   ·    |   ·    |   ✓    |
 | `several-items`, `quantities`                                   |   ✓    |   ✓    |   ·    |
+| `record-usage`, `metered-prices`                                |   ✓    |   ·    |   ·    |
 | `trial` (`trialDays`)                                           |   ✓    |   ·    |   ✓    |
 | `coupon`                                                        |   ✓    |   ✓    |   ·    |
 | `proration`                                                     |   ✓    |   ✓    |   ·    |
@@ -122,6 +124,23 @@ A `plan` is `{ name, amount: { value, currency }, interval: { unit, count } }`, 
 `week`, `month`, `year`. In `change`, a price that stays keeps its quantity when none is given; an
 item left out is removed. `proration` says how the rest of the period is billed: `now`,
 `next-invoice` (the default where the provider prorates) or `none`.
+
+**Prices billed by usage.** Name such a price with `isMetered: true` and no `quantity`, then tell the
+provider what was used:
+
+```ts
+await billing.recordUsage({
+  customerId: 'cus_...',
+  meter: 'api_calls', // the provider's name of what is counted
+  value: 1200, // above 0, at most 6 decimals
+  idempotencyKey: `usage:${accountId}:${hour}`, // telling it again counts once
+});
+```
+
+Add the calls up in the application (per hour, per day) and send the sum: one request per use meets
+the provider's rate limit, and a lost one is money. Give a key of your own, as a generated one
+changes with every call. A provider may check the usage only after it answered; watch its
+notification for refused usage (payment-t535, payment-t536).
 
 ## Statuses
 
@@ -156,7 +175,8 @@ for (const event of await billing.verify({ headers, body: rawBody })) {
 }
 ```
 
-- Hand over the raw body, before any parser touched it.
+- On `@leyyo/server`, `@BillingWebhook` of `@leyyo/payment-http/billing` does it for a route.
+  Elsewhere hand over the raw body, before any parser touched it.
 - Providers deliver an event more than once and in any order: read the subscription with `get`
   rather than trust the order, and drop an `id` you have seen.
 - Answer an error of `verify` other than `BillingSignatureError` with a 5xx, so the provider sends
@@ -165,8 +185,8 @@ for (const event of await billing.verify({ headers, body: rawBody })) {
 ## Billing once
 
 A call that changes something is never retried by the driver (payment-t519). `idempotentOperations` of a
-connection lists the operations whose provider takes a key: `subscribe`, `checkout`, `change` and
-`resume` for Stripe, `subscribe` for Mollie, none for Paddle. The error of such a call carries the
+connection lists the operations whose provider takes a key: `subscribe`, `checkout`, `change`,
+`resume` and `record-usage` for Stripe, `subscribe` for Mollie, none for Paddle. The error of such a call carries the
 `idempotencyKey` it used (also a generated one); repeat the call with that key.
 
 - `BillingOutcomeUnknownError`: the provider failed on its side, or the connection broke after the
@@ -220,5 +240,5 @@ const [event] = await billing.verify(billing.notificationOf(made.id, 'payment-fa
 ```
 
 `bill(id, amount, isPaid)` adds an invoice, `failNext(error)` fails the next operation, `records`
-lists what is there. No time passes in it: nothing is renewed. A driver runs `billingSuite` of
+and `usages` list what is there. No time passes in it: nothing is renewed. A driver runs `billingSuite` of
 `@leyyo/payment-testing/billing`.

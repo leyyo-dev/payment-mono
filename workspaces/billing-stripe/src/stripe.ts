@@ -38,6 +38,7 @@ import {
   type WireResume,
   type WireStop,
   type WireSubscribe,
+  type WireUsage,
 } from '@leyyo/billing';
 import { stripeWire, type StripeFields } from '@leyyo/payment-stripe';
 import {
@@ -226,12 +227,14 @@ export class BillingStripe extends BillingBase<HttpClient, BillingStripeOptions>
     'pause',
     'invoices',
     'portal',
+    'record-usage',
     'verify',
     'cancel-at-period-end',
     'pause-now',
     'price-ids',
     'several-items',
     'quantities',
+    'metered-prices',
     'trial',
     'coupon',
     'proration',
@@ -322,7 +325,8 @@ export class BillingStripe extends BillingBase<HttpClient, BillingStripeOptions>
   }
 
   /**
-   * `POST /v1/checkout/sessions` in the subscription mode. A quantity that is missing is 1.
+   * `POST /v1/checkout/sessions` in the subscription mode. A quantity that is missing is 1; a price
+   * billed by its usage gets none, as Stripe asks for.
    * @throws {BillingInvalidError} `return-url` without one: Stripe needs a page to come back to.
    */
   protected override async createCheckout(
@@ -343,7 +347,10 @@ export class BillingStripe extends BillingBase<HttpClient, BillingStripeOptions>
         success_url: wire.returnUrl,
         cancel_url: wire.cancelUrl,
         client_reference_id: wire.reference,
-        line_items: wire.items.map((i) => ({ price: i.priceId, quantity: i.quantity ?? 1 })),
+        line_items: wire.items.map((i) => ({
+          price: i.priceId,
+          quantity: i.isMetered === true ? undefined : (i.quantity ?? 1),
+        })),
         discounts: this._discountsOf(wire.coupon),
         metadata,
         subscription_data: { trial_period_days: wire.trialDays, metadata },
@@ -521,6 +528,30 @@ export class BillingStripe extends BillingBase<HttpClient, BillingStripeOptions>
       retry: false,
     });
     return (body.data ?? []).map((i) => this._invoiceOf(i, 'invoices'));
+  }
+
+  /**
+   * `POST /v1/billing/meter_events`, the key as the `identifier` of the event too: Stripe counts
+   * one identifier once within at least 24 hours. The meter keeps the customer and the value under
+   * its default names (`stripe_customer_id`, `value`).
+   */
+  protected override async sendUsage(
+    native: HttpClient,
+    wire: WireUsage,
+    signal: AbortSignal,
+  ): Promise<void> {
+    await this._post<unknown>(
+      native,
+      'v1/billing/meter_events',
+      {
+        event_name: wire.meter,
+        payload: { stripe_customer_id: wire.customerId, value: wire.value },
+        identifier: wire.idempotencyKey,
+        timestamp: wire.usedAt === undefined ? undefined : Math.floor(wire.usedAt.getTime() / 1000),
+      },
+      signal,
+      wire.idempotencyKey,
+    );
   }
 
   /** `POST /v1/billing_portal/sessions`. */
