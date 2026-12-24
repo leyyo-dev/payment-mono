@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.11 (2026-12-24)
+
+ranges raised
+
 ## 0.1.10 (2026-12-24)
 
 marketplaces: a payment, a capture and a refund split among sellers, releaseSplit (payment-t494 to payment-t505)
