@@ -132,7 +132,10 @@ export interface PaymentSavedMethod {
  * fields the notification carries are set; read the payment with `get` for the rest.
  */
 export interface PaymentEvent {
-  /** The provider's id of the event, to drop one that comes twice. */
+  /**
+   * The provider's id of the event, to drop one that comes twice. When one notification gives
+   * several events, each has its own.
+   */
   readonly id?: string | undefined;
   /** The provider's own type of the event (`payment_intent.succeeded`, `AUTHORISATION`). */
   readonly type: string;

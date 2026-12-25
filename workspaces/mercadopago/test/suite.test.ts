@@ -38,6 +38,7 @@ paymentSuite(1, async () => {
       return true;
     },
     calls: () => api.requests().length,
+    sent: () => api.requests().map((r) => JSON.stringify([r.path, r.headers, r.body])),
     notification: () => notificationOf('1001'),
     // Only `data.id` is signed (with the request id and the time), so the tampered one names
     // another payment.

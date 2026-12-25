@@ -12,6 +12,7 @@ import {
   PaymentRejectedError,
   PaymentSignatureError,
   PaymentUnavailableError,
+  PaymentOutcomeUnknownError,
   payments,
   type PaymentErrorClass,
 } from '@leyyo/payment';
@@ -44,6 +45,9 @@ async function connected(
 }
 
 const ORDER = { amount: { value: 1050, currency: 'BRL' }, reference: 'R-1001' };
+
+/** Mercado Pago's answer for the chargeback of the tests. */
+const CHARGEBACK = { status: 200, body: { id: '217000061307271123', payments: [81034165129] } };
 
 describe('requests', () => {
   test('[payment-t161] a preference: Bearer, the idempotency key, items as decimal numbers', async () => {
@@ -279,7 +283,7 @@ describe('saved customers and methods', () => {
     api.next.push({ status: 201, body: {} });
     await assert.rejects(
       payment.saveCustomer({ customer: { email: 'rider@velo.example' } }),
-      PaymentProviderError,
+      PaymentOutcomeUnknownError,
     );
     const first = await payment.saveMethod({ customerId: saved.id, paymentMethod: 'velotoken1' });
     const second = await payment.saveMethod({ customerId: saved.id, paymentMethod: 'velotoken2' });
@@ -342,7 +346,7 @@ describe('saved customers and methods', () => {
     api.next.push({ status: 201, body: {} });
     await assert.rejects(
       payment.saveMethod({ customerId: '77-velo', paymentMethod: 'velotoken' }),
-      PaymentProviderError,
+      PaymentOutcomeUnknownError,
     );
     const listed = await payment.listMethods('77-velo');
     assert.equal(api.requests().at(-1)?.path, '/v1/customers/77-velo/cards');
@@ -453,13 +457,13 @@ describe('notifications', () => {
     assert.equal(unread?.paymentId, undefined);
   });
 
-  test('[payment-t482] a notification of a chargeback names the dispute by its exact id and its payment, never a status; nothing is read', async () => {
+  test('[payment-t482] a notification of a chargeback names the dispute by its exact id and its payment, never a status', async () => {
     const payment = await connected();
     // The body of Mercado Pago's own example, with the id as a number of 18 digits.
     const id = '217000061307271123';
     const body = `{"actions":["changed_case_status"],"api_version":"v1","application_id":9007201037432480,"data":{"checkout":"PRO","date_updated":"0001-01-01T00:00:00Z","id":${id},"payment_id":81034165129,"product_id":"BC32A57TRPP001U8NHHG","site_id":"MLA","transaction_intent_id":""},"date_created":"2024-07-02T22:03:24-04:00","id":114544942708,"live_mode":true,"type":"topic_chargebacks_wh","user_id":425424311,"version":1720427447}`;
     const signed = notificationOf(id);
-    const before = api.requests().length;
+    api.next.push(CHARGEBACK);
     const events = await payment.verify({
       headers: signed.headers,
       body,
@@ -474,8 +478,9 @@ describe('notifications', () => {
         paymentId: '81034165129',
       },
     ]);
-    assert.equal(api.requests().length, before);
+    assert.equal(api.requests().at(-1)?.path, `/v1/chargebacks/${id}`);
     // Without a query the id still comes whole from the body.
+    api.next.push(CHARGEBACK);
     const [alone] = await payment.verify({ headers: signed.headers, body });
     assert.equal(alone?.disputeId, id);
     // A body that names another chargeback than the signed one is refused.
@@ -486,6 +491,36 @@ describe('notifications', () => {
         query: { 'data.id': id, type: 'topic_chargebacks_wh' },
       }),
       PaymentSignatureError,
+    );
+  });
+
+  test('[payment-t573] the payment of a chargeback is read from the API, never taken from the body, which is not signed', async () => {
+    const payment = await connected();
+    const id = '217000061307271123';
+    const signed = notificationOf(id);
+    const query = { 'data.id': id, type: 'topic_chargebacks_wh' };
+    // The headers of a real notification with the payment of somebody else in the body.
+    const body = `{"id":1,"type":"topic_chargebacks_wh","data":{"id":${id},"payment_id":999999}}`;
+    api.next.push(CHARGEBACK);
+    const [event] = await payment.verify({ headers: signed.headers, body, query });
+    testMatch.like(event, { disputeId: id, paymentId: '81034165129' });
+    // A cart has several payments: one event for each.
+    api.next.push({ status: 200, body: { id, payments: [1, 2] } });
+    const events = await payment.verify({ headers: signed.headers, body, query });
+    testMatch.same(
+      events.map((e) => e.paymentId),
+      ['1', '2'],
+    );
+    // Each with an id of its own, the same at a repeat: a receiver drops an id it saw.
+    testMatch.same(
+      events.map((e) => e.id),
+      ['1:1', '1:2'],
+    );
+    // An id that is no chargeback of the account makes no event.
+    api.next.push(errorOf(404, 'not_found'));
+    await assert.rejects(
+      payment.verify({ headers: signed.headers, body, query }),
+      PaymentNotFoundError,
     );
   });
 
@@ -558,5 +593,31 @@ describe('package', () => {
     assert.equal(PAYMENT_MERCADOPAGO_CONFIG, 'leyyo.payment.mercadopago.PaymentMercadopagoConfig');
     assert.equal(PAYMENT_MERCADOPAGO_BASE_URL, 'https://api.mercadopago.com');
     assert.equal(typeof PaymentMercadopagoConfig, 'function');
+  });
+});
+
+describe('a change made, its read after it failed', () => {
+  test('[payment-t561] a refund made whose currency cannot be read is an unknown outcome', async () => {
+    const payment = await connected();
+    api.next.push(
+      { status: 201, body: { id: 1, payment_id: 77, amount: 10.5, status: 'approved' } },
+      errorOf(429, 'too_many_requests'),
+    );
+    const e = await testTool.rejectionOf(payment.refund({ paymentId: '77' }));
+    assert.ok(e instanceof PaymentOutcomeUnknownError, String(e));
+    assert.equal(e.params['reason'], 'not-read-back');
+  });
+});
+
+describe('a change that fails before it is sent', () => {
+  test('[payment-t586] a delete whose first read fails is told as that read, never as an unknown outcome', async () => {
+    const payment = await connected();
+    for (const change of [() => payment.deleteCustomer('1-cus')]) {
+      const before = api.requests().length;
+      api.next.push({ status: 503, body: {} });
+      const e = await testTool.rejectionOf(change());
+      assert.ok(e instanceof PaymentUnavailableError, String(e));
+      assert.equal(api.requests().length - before, 1);
+    }
   });
 });

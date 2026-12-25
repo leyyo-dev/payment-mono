@@ -18,6 +18,7 @@ import {
   payouts,
   type PayoutCreateRequest,
   type PayoutErrorClass,
+  PayoutHost,
 } from '@leyyo/payment-payout';
 import { PayoutMemory } from '@leyyo/payment-payout/testing';
 import { FakePayout, fakeLibraryError } from './fake.ts';
@@ -54,6 +55,27 @@ async function fake(callTimeoutMs?: number): Promise<FakePayout> {
 }
 
 describe('requests', () => {
+  test('[payment-t626] a first try in the future is refused, and always as expired where the provider has no keys', async () => {
+    const connection = await opened();
+    const create = (firstTriedAt: Date): Promise<unknown> =>
+      connection.create({ ...PAYOUT, idempotencyKey: 'k-1001', firstTriedAt });
+    const inMin = (minutes: number): Date => new Date(Date.now() + minutes * 60_000);
+    for (const lifetime of [3_600_000, undefined]) {
+      Object.assign(connection, { keyLifetimesMs: { create: lifetime } });
+      const wrong = await testTool.rejectionOf(create(inMin(2)));
+      assert.ok(wrong instanceof PayoutInvalidError, String(wrong));
+      assert.equal(wrong.params['field'], 'first-tried-at');
+    }
+    // Without keys at the provider every told repeat is refused, whatever its clock says.
+    Object.assign(connection, { keyLifetimesMs: { create: 0 } });
+    for (const minutes of [-1, 0, 0.5, 2, 60]) {
+      const e = await testTool.rejectionOf(create(inMin(minutes)));
+      assert.ok(e instanceof PayoutOutcomeUnknownError, String(e));
+      assert.equal(e.params['reason'], 'key-expired');
+    }
+    assert.equal(connection.records.length, 0);
+  });
+
   test('[payment-t454] create gives the driver the checked payout: the key, the decimal amount, only the fields of the recipient kind', async () => {
     const payout = await opened();
     const made = await payout.create({ ...PAYOUT, note: 'Rental share', idempotencyKey: 'w-1001' });
@@ -65,6 +87,7 @@ describe('requests', () => {
     });
     testMatch.same(payout.records[0]?.wire, {
       idempotencyKey: 'w-1001',
+      isKeyGiven: true,
       amount: { value: 1050, currency: 'EUR', exponent: 2, decimal: '10.50' },
       recipient: { kind: 'email', value: 'vendor@velo.example' },
       reference: 'W-1001',
@@ -323,5 +346,30 @@ describe('metrics', () => {
     );
     assert.ok(!/secret|4242|EUR/.test(text), text);
     await payout.close();
+  });
+});
+
+describe('an open that takes too long', () => {
+  test('[payment-t550] it fails at its deadline, so the next call opens again; the client that opens late is closed', async () => {
+    config.load({ sources: [testTool.source({ CONNECTIONS_OPEN_TIMEOUT_MS: '30' })] });
+    const connection = FakePayout.create().configure({ eager: false }).attach();
+    const host = new PayoutHost();
+    await host.connect();
+    const gate = Promise.withResolvers<undefined>();
+    connection.openGate = gate.promise;
+    await testTool.rejectionOf(connection.create(PAYOUT));
+    await testTool.settle(5);
+    connection.openGate = undefined;
+    await connection.create(PAYOUT);
+    const live = connection.native;
+    gate.resolve(undefined);
+    await testTool.settle(5);
+    assert.equal(connection.native, live);
+    testMatch.same(connection.clients, { opened: 2, closed: 1 });
+    // A signal aborted before opens nothing.
+    await connection.close();
+    await assert.rejects(connection.connect(AbortSignal.abort()));
+    assert.equal(connection.isConnected, false);
+    await host.close();
   });
 });

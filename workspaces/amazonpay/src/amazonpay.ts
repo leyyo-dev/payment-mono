@@ -282,12 +282,12 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
     const base = (baseUrl ?? `https://${regionHost}`).replace(/\/+$/, '');
     const host = new URL(base).host;
     const timeoutMs = callTimeoutMs ?? PAYMENT_CALL_TIMEOUT_MS;
-    // SNS is fetched without a signature, one client per origin (an SNS host, or `snsBaseUrl`).
-    const snsClients = new Map<string, HttpClient>();
-    const fetchText = async (url: URL): Promise<string> => {
-      let client = snsClients.get(url.origin);
-      if (client === undefined) {
-        client = new HttpClient({
+    // SNS is fetched without a signature. Only the last client is kept: the host comes from a
+    // notification that is not verified yet, and a certificate is fetched once.
+    let snsClient: HttpClient | undefined;
+    const fetchText = async (url: URL): Promise<string | undefined> => {
+      if (snsClient?.baseUrl !== url.origin) {
+        snsClient = new HttpClient({
           ...this.insecureOption(),
           name: 'amazonpay-sns',
           baseUrl: url.origin,
@@ -295,18 +295,32 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
           shouldPropagate: false,
           ...(timeoutMs === 0 ? {} : { timeoutMs }),
         });
-        snsClients.set(url.origin, client);
       }
-      const { body } = await client.get(url.pathname, {
-        query: Object.fromEntries(url.searchParams),
-        retry: false,
-      });
-      return typeof body === 'string' ? body : Buffer.from(body as Uint8Array).toString('utf8');
+      try {
+        const { body } = await snsClient.get(url.pathname, {
+          query: Object.fromEntries(url.searchParams),
+          retry: false,
+        });
+        return typeof body === 'string' ? body : Buffer.from(body as Uint8Array).toString('utf8');
+      } catch (e) {
+        this._snsFailure(e);
+        return;
+      }
     };
     return Promise.resolve({
       prefix,
       privateKey: key,
-      sns: new AmazonpaySns(fetchText, snsBaseUrl),
+      sns: new AmazonpaySns(
+        fetchText,
+        snsBaseUrl,
+        () =>
+          new PaymentProviderError({
+            connection: this.name,
+            driver: this.tech,
+            op: 'verify',
+            reason: 'certificate-fetch',
+          }),
+      ),
       client: new HttpClient({
         ...this.insecureOption(),
         name: 'amazonpay',
@@ -414,16 +428,27 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
       return this._captureCharge(native, wire.paymentId, wire, key, signal, wire.paymentId);
     }
     const id = this._sessionIdOf(wire.paymentId, 'capture');
-    const session = await this._session(native, id, signal);
+    const session = await this.readFirst('capture', () => this._session(native, id, signal));
     if (session.chargeId !== undefined && session.chargeId !== null) {
-      return this._captureCharge(native, session.chargeId, wire, key, signal, id);
+      const { chargeId } = session;
+      const made = await this.readFirst('capture', () => this._charge(native, chargeId, signal));
+      if (this._isCaptured(made, wire)) {
+        // Asked again after its answer was lost: Amazon Pay would refuse a second capture.
+        return this.readFirst('capture', () =>
+          Promise.resolve(this._chargeOf(made, id, 'capture', session)),
+        );
+      }
+      return this._captureCharge(native, chargeId, wire, key, signal, id, made);
     }
     const chargeAmount =
       wire.amount === undefined
         ? session.paymentDetails?.chargeAmount
         : this._priceOf(wire.amount.decimal, wire.amount.currency);
     if (chargeAmount === undefined || chargeAmount === null) {
-      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'capture' });
+      throw this.notSent(
+        new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'capture' }),
+        'capture',
+      );
     }
     const completed = await this._call<AmazonSession>(
       native,
@@ -436,8 +461,10 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
     if (completed.chargeId === undefined || completed.chargeId === null) {
       return this._sessionOf(completed, id, 'capture');
     }
-    const charge = await this._charge(native, completed.chargeId, signal);
-    return this._chargeOf(charge, id, 'capture', completed);
+    const { chargeId } = completed;
+    return this.readBack('capture', async () =>
+      this._chargeOf(await this._charge(native, chargeId, signal), id, 'capture', completed),
+    );
   }
 
   /** Cancels the authorized charge of a payment (`DELETE charges/{id}/cancel`). */
@@ -469,20 +496,30 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
     const chargeId = await this._chargeIdOf(native, wire.paymentId, 'refund', signal);
     let refundAmount: AmazonPrice;
     if (wire.amount === undefined) {
-      const charge = await this._charge(native, chargeId, signal);
+      const charge = await this.readFirst('refund', () => this._charge(native, chargeId, signal));
       const captured = this._moneyOf(charge.captureAmount);
       const refunded = this._moneyOf(charge.refundedAmount);
       if (captured === undefined) {
-        throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
+        throw this.notSent(
+          new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' }),
+          'refund',
+        );
+      }
+      if (captured.value === 0) {
+        throw this.notCaptured();
       }
       const rest = captured.value - (refunded?.value ?? 0);
       if (rest <= 0) {
-        throw new PaymentRejectedError({
-          connection: this.name,
-          driver: this.tech,
-          op: 'refund',
-          reason: 'refunded',
-        });
+        // Amazon Pay lists no refunds of a charge, so the one of this key cannot be looked up.
+        throw this.nothingLeft(
+          wire,
+          new PaymentRejectedError({
+            connection: this.name,
+            driver: this.tech,
+            op: 'refund',
+            reason: 'refunded',
+          }),
+        );
       }
       refundAmount = {
         amount: paymentCurrencyTool.toDecimal(rest, captured.currency),
@@ -599,9 +636,8 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
       const key = this._keyFor(wire.idempotencyKey);
       await this._call<object>(native, 'POST', `${path}/contest`, signal, body, key);
     }
-    return this._disputeOf(
-      await this._readDispute(native, wire.disputeId, signal),
-      'answer-dispute',
+    return this.readBack('answer-dispute', async () =>
+      this._disputeOf(await this._readDispute(native, wire.disputeId, signal), 'answer-dispute'),
     );
   }
 
@@ -661,6 +697,29 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
       throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: path });
     }
     return answer;
+  }
+
+  /**
+   * A failed request to SNS: `undefined` when SNS does not have the file (a 4xx). It says nothing
+   * about Amazon Pay, so it never is `PaymentUnavailableError`, which takes an optional connection
+   * down: anyone can post a notification that names a certificate.
+   * @throws {PaymentProviderError} `certificate-fetch` when SNS could not be reached or failed: a
+   * 5xx, so SNS sends a genuine notification again.
+   */
+  private _snsFailure(e: unknown): undefined {
+    if (e instanceof DeveloperError) {
+      throw e;
+    }
+    const status = this.statusOf(e);
+    if (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+      return undefined;
+    }
+    throw PaymentProviderError.from(e, {
+      connection: this.name,
+      driver: this.tech,
+      op: 'verify',
+      reason: 'certificate-fetch',
+    });
   }
 
   /**
@@ -733,15 +792,21 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
     key: string,
     signal: AbortSignal,
     paymentId: string,
+    known?: AmazonCharge,
   ): Promise<Payment> {
     let captureAmount: AmazonPrice | null | undefined;
     if (wire.amount === undefined) {
-      captureAmount = (await this._charge(native, chargeId, signal)).chargeAmount;
+      const charge =
+        known ?? (await this.readFirst('capture', () => this._charge(native, chargeId, signal)));
+      captureAmount = charge.chargeAmount;
     } else {
       captureAmount = this._priceOf(wire.amount.decimal, wire.amount.currency);
     }
     if (captureAmount === undefined || captureAmount === null) {
-      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'capture' });
+      throw this.notSent(
+        new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'capture' }),
+        'capture',
+      );
     }
     const charge = await this._call<AmazonCharge>(
       native,
@@ -752,6 +817,15 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
       key,
     );
     return this._chargeOf(charge, paymentId, 'capture');
+  }
+
+  /** Whether a charge is captured already as asked: all of it, or of the same amount. */
+  private _isCaptured(charge: AmazonCharge, wire: WireCapture): boolean {
+    if (charge.statusDetails?.state !== 'Captured') {
+      return false;
+    }
+    const captured = this._moneyOf(charge.captureAmount);
+    return wire.amount === undefined || captured?.value === wire.amount.value;
   }
 
   /**
@@ -767,7 +841,8 @@ export class PaymentAmazonpay extends PaymentBase<PaymentAmazonpayNative, Paymen
     if (CHARGE_ID.test(id)) {
       return id;
     }
-    const session = await this._session(native, this._sessionIdOf(id, op), signal);
+    const sessionId = this._sessionIdOf(id, op);
+    const session = await this.readFirst(op, () => this._session(native, sessionId, signal));
     if (session.chargeId === undefined || session.chargeId === null) {
       throw new PaymentRejectedError({
         connection: this.name,

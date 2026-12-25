@@ -8,6 +8,7 @@ export {
   PaymentBase,
   type PaymentBaseLeyyo,
   type PaymentErrorClass,
+  type PaymentMade,
   type PaymentOptions,
   type PaymentSettings,
   type PaymentTransport,
@@ -89,6 +90,12 @@ export type { PaymentRefundStatus } from './payment-refund-status.ts';
 export { PaymentRefundStatusItems } from './payment-refund-status.ts';
 export type { PaymentStatus } from './payment-status.ts';
 export { PaymentStatusItems } from './payment-status.ts';
+export {
+  paymentKeyTool,
+  type PaymentKeyCall,
+  type PaymentKeyLookup,
+  type PaymentKeyTool,
+} from './payment-key.tool.ts';
 export { paymentCurrencyTool, type PaymentCurrencyTool } from './payment-currency.tool.ts';
 export { PaymentHost } from './host.ts';
 export type { PaymentHook } from './hooks.ts';

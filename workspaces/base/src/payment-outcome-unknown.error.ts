@@ -4,8 +4,8 @@ import { PAYMENT_INTERNAL_PARAMS } from './internal-params.ts';
 
 /**
  * A change was sent and its outcome is not known, 502: the connection broke after the request was
- * sent and before its answer came (a socket reset or closed, a broken pipe), or the provider
- * answered 500, 502 or 503 (it failed on its side, or a gateway in front of it did). The provider
+ * sent, the answer cannot be read, or the provider
+ * answered 5xx (it failed on its side, or a gateway in front of it did). The provider
  * may or may not have done the work, so never try again blindly with a new key: reconcile first.
  * Read the payment with `get`; where the driver takes idempotency keys for the operation
  * (`idempotentOperations`), repeating it with the key of its `idempotencyKey` param is safe, never

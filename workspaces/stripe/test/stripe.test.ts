@@ -1,5 +1,8 @@
 import { afterEach, describe, onTestFinished, test } from 'vitest';
 import { strict as assert } from 'node:assert';
+import { createHash } from 'node:crypto';
+import { createServer } from 'node:net';
+import type { AddressInfo } from 'node:net';
 import { provider } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import type { TestHttpReply, TestHttpRequest } from '@leyyo/test';
@@ -178,9 +181,13 @@ describe('requests', () => {
       amount: { value: 300, currency: 'EUR' },
       reason: 'damaged bike',
       reference: 'RF-1',
+      idempotencyKey: 'refund-7',
     });
     // A partial capture and a partial refund read the payment's currency first.
-    const [get, captureRead, capture, cancel, refundRead, refunded] = since(before);
+    const [get, captureRead, capture, cancel, refundRead, look, refunded] = since(before);
+    // With a key of the caller's own, whether the refund was made before.
+    assert.equal(look?.method, 'GET');
+    assert.equal(look.path, '/v1/refunds');
     assert.equal(get?.method, 'GET');
     assert.equal(captureRead?.method, 'GET');
     assert.equal(refundRead?.method, 'GET');
@@ -194,6 +201,10 @@ describe('requests', () => {
       amount: '300',
       'metadata[reason]': 'damaged bike',
       'metadata[reference]': 'RF-1',
+      'metadata[refund_key]': createHash('sha256')
+        .update('refund-7')
+        .digest('base64url')
+        .slice(0, 32),
     });
     testMatch.like(refund, { status: 'succeeded', amount: { value: 300, currency: 'EUR' } });
     // Every call that changes something has its own key.
@@ -389,6 +400,52 @@ describe('errors', () => {
       await testTool.rejectionCodeOf(wrong.connect()),
       'leyyo.payment.stripe.missing-key',
     );
+  });
+
+  test('[payment-t570] a charge the server took, whose answer cannot be read, has an unknown outcome, whatever broke', async () => {
+    const replies = {
+      'a broken status line': 'HTTP/1.1 abc\r\n\r\n',
+      'no HTTP': '\u0000\u0001\u0002 not http\r\n\r\n',
+      'a broken chunk':
+        'HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\ncontent-type: application/json\r\n\r\nzz\r\n{}\r\n',
+      'a body cut short':
+        'HTTP/1.1 200 OK\r\ncontent-length: 100\r\ncontent-type: application/json\r\n\r\n{"id"',
+      'the page of a proxy':
+        'HTTP/1.1 200 OK\r\ncontent-length: 13\r\ncontent-type: text/html\r\n\r\n<html></html>',
+      'an empty object':
+        'HTTP/1.1 200 OK\r\ncontent-length: 2\r\ncontent-type: application/json\r\n\r\n{}',
+      'half a JSON':
+        'HTTP/1.1 200 OK\r\ncontent-length: 5\r\ncontent-type: application/json\r\n\r\n{"id"',
+    };
+    const state = { reply: '', taken: 0 };
+    const server = createServer((socket) => {
+      socket.on('error', () => undefined);
+      socket.once('data', () => {
+        state.taken++;
+        socket.end(state.reply);
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    onTestFinished(() => {
+      server.close();
+    });
+    const { port } = server.address() as AddressInfo;
+    const payment = await connected({ baseUrl: `http://127.0.0.1:${String(port)}` });
+    for (const [name, reply] of Object.entries(replies)) {
+      state.reply = reply;
+      const before = state.taken;
+      const e = await testTool.rejectionOf(
+        payment.create({
+          amount: { value: 1050, currency: 'EUR' },
+          reference: 'R-1001',
+          paymentMethod: 'pm_card_visa',
+          idempotencyKey: 'k-9',
+        }),
+      );
+      assert.equal(state.taken, before + 1, name);
+      assert.ok(e instanceof PaymentOutcomeUnknownError, `${name}: ${String(e)}`);
+      assert.equal(e.params['idempotencyKey'], 'k-9');
+    }
   });
 
   test('[payment-t254] a declined card carries the decline code, else the code, as its reason', async () => {
@@ -777,7 +834,7 @@ describe('splits', () => {
 
   const [ONE, TWO] = SELLERS;
   const SHARES = [
-    { seller: ONE, amount: eur(600), reference: 'S-1' },
+    { seller: 'acct_1Velo', amount: eur(600), reference: 'S-1' },
     { seller: TWO, amount: eur(400), fee: eur(50) },
   ];
   /** The money of a payment of several sellers, answered by the fake until the test ends. */
@@ -827,7 +884,7 @@ describe('splits', () => {
     assert.equal(taken.params['field'], 'metadata');
 
     const money = kept();
-    const split = { paymentId: 'pi_split', seller: ONE };
+    const split = { paymentId: 'pi_split', seller: 'acct_1Velo' };
     testMatch.same(await changesOf(() => payment.releaseSplit(split)), [
       {
         path: '/v1/transfers',
@@ -894,13 +951,13 @@ describe('splits', () => {
   test('[payment-t540] several sellers: a refund takes back only what a seller got above the rest, and goes on after a failure; a captured part has its own shares', async () => {
     const payment = await connected();
     const money = kept();
-    await payment.releaseSplit({ paymentId: 'pi_split', seller: ONE });
+    await payment.releaseSplit({ paymentId: 'pi_split', seller: 'acct_1Velo' });
     const refund = (one: number, two: number, idempotencyKey: string): Promise<unknown> =>
       payment.refund({
         paymentId: 'pi_split',
         amount: eur(one + two),
         splits: [
-          { seller: ONE, amount: eur(one) },
+          { seller: 'acct_1Velo', amount: eur(one) },
           { seller: TWO, amount: eur(two) },
         ],
         idempotencyKey,
@@ -920,6 +977,20 @@ describe('splits', () => {
     testMatch.same(changes[1]?.form, { amount: '200' });
     // The same call again: no second refund, nothing more from the seller.
     testMatch.same(await changesOf(() => refund(200, 100, 'back-1')), []);
+    // Its key with other shares or another amount: nothing is sent.
+    for (const [one, two] of [
+      [100, 200],
+      [100, 100],
+    ] as const) {
+      testMatch.same(
+        await changesOf(async () => {
+          const e = await testTool.rejectionOf(refund(one, two, 'back-1'));
+          assert.ok(e instanceof PaymentOutcomeUnknownError, String(e));
+          assert.equal(e.params['reason'], 'unknown-key');
+        }),
+        [],
+      );
+    }
     // The other seller gets the rest.
     const [rest] = await changesOf(() =>
       payment.releaseSplit({ paymentId: 'pi_split', seller: TWO }),
@@ -946,7 +1017,7 @@ describe('splits', () => {
       payment.capture({
         paymentId: 'pi_split',
         amount: eur(500),
-        splits: [{ seller: ONE, amount: eur(450), fee: eur(50) }],
+        splits: [{ seller: 'acct_1Velo', amount: eur(450), fee: eur(50) }],
       }),
     );
     testMatch.same(capture?.form, {
@@ -964,5 +1035,87 @@ describe('splits', () => {
     );
     assert.ok(stranger instanceof PaymentInvalidError);
     assert.equal(stranger.params['field'], 'splits');
+  });
+});
+
+describe('a change that fails before it is sent', () => {
+  test('[payment-t582] a release, a hold or a shared refund whose first read fails is told as that read, never as an unknown outcome', async () => {
+    const payment = await connected();
+    for (const change of [
+      () => payment.releaseSplit({ paymentId: 'pi_split', seller: 'acct_1Velo' }),
+      () => payment.holdSplit({ paymentId: 'pi_split', seller: 'acct_1Velo' }),
+      () =>
+        payment.refund({
+          paymentId: 'pi_split',
+          amount: { value: 100, currency: 'EUR' },
+          splits: [{ seller: 'acct_1Velo', amount: { value: 100, currency: 'EUR' } }],
+        }),
+    ]) {
+      const before = api.requests().length;
+      api.next.push({ status: 503, body: {} });
+      const e = await testTool.rejectionOf(change());
+      assert.ok(e instanceof PaymentUnavailableError, String(e));
+      assert.equal(api.requests().length - before, 1);
+    }
+  });
+});
+
+describe('a refund asked again after Stripe forgot its key', () => {
+  const refundKey = createHash('sha256').update('refund-7').digest('base64url').slice(0, 32);
+  const own = { idempotencyKey: 'refund-7', amount: { value: 300, currency: 'EUR' } };
+  const list = (...data: object[]): { status: number; body: object } => ({
+    status: 200,
+    body: { data, has_more: false },
+  });
+  const made = {
+    id: 're_1',
+    status: 'succeeded',
+    amount: 300,
+    currency: 'eur',
+    payment_intent: 'pi_7',
+    metadata: { refund_key: refundKey },
+  };
+
+  test('[payment-t611] the refund of the key is answered, never made twice; a key known with another body is unknown', async () => {
+    const payment = await connected();
+    const intent = intentOf('pi_7', 'succeeded');
+    const posts = (from: number): TestHttpRequest[] =>
+      since(from).filter((r) => r.method === 'POST');
+    const before = api.requests().length;
+    api.next.push(intent, list(made));
+    testMatch.like(await payment.refund({ paymentId: 'pi_7', ...own }), { id: 're_1' });
+    assert.equal(posts(before).length, 0);
+    api.next.push(intent, list({ ...made, status: 'failed' }));
+    await payment.refund({ paymentId: 'pi_7', ...own });
+    const [sent] = posts(before);
+    assert.ok(sent !== undefined);
+    assert.equal(formOf(sent)['metadata[refund_key]'], refundKey);
+    api.next.push(
+      intent,
+      list(),
+      { status: 400, body: { error: { type: 'idempotency_error' } } },
+      list(),
+    );
+    const e = await testTool.rejectionOf(payment.refund({ paymentId: 'pi_7', ...own }));
+    assert.ok(e instanceof PaymentOutcomeUnknownError, String(e));
+    assert.equal(e.params['reason'], 'unknown-key');
+  });
+
+  test('[payment-t630] a refund of the key with another amount, or a list too long to read, sends nothing', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const unknown = async (call: Promise<unknown>): Promise<void> => {
+      const e = await testTool.rejectionOf(call);
+      assert.ok(e instanceof PaymentOutcomeUnknownError, String(e));
+      assert.equal(e.params['reason'], 'unknown-key');
+    };
+    const refund = (): Promise<unknown> => payment.refund({ paymentId: 'pi_7', ...own });
+    api.next.push(intentOf('pi_7', 'succeeded'), list({ ...made, amount: 200 }));
+    await unknown(refund());
+    const page = { status: 200, body: { data: [{ ...made, metadata: {} }], has_more: true } };
+    api.next.push(intentOf('pi_7', 'succeeded'), ...Array.from({ length: 10 }, () => page));
+    await unknown(refund());
+    assert.equal(api.next.length, 0);
+    assert.ok(since(before).every((r) => r.method === 'GET'));
   });
 });

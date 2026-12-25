@@ -71,6 +71,9 @@ export function answerOf(request: TestHttpRequest): TestHttpReply {
       }),
     };
   }
+  if (path === '/v1/payouts') {
+    return { status: 200, body: { entity: 'collection', count: 0, items: [] } };
+  }
   if (path === `/v1/payouts/${PAYOUT_ID}`) {
     return {
       status: 200,

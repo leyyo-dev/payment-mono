@@ -40,6 +40,7 @@ paymentSuite(1, async () => {
       return true;
     },
     calls: () => api.requests().length,
+    sent: () => api.requests().map((r) => JSON.stringify([r.path, r.headers, r.body])),
     notification: () => notificationOf(CAPTURED),
     disputeId: 'disp_1',
     // A contest needs an uploaded document, so only `accept` is given.

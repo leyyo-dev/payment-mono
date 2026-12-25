@@ -47,6 +47,12 @@ export interface BillingIdempotent {
    * characters of letters, digits, `.`, `_`, `:` and `-`.
    */
   readonly idempotencyKey?: string | undefined;
+  /**
+   * When the call was first tried with this key, for a repeat: a provider keeps a key for a time
+   * only (`keyLifetimesMs`) and does the work again after it. A repeat later than that is not sent
+   * and fails as an unknown outcome (`reason: 'key-expired'`). Needs `idempotencyKey`.
+   */
+  readonly firstTriedAt?: Date | undefined;
 }
 
 /** What `subscribe` and `checkout` share. */
@@ -171,6 +177,8 @@ export interface WireBillingOrder {
 
 /** A subscription as drivers get it, checked. */
 export interface WireSubscribe extends WireBillingOrder {
+  /** Whether the caller gave the key, so the call may repeat one whose answer was lost. */
+  readonly isKeyGiven?: boolean | undefined;
   readonly customerId: string;
   readonly paymentMethod?: string | undefined;
 }

@@ -87,6 +87,12 @@ export interface PaymentSuiteTarget {
    */
   readonly calls?: () => number;
   /**
+   * The requests the server got so far, each as one text (path, headers and body): the suite looks
+   * for the idempotency key in them. Leave it out when the server cannot tell; a driver whose
+   * provider takes no key (`idempotentOperations`) needs none.
+   */
+  readonly sent?: () => readonly string[];
+  /**
    * The fields of the suite's full request the driver refuses with `PaymentInvalidError` before
    * the call, as its provider cannot take them: the full request leaves them out, and the suite
    * checks that each one is refused with its `field`. None when missing.
@@ -649,6 +655,66 @@ export function paymentSuite(_file: number, create: PaymentSuiteFactory): void {
         assert.ok(e instanceof cls || isUnknown, `${failure}: ${String(e)}`);
       }
       assert.equal(payment.isConnected, true);
+    });
+
+    test(`[payment-t568] a change the provider may have made fails with an unknown outcome, never as failed or unavailable`, async (context) => {
+      const { payment, failNext, paymentMethod } = opened();
+      if (failNext === undefined) {
+        context.skip();
+        return;
+      }
+      const cases = [
+        ['provider', PaymentOutcomeUnknownError],
+        ['unavailable', PaymentOutcomeUnknownError],
+        ['timeout', PaymentTimeoutError],
+      ] as const;
+      for (const [failure, cls] of cases) {
+        if (failNext(failure) === false) {
+          continue;
+        }
+        const running = has('checkout')
+          ? payment.checkout(request())
+          : payment.create({
+              ...request({}, 'create'),
+              ...(paymentMethod === undefined ? {} : { paymentMethod }),
+            });
+        const e = await testTool.rejectionOf(running);
+        assert.ok(e instanceof cls, `${failure}: ${String(e)}`);
+      }
+    });
+  });
+
+  describe(`idempotency`, () => {
+    test(`[payment-t569] a call again with the same key sends the same key, and another call another one`, async (context) => {
+      const { payment, sent, paymentMethod } = opened();
+      const ops = (['create', 'checkout'] as const).filter(
+        (op) => has(op) && payment.idempotentOperations.includes(op),
+      );
+      if (sent === undefined || ops.length === 0) {
+        context.skip();
+        return;
+      }
+      for (const op of ops) {
+        // Letters and digits only, at most 32: a key every provider takes as it is.
+        const key = `suite${op}${String(Date.now())}`;
+        const order = {
+          ...request({}, op),
+          ...(op === 'create' && paymentMethod !== undefined ? { paymentMethod } : {}),
+        };
+        /** How many requests of one call carry the key. */
+        const run = async (idempotencyKey?: string): Promise<number> => {
+          const before = sent().length;
+          const given = { ...order, ...(idempotencyKey === undefined ? {} : { idempotencyKey }) };
+          await (op === 'checkout' ? payment.checkout(given) : payment.create(given));
+          return sent()
+            .slice(before)
+            .filter((r) => r.includes(key)).length;
+        };
+        const first = await run(key);
+        assert.ok(first >= 1, `${op}: the key never reached the server`);
+        assert.equal(await run(key), first, `${op}: the second call has another key`);
+        assert.equal(await run(), 0, `${op}: a call without a key took the one of another call`);
+      }
     });
   });
 

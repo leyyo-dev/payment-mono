@@ -7,6 +7,7 @@ import {
   PaymentConflictError,
   PaymentInvalidError,
   PaymentNotFoundError,
+  PaymentOutcomeUnknownError,
   PaymentProviderError,
   PaymentQuotaError,
   PaymentRejectedError,
@@ -349,7 +350,7 @@ describe('errors', () => {
       status: 201,
       body: { data: { id: 'txn_1', status: 'ready', checkout: null } },
     });
-    await assert.rejects(payment.checkout(ORDER), PaymentProviderError);
+    await assert.rejects(payment.checkout(ORDER), PaymentOutcomeUnknownError);
   });
 
   test('[payment-t191] a server nothing listens on, an empty key', async () => {
@@ -389,5 +390,20 @@ describe('package', () => {
       const [event] = await wide.verify(old);
       assert.ok(event !== undefined);
     });
+  });
+});
+
+describe('a change that fails before it is sent', () => {
+  test('[payment-t585] a part refund whose first read fails is told as that read, never as an unknown outcome', async () => {
+    const payment = await connected();
+    for (const change of [
+      () => payment.refund({ paymentId: 'txn_7', amount: { value: 5000, currency: 'EUR' } }),
+    ]) {
+      const before = api.requests().length;
+      api.next.push({ status: 503, body: {} });
+      const e = await testTool.rejectionOf(change());
+      assert.ok(e instanceof PaymentUnavailableError, String(e));
+      assert.equal(api.requests().length - before, 1);
+    }
   });
 });

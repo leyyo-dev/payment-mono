@@ -36,6 +36,7 @@ paymentSuite(1, async () => {
       return true;
     },
     calls: () => api.requests().length,
+    // No `sent`: `create` is a PATCH of a session, which Amazon Pay takes without a key.
     notification: () => ipnOf('CHARGE', CHARGE),
     // A dispute the fake waits for an answer to; a text is enough to contest it.
     disputeId: DISPUTE,

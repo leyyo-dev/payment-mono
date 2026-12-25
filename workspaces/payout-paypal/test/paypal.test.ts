@@ -2,8 +2,11 @@ import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { provider } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
+import { HttpClientNetworkError } from '@leyyo/http';
+import type { TestHttpReply } from '@leyyo/test';
 import {
   PayoutAuthenticationError,
+  PayoutConflictError,
   PayoutInvalidError,
   PayoutNotFoundError,
   PayoutOutcomeUnknownError,
@@ -112,6 +115,86 @@ describe('requests', () => {
       amount: { currency: 'HUF', value: '1500' },
     });
     testMatch.like(items[1], { recipient_type: 'PAYPAL_ID', receiver: 'G83JXTJ5EHCQ2' });
+  });
+
+  test('[payment-t545] create repeated with its key answers the first batch: the money goes out once', async () => {
+    const payout = await connected();
+    // Takes the token, so the answers below are those of the payouts.
+    await payout.get(BATCH_ID);
+    /** The batches the fake paid, by their key. */
+    const paid = new Map<string, string>();
+    const duplicate = (place: 'links' | 'details'): TestHttpReply => {
+      const link = [{ href: `${api.url()}/v1/payments/payouts/${BATCH_ID}`, rel: 'self' }];
+      const issue = 'Batch with given sender_batch_id already exists';
+      return {
+        status: 400,
+        body: {
+          name: 'USER_BUSINESS_ERROR',
+          message: 'User business error.',
+          debug_id: 'x',
+          information_link:
+            'https://developer.paypal.com/docs/api/payments.payouts-batch/v1/#errors',
+          details: [{ field: 'SENDER_BATCH_ID', issue, ...(place === 'details' ? { link } : {}) }],
+          ...(place === 'links' ? { links: link } : {}),
+        },
+      };
+    };
+    for (const place of ['links', 'details'] as const) {
+      // The first call pays, its answer is lost on the way.
+      api.next.push({ status: 502, body: {} });
+      const lost = await testTool.rejectionOf(
+        payout.create({ ...PAYOUT, idempotencyKey: 'w-1001' }),
+      );
+      assert.ok(lost instanceof PayoutOutcomeUnknownError, String(lost));
+      paid.set('w-1001', BATCH_ID);
+      api.next.push(duplicate(place), batchOf('SUCCESS', [itemOf('SUCCESS')]));
+      const key = String(lost.params['idempotencyKey']);
+      const again = await payout.create({ ...PAYOUT, idempotencyKey: key });
+      testMatch.like(again, { id: BATCH_ID, status: 'succeeded', reference: 'W-1001' });
+      assert.equal(paid.get(key), again.id);
+    }
+    // PayPal does not list the item yet: the payout has what was asked.
+    api.next.push(duplicate('links'), batchOf('PENDING', []));
+    testMatch.same(await payout.create({ ...PAYOUT, idempotencyKey: 'w-1001' }), {
+      id: BATCH_ID,
+      status: 'pending',
+      providerStatus: 'PENDING',
+      amount: { value: 1050, currency: 'EUR' },
+      reference: 'W-1001',
+    });
+  });
+
+  test('[payment-t546] a duplicate that cannot be read is an unknown outcome, never a refusal; a key of another payout is a conflict', async () => {
+    const payout = await connected();
+    await payout.get(BATCH_ID);
+    const issue = 'Batch with given sender_batch_id already exists';
+    const links = [{ href: `/v1/payments/payouts/${BATCH_ID}`, rel: 'self' }];
+    const body = { name: 'USER_BUSINESS_ERROR', details: [{ issue }] };
+    const create = (extra: Partial<PayoutCreateRequest> = {}): Promise<unknown> =>
+      testTool.rejectionOf(payout.create({ ...PAYOUT, idempotencyKey: 'w-1001', ...extra }));
+
+    api.next.push({ status: 400, body: { ...body, links } }, errorOf(503, 'SERVICE_UNAVAILABLE'));
+    const unread = await create();
+    assert.ok(unread instanceof PayoutOutcomeUnknownError, String(unread));
+    testMatch.like(unread.params, { payoutId: BATCH_ID, idempotencyKey: 'w-1001' });
+
+    api.next.push({ status: 400, body });
+    const unlinked = await create();
+    assert.ok(unlinked instanceof PayoutOutcomeUnknownError, String(unlinked));
+    assert.equal(unlinked.params['payoutId'], undefined);
+
+    for (const other of [
+      { amount: { value: 2000, currency: 'EUR' } },
+      { reference: 'W-2002' },
+    ] as const) {
+      api.next.push(
+        { status: 400, body: { ...body, links } },
+        batchOf('SUCCESS', [itemOf('SUCCESS')]),
+      );
+      const e = await create(other);
+      assert.ok(e instanceof PayoutConflictError, String(e));
+      assert.equal(e.params['payoutId'], BATCH_ID);
+    }
   });
 
   test('[payment-t464] get reads the batch and maps the status of its item; refused before the call: a bank account, a saved recipient, a fraction of HUF', async () => {
@@ -302,5 +385,61 @@ describe('errors', () => {
     assert.equal(PAYOUT_PAYPAL_BASE_URL, 'https://api-m.paypal.com');
     assert.equal(PAYOUT_PAYPAL_SANDBOX_URL, 'https://api-m.sandbox.paypal.com');
     assert.equal(typeof PayoutPaypalConfig, 'function');
+  });
+
+  test('[payment-t571] a payout that may have been taken is never told as failed or not sent', async () => {
+    const payout = await connected();
+    // The token first, so the answers below are those of the payout.
+    await payout.get(BATCH_ID);
+    const unreadable: TestHttpReply[] = [
+      { status: 200, body: '<html></html>', headers: { 'content-type': 'text/html' } },
+      { status: 201, body: '{"batch_header"', headers: { 'content-type': 'application/json' } },
+      { status: 201, body: {} },
+    ];
+    for (const [index, reply] of unreadable.entries()) {
+      api.next.push(reply);
+      const e = await testTool.rejectionOf(payout.create({ ...PAYOUT, idempotencyKey: 'w-1009' }));
+      assert.ok(e instanceof PayoutOutcomeUnknownError, `${String(index)}: ${String(e)}`);
+      assert.equal(e.params['idempotencyKey'], 'w-1009');
+    }
+    const broken = (code?: string): HttpClientNetworkError =>
+      HttpClientNetworkError.from(Object.assign(new Error('fetch failed'), { code }), {
+        method: 'POST',
+        url: 'https://api.velo.example',
+      });
+    for (const code of ['HPE_INVALID_CONSTANT', 'ERR_HTTP2_STREAM_ERROR', undefined]) {
+      assert.ok(payout.mapError(broken(code), 'create') instanceof PayoutOutcomeUnknownError);
+      assert.ok(payout.mapError(broken(code), 'get') instanceof PayoutUnavailableError);
+    }
+    // Certainly never sent: refused, or a certificate that was not accepted.
+    for (const code of ['ECONNREFUSED', 'CERT_HAS_EXPIRED']) {
+      assert.ok(payout.mapError(broken(code), 'create') instanceof PayoutUnavailableError);
+    }
+  });
+});
+
+describe('a payout asked again after PayPal forgot its key', () => {
+  test('[payment-t621] a first try more than 30 days ago is not sent again', async () => {
+    const payout = await connected();
+    const day = 86_400_000;
+    const own = { ...PAYOUT, idempotencyKey: 'w-1001' };
+    const before = api.requests().length;
+    const e = await testTool.rejectionOf(
+      payout.create({ ...own, firstTriedAt: new Date(Date.now() - 30 * day) }),
+    );
+    assert.ok(e instanceof PayoutOutcomeUnknownError, String(e));
+    testMatch.like(e.params, { reason: 'key-expired', idempotencyKey: 'w-1001' });
+    // A first try without its key, or no date.
+    for (const request of [
+      { ...PAYOUT, firstTriedAt: new Date() },
+      { ...own, firstTriedAt: new Date(Number.NaN) },
+    ]) {
+      const wrong = await testTool.rejectionOf(payout.create(request));
+      assert.ok(wrong instanceof PayoutInvalidError, String(wrong));
+      assert.equal(wrong.params['field'], 'first-tried-at');
+    }
+    assert.equal(since(before).length, 0);
+    await payout.create({ ...own, firstTriedAt: new Date(Date.now() - 29 * day) });
+    assert.equal(since(before).length, 1);
   });
 });

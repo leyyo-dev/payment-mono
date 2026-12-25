@@ -6,7 +6,7 @@ import { crc32 } from 'node:zlib';
 import { provider } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { MemoryHttpClientProvider } from '@leyyo/http/testing';
-import { PaymentSignatureError, payments } from '@leyyo/payment';
+import { PaymentProviderError, PaymentSignatureError, payments } from '@leyyo/payment';
 import { PaymentPaypal } from '@leyyo/payment-paypal';
 import { CAPTURED, KEYS } from './paypal-api.ts';
 
@@ -97,5 +97,76 @@ describe('offline verification', () => {
       (await testTool.rejectionOf(unchained.verify(signed(OTHER_KEY)))) instanceof
         PaymentSignatureError,
     );
+  });
+});
+
+/** A connection whose certificates are answered by `answer`, and the certificate requests it made. */
+async function counted(
+  answer: () => { status: number; body: string },
+): Promise<{ payment: PaymentPaypal; asked: string[] }> {
+  const asked: string[] = [];
+  MemoryHttpClientProvider.create()
+    .client({ timeoutMs: 1000 })
+    .handle((request) => {
+      asked.push(request.url);
+      const { status, body } = answer();
+      return {
+        status,
+        headers: { 'content-type': 'text/plain' },
+        body: new TextEncoder().encode(body),
+      };
+    })
+    .attach();
+  const payment = PaymentPaypal.create()
+    .configure({
+      ...KEYS,
+      baseUrl: 'https://api-m.sandbox.paypal.com',
+      shouldVerifyOffline: true,
+    })
+    .optional()
+    .attach();
+  payment.$testTrust(ROOT);
+  await payment.connect();
+  return { payment, asked };
+}
+
+describe('certificates of forged notifications', () => {
+  test('[payment-t552] a certificate is asked for once: concurrent, failed, with a query, and 20 a minute of ever-new names', async () => {
+    let reply = { status: 200, body: `${LEAF}${ROOT}` };
+    const { payment, asked } = await counted(() => reply);
+    await Promise.all(Array.from({ length: 5 }, () => payment.verify(signed(LEAF_KEY))));
+    assert.equal(asked.length, 1);
+    await testTool.rejectionOf(payment.verify(signed(OTHER_KEY, new Date(), `${CERT_URL}?n=1`)));
+    assert.equal(asked.length, 1);
+
+    // PayPal not reached: a 5xx that says nothing of the connection, and is not asked again at once.
+    reply = { status: 503, body: '' };
+    for (let round = 0; round < 3; round++) {
+      const e = await testTool.rejectionOf(
+        payment.verify(signed(OTHER_KEY, new Date(), `${CERT_URL}-down`)),
+      );
+      assert.ok(e instanceof PaymentProviderError, String(e));
+      assert.equal(e.params['reason'], 'certificate-fetch');
+    }
+    assert.equal(asked.length, 2);
+    // No such certificate.
+    reply = { status: 404, body: '' };
+    for (let round = 0; round < 3; round++) {
+      const e = await testTool.rejectionOf(
+        payment.verify(signed(OTHER_KEY, new Date(), `${CERT_URL}-none`)),
+      );
+      assert.ok(e instanceof PaymentSignatureError, String(e));
+      assert.equal(e.params['reason'], 'certificate');
+    }
+    assert.equal(asked.length, 3);
+
+    for (let index = 0; index < 60; index++) {
+      await testTool.rejectionOf(
+        payment.verify(signed(OTHER_KEY, new Date(), `${CERT_URL}-${String(index)}`)),
+      );
+    }
+    assert.equal(asked.length, 20);
+    // The kept certificate still serves.
+    assert.equal((await payment.verify(signed(LEAF_KEY))).length, 1);
   });
 });

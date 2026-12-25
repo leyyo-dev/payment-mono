@@ -1,6 +1,6 @@
 import { BaseError, DeveloperError, type HookSet } from '@leyyo/core';
 import { webhookHmac } from '@leyyo/webhook-signature';
-import { paymentCurrencyTool, type PaymentAmount } from '@leyyo/payment';
+import { paymentCurrencyTool, type PaymentAmount, type PaymentKeyLookup } from '@leyyo/payment';
 import {
   PAYOUT_CALL_TIMEOUT_MS,
   PayoutAuthenticationError,
@@ -23,6 +23,7 @@ import {
   type WirePayoutCreate,
   type WirePayoutNotification,
   type WireRecipient,
+  type PayoutMade,
 } from '@leyyo/payment-payout';
 import {
   HttpClient,
@@ -49,6 +50,8 @@ interface RazorpayPayout {
   readonly currency?: string;
   readonly fees?: number | null;
   readonly reference_id?: string | null;
+  /** An empty list when there are none. */
+  readonly notes?: Readonly<Record<string, unknown>> | readonly unknown[] | null;
   readonly status_details?: { readonly reason?: string | null } | null;
 }
 
@@ -63,6 +66,10 @@ interface RazorpayEvent {
 interface RazorpayError {
   readonly error?: { readonly code?: string; readonly description?: string };
 }
+
+/** The largest page of RazorpayX, and how many a lookup reads. */
+const LIST_PAGE = 100;
+const MAX_LIST_PAGES = 20;
 
 /**
  * The states of a payout. `queued` (waits for balance), `pending` (waits for an approval),
@@ -196,7 +203,7 @@ export class PayoutRazorpay extends PayoutBase<HttpClient, PayoutRazorpayOptions
     wire: WirePayoutCreate,
     signal: AbortSignal,
   ): Promise<Payout> {
-    const { accountNumber, mode, purpose, shouldQueueIfLowBalance } = this.resolved();
+    const { accountNumber, keySecret, mode, purpose, shouldQueueIfLowBalance } = this.resolved();
     const { amount, recipient, reference, note, idempotencyKey } = wire;
     if (amount.currency !== CURRENCY) {
       this.refuse('create', 'currency');
@@ -207,6 +214,7 @@ export class PayoutRazorpay extends PayoutBase<HttpClient, PayoutRazorpayOptions
     if (note !== undefined && !NARRATION.test(note)) {
       this.refuse('create', 'note');
     }
+    const key = this.markOf(wire);
     const body = {
       account_number: accountNumber,
       ...this._recipientFor(recipient),
@@ -219,13 +227,68 @@ export class PayoutRazorpay extends PayoutBase<HttpClient, PayoutRazorpayOptions
         : { queue_if_low_balance: shouldQueueIfLowBalance }),
       reference_id: reference,
       ...(note === undefined ? {} : { narration: note }),
+      // So a repeat finds its own payout.
+      notes: { payout_key: key, payout_to: this.recipientMarkOf(wire, keySecret) },
     };
-    const answer = await native.post<RazorpayPayout>('v1/payouts', body, {
-      headers: { 'X-Payout-Idempotency': idempotencyKey },
-      signal,
-      retry: false,
-    });
-    return this._payoutOf(answer.body, 'create');
+    const made = await this.sendOnce(
+      wire,
+      'create',
+      () => this._madeOf(native, wire, accountNumber, signal),
+      async () => {
+        const answer = await native.post<RazorpayPayout>('v1/payouts', body, {
+          headers: { 'X-Payout-Idempotency': idempotencyKey },
+          signal,
+          retry: false,
+        });
+        return answer.body;
+      },
+      // No code names a key it knows with another body, only the text of its `400`.
+      (e) => /idempoten/i.test(this._descriptionOf(e)),
+    );
+    return this._payoutOf(made, 'create');
+  }
+
+  /** The payout of the reference whose notes have the mark of the key, page after page. */
+  private async _madeOf(
+    native: HttpClient,
+    wire: WirePayoutCreate,
+    accountNumber: string | undefined,
+    signal: AbortSignal,
+  ): Promise<PaymentKeyLookup<PayoutMade<RazorpayPayout>>> {
+    const key = this.markOf(wire);
+    const to = this.recipientMarkOf(wire, this.resolved().keySecret);
+    for (let page = 0; page < MAX_LIST_PAGES; page++) {
+      const { body } = await native.get<{ items?: readonly RazorpayPayout[] }>('v1/payouts', {
+        query: {
+          account_number: accountNumber,
+          reference_id: wire.reference,
+          count: LIST_PAGE,
+          skip: page * LIST_PAGE,
+        },
+        signal,
+        retry: false,
+      });
+      const items = body.items ?? [];
+      const answer = items.find((p) => this._notesOf(p)['payout_key'] === key);
+      if (answer !== undefined) {
+        return {
+          made: {
+            answer,
+            amount: this._moneyOf(answer.amount, answer.currency),
+            isRecipient: this._notesOf(answer)['payout_to'] === to,
+          },
+          isComplete: true,
+        };
+      }
+      if (items.length < LIST_PAGE) {
+        return { isComplete: true };
+      }
+    }
+    return { isComplete: false };
+  }
+
+  private _notesOf(payout: RazorpayPayout): Readonly<Record<string, unknown>> {
+    return (payout.notes ?? {}) as Readonly<Record<string, unknown>>;
   }
 
   /** `GET /v1/payouts/:id`. */
@@ -276,6 +339,12 @@ export class PayoutRazorpay extends PayoutBase<HttpClient, PayoutRazorpayOptions
       return this.unverified('body');
     }
     return Promise.resolve([this._eventOf(event, wire.headers['x-razorpay-event-id'])]);
+  }
+
+  private _descriptionOf(e: unknown): string {
+    const body =
+      e instanceof BaseError ? (e.sensitive['body'] as RazorpayError | undefined) : undefined;
+    return body?.error?.description ?? '';
   }
 
   protected override errorReasonOf(e: unknown): string | undefined {

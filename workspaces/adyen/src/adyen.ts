@@ -47,6 +47,8 @@ import {
   type PaymentAdyenOptions,
 } from './config/adyen.config.ts';
 
+const DAY_MS = 86_400_000;
+
 /** The setup of `PaymentAdyen`: `.configure(...)`, `.attach()`. */
 export class PaymentAdyenSetup extends PaymentSetup<PaymentAdyen, PaymentAdyenOptions> {}
 
@@ -218,6 +220,13 @@ export class PaymentAdyen extends PaymentBase<HttpClient, PaymentAdyenOptions> {
     'saved-methods',
     'splits',
   ];
+
+  /** Adyen keeps a key 7 to 14 days. */
+  override readonly keyLifetimesMs: Readonly<Partial<Record<PaymentOperation, number>>> = {
+    create: 7 * DAY_MS,
+    capture: 7 * DAY_MS,
+    refund: 7 * DAY_MS,
+  };
 
   /** The setup of an Adyen connection; `main` without a name. */
   static create(name?: string): PaymentAdyenSetup {

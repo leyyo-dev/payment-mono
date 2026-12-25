@@ -10,6 +10,7 @@ import {
   payments,
 } from '@leyyo/payment';
 import { PaymentMemory, type PaymentMemoryOptions } from '@leyyo/payment/testing';
+import { FakePayment } from './fake.ts';
 
 afterEach(async () => {
   await reset();
@@ -131,5 +132,35 @@ describe('payment connections opened on their first operation', () => {
     config.load({ sources: [testTool.source({ PAYMENT_EAGER: 'false' })] });
     const held = PaymentMemory.create('held').configure({}).attach();
     assert.equal(held.$leyyo.isEager(), false);
+  });
+});
+
+describe('an open that takes too long', () => {
+  test('[payment-t549] it fails at its deadline, so the next call opens again; the client that opens late is closed', async () => {
+    config.load({ sources: [testTool.source({ CONNECTIONS_OPEN_TIMEOUT_MS: '30' })] });
+    const connection = FakePayment.create().configure({}).attach();
+    const host = new PaymentHost();
+    await host.connect();
+    const gate = Promise.withResolvers<undefined>();
+    connection.openGate = gate.promise;
+    await testTool.rejectionOf(
+      connection.create({ amount: { value: 100, currency: 'EUR' }, reference: 'O-1001' }),
+    );
+    await testTool.settle(5);
+    connection.openGate = undefined;
+    await connection.create({ amount: { value: 100, currency: 'EUR' }, reference: 'O-1001' });
+    const live = connection.native;
+    gate.resolve(undefined);
+    await testTool.settle(5);
+    assert.equal(connection.native, live);
+    testMatch.same(
+      connection.openedClients.map((c) => c.isClosed),
+      [false, true],
+    );
+    // A signal aborted before opens nothing.
+    await connection.close();
+    await assert.rejects(connection.connect(AbortSignal.abort()));
+    assert.equal(connection.isConnected, false);
+    await host.close();
   });
 });

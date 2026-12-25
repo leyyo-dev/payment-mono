@@ -443,3 +443,19 @@ describe('splits', () => {
     }
   });
 });
+
+describe('a change that fails before it is sent', () => {
+  test('[payment-t581] a part refund or a release whose first read fails is told as that read, never as an unknown outcome', async () => {
+    const payment = await connected();
+    for (const change of [
+      () => payment.refund({ paymentId: '42', amount: { value: 300, currency: 'TRY' } }),
+      () => payment.releaseSplit({ paymentId: '42', seller: '11' }),
+    ]) {
+      const before = api.requests().length;
+      api.next.push({ status: 503, body: {} });
+      const e = await testTool.rejectionOf(change());
+      assert.ok(e instanceof PaymentUnavailableError, String(e));
+      assert.equal(api.requests().length - before, 1);
+    }
+  });
+});

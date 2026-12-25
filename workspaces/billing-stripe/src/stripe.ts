@@ -54,6 +54,8 @@ import {
   type BillingStripeOptions,
 } from './config/stripe.config.ts';
 
+const DAY_MS = 86_400_000;
+
 /** The setup of `BillingStripe`: `.configure(...)`, `.attach()`. */
 export class BillingStripeSetup extends BillingSetup<BillingStripe, BillingStripeOptions> {}
 
@@ -240,6 +242,11 @@ export class BillingStripe extends BillingBase<HttpClient, BillingStripeOptions>
     'proration',
   ];
 
+  /** Stripe counts one identifier once within at least 24 hours. */
+  override readonly keyLifetimesMs: Readonly<Partial<Record<BillingOperation, number>>> = {
+    'record-usage': DAY_MS,
+  };
+
   /** The setup of a Stripe Billing connection; `main` without a name. */
   static create(name?: string): BillingStripeSetup {
     return new BillingStripeSetup(
@@ -310,18 +317,40 @@ export class BillingStripe extends BillingBase<HttpClient, BillingStripeOptions>
     wire: WireSubscribe,
     signal: AbortSignal,
   ): Promise<BillingSubscription> {
+    const key = this.markOf(wire);
     const fields: StripeFields = {
       customer: wire.customerId,
       items: wire.items.map((i) => ({ price: i.priceId, quantity: i.quantity })),
       default_payment_method: wire.paymentMethod,
       trial_period_days: wire.trialDays,
       discounts: this._discountsOf(wire.coupon),
-      metadata: { [REFERENCE_KEY]: wire.reference },
+      // The key too, so a repeat finds its own subscription: Stripe forgets a key after a day.
+      metadata: {
+        [REFERENCE_KEY]: wire.reference,
+        subscribe_key: key,
+        subscribe_order: this.orderMarkOf(wire),
+      },
     };
-    return this._subscriptionOf(
-      await this._change(native, 'v1/subscriptions', fields, signal, wire.idempotencyKey),
+    const made = await this.sendOnce(
+      wire,
       'subscribe',
+      async () => {
+        const { all, isComplete } = await this._subscriptionsOf(native, wire.customerId, signal);
+        const answer = all.find((s) => s.metadata?.['subscribe_key'] === key);
+        return {
+          made: answer && {
+            answer,
+            orderMark: answer.metadata?.['subscribe_order'],
+            items: (answer.items?.data ?? []).map((i) => this._itemOf(i)),
+          },
+          isComplete,
+        };
+      },
+      () => this._change(native, 'v1/subscriptions', fields, signal, wire.idempotencyKey),
+      // A 409 is a call with the key in flight.
+      (e, mapped) => mapped instanceof BillingConflictError && this.statusOf(e) !== 409,
     );
+    return this._subscriptionOf(made, 'subscribe');
   }
 
   /**
@@ -383,7 +412,16 @@ export class BillingStripe extends BillingBase<HttpClient, BillingStripeOptions>
     customerId: string,
     signal: AbortSignal,
   ): Promise<readonly BillingSubscription[]> {
-    const all: BillingSubscription[] = [];
+    const { all } = await this._subscriptionsOf(native, customerId, signal);
+    return all.map((s) => this._subscriptionOf(s, 'list'));
+  }
+
+  private async _subscriptionsOf(
+    native: HttpClient,
+    customerId: string,
+    signal: AbortSignal,
+  ): Promise<{ readonly all: readonly StripeSubscription[]; readonly isComplete: boolean }> {
+    const all: StripeSubscription[] = [];
     let after: string | undefined;
     for (let page = 0; page < MAX_PAGES; page++) {
       const { body } = await native.get<StripeList<StripeSubscription>>('v1/subscriptions', {
@@ -398,13 +436,16 @@ export class BillingStripe extends BillingBase<HttpClient, BillingStripeOptions>
         retry: false,
       });
       const data = body.data ?? [];
-      all.push(...data.map((s) => this._subscriptionOf(s, 'list')));
+      all.push(...data);
       after = data.at(-1)?.id;
-      if (body.has_more !== true || after === undefined) {
+      if (body.has_more !== true) {
+        return { all, isComplete: true };
+      }
+      if (after === undefined) {
         break;
       }
     }
-    return all;
+    return { all, isComplete: false };
   }
 
   /**
@@ -417,10 +458,14 @@ export class BillingStripe extends BillingBase<HttpClient, BillingStripeOptions>
     wire: WireChange,
     signal: AbortSignal,
   ): Promise<BillingSubscription> {
-    const current = await this._read(native, wire.subscriptionId, signal);
+    const current = await this.readFirst('change', () =>
+      this._read(native, wire.subscriptionId, signal),
+    );
     const items = this._itemChanges(current.items?.data ?? [], wire.items);
     if (items.length === 0) {
-      return this._subscriptionOf(current, 'change');
+      return this.readFirst('change', () =>
+        Promise.resolve(this._subscriptionOf(current, 'change')),
+      );
     }
     return this._subscriptionOf(
       await this._change(
@@ -480,8 +525,10 @@ export class BillingStripe extends BillingBase<HttpClient, BillingStripeOptions>
     wire: WireResume,
     signal: AbortSignal,
   ): Promise<BillingSubscription> {
-    const current = await this._read(native, wire.subscriptionId, signal);
-    const subscription = this._subscriptionOf(current, 'resume');
+    const { current, subscription } = await this.readFirst('resume', async () => {
+      const read = await this._read(native, wire.subscriptionId, signal);
+      return { current: read, subscription: this._subscriptionOf(read, 'resume') };
+    });
     const path = this._pathOf(wire.subscriptionId);
     if (['canceled', 'ended'].includes(subscription.status)) {
       this._reject('resume', subscription.providerStatus);

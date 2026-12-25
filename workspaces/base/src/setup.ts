@@ -168,9 +168,13 @@ export class PaymentSetup<
     this._leyyo ??= {
       build: () => {
         this._assertOpen();
-        const connection = this._build();
-        payments.$leyyo.untrack(this);
-        return connection;
+        // Also when the build fails: the caller has the error, and the pool must not build this
+        // connection of another area again and report it at its next read.
+        try {
+          return this._build();
+        } finally {
+          payments.$leyyo.untrack(this);
+        }
       },
     };
     return this._leyyo;

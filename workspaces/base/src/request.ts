@@ -72,6 +72,12 @@ export interface PaymentIdempotent {
    * letters, digits, `-`, `_`, `.` and `:`.
    */
   readonly idempotencyKey?: string | undefined;
+  /**
+   * When the call was first tried with this key, for a repeat: a provider keeps a key for a time
+   * only (`keyLifetimesMs`) and does the work again after it. A repeat later than that is not sent
+   * and fails as an unknown outcome (`reason: 'key-expired'`). Needs `idempotencyKey`.
+   */
+  readonly firstTriedAt?: Date | undefined;
 }
 
 /**
@@ -372,6 +378,8 @@ export interface WireCheckout extends WireOrder {
 /** A `capture` as drivers get it: `splits` only with an `amount`. */
 export interface WireCapture {
   readonly idempotencyKey: string;
+  /** Whether the caller gave the key, so the call may repeat one whose answer was lost. */
+  readonly isKeyGiven?: boolean | undefined;
   readonly paymentId: string;
   readonly amount?: WireAmount | undefined;
   readonly splits?: readonly WireSplit[] | undefined;
@@ -386,6 +394,8 @@ export interface WireCancel {
 /** A `refund` as drivers get it: `splits` only with an `amount`. */
 export interface WireRefund {
   readonly idempotencyKey: string;
+  /** Whether the caller gave the key, so the call may repeat one whose answer was lost. */
+  readonly isKeyGiven?: boolean | undefined;
   readonly paymentId: string;
   readonly amount?: WireAmount | undefined;
   readonly reason?: string | undefined;

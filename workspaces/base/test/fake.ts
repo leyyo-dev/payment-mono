@@ -45,6 +45,10 @@ export class FakePayment extends PaymentBase<FakeClient> {
   readonly features: readonly PaymentFeature[] = ['create', 'checkout', 'cancel'];
   /** When set, `open` fails with it. */
   failOpen: Error | undefined;
+  /** When set, `open` waits for it before it gives its client. */
+  openGate: Promise<void> | undefined;
+  /** Every client `open` gave, in order. */
+  readonly openedClients: FakeClient[] = [];
 
   static create(name?: string): FakeSetup {
     return new FakeSetup(
@@ -62,11 +66,14 @@ export class FakePayment extends PaymentBase<FakeClient> {
     super('fake', name, settings, undefined, hooks);
   }
 
-  protected open(): Promise<FakeClient> {
+  protected async open(): Promise<FakeClient> {
     if (this.failOpen !== undefined) {
-      return Promise.reject(this.failOpen);
+      throw this.failOpen;
     }
-    return Promise.resolve({ wires: [], signals: [], pings: 0, isClosed: false });
+    await this.openGate;
+    const client: FakeClient = { wires: [], signals: [], pings: 0, isClosed: false };
+    this.openedClients.push(client);
+    return client;
   }
 
   protected disconnect(native: FakeClient): Promise<void> {

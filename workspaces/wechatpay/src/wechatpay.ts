@@ -360,7 +360,9 @@ export class PaymentWechatpay extends PaymentBase<PaymentWechatpayNative, Paymen
       signal,
       { mchid },
     );
-    return this._paymentOf(await this._order(native, id, signal));
+    return this.readBack('cancel', async () =>
+      this._paymentOf(await this._order(native, id, signal)),
+    );
   }
 
   /**
@@ -374,10 +376,13 @@ export class PaymentWechatpay extends PaymentBase<PaymentWechatpayNative, Paymen
     signal: AbortSignal,
   ): Promise<PaymentRefund> {
     const id = this._tradeNoOf(wire.paymentId, 'refund');
-    const order = await this._order(native, id, signal);
+    const order = await this.readFirst('refund', () => this._order(native, id, signal));
     const total = order.amount?.total;
     if (typeof total !== 'number') {
-      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
+      throw this.notSent(
+        new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' }),
+        'refund',
+      );
     }
     if (wire.amount !== undefined && wire.amount.currency !== CURRENCY) {
       this.refuse('refund', 'currency');

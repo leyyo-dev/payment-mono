@@ -1,5 +1,6 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
+import { createHash } from 'node:crypto';
 import { provider } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
@@ -73,13 +74,19 @@ describe('requests', () => {
     assert.equal(request.headers['idempotency-key'], 's-1001');
     assert.equal(request.headers['correlation-id'], undefined);
     const { startDate, ...body } = request.body as Readonly<Record<string, unknown>>;
+    const { subscribeOrder } = body['metadata'] as { subscribeOrder: string };
+    assert.match(subscribeOrder, /^[\w-]{32}$/);
     testMatch.same(body, {
       amount: { currency: 'EUR', value: '10.50' },
       interval: '1 month',
       description: 'Velo Pro',
       mandateId: 'mdt_1',
       webhookUrl: KEYS.webhookUrl,
-      metadata: { reference: 'S-1001' },
+      metadata: {
+        reference: 'S-1001',
+        subscribeKey: createHash('sha256').update('s-1001').digest('base64url').slice(0, 32),
+        subscribeOrder,
+      },
     });
     const days = (Date.parse(String(startDate)) - Date.now()) / 86_400_000;
     assert.match(String(startDate), /^\d{4}-\d{2}-\d{2}$/);
@@ -258,5 +265,130 @@ describe('notifications and errors', () => {
           .attach(),
     });
     assert.equal(accepted.length, 1);
+  });
+});
+
+describe('a subscribe asked again after Mollie forgot its key', () => {
+  test('[payment-t618] the subscription of the key is answered, never made twice', async () => {
+    const billing = await connected();
+    const subscribeKey = createHash('sha256').update('s-1001').digest('base64url').slice(0, 32);
+    const own = { ...ORDER, idempotencyKey: 's-1001' };
+    const posts = (from: number): number =>
+      api
+        .requests()
+        .slice(from)
+        .filter((r) => r.method === 'POST').length;
+    const list = (metadata: unknown): { status: number; body: object } => ({
+      status: 200,
+      body: {
+        _embedded: { subscriptions: [{ ...subscriptionOf(), id: 'sub_first', metadata }] },
+      },
+    });
+    const before = api.requests().length;
+    api.next.push(list({ reference: 'S-1001', subscribeKey }));
+    testMatch.like(await billing.subscribe(own), {
+      id: 'cst_velo:sub_first',
+      reference: 'S-1001',
+    });
+    assert.equal(posts(before), 0);
+    for (const metadata of [{ reference: 'S-1001' }, null, 'text']) {
+      api.next.push(list(metadata));
+      await billing.subscribe(own);
+    }
+    assert.equal(posts(before), 3);
+    testMatch.like(api.requests().at(-1)?.body, { metadata: { subscribeKey } });
+    api.next.push(list(null), errorOf(400), list(null));
+    const e = await testTool.rejectionOf(billing.subscribe(own));
+    assert.ok(e instanceof BillingOutcomeUnknownError, String(e));
+    testMatch.like(e.params, { reason: 'unknown-key', idempotencyKey: 's-1001' });
+  });
+
+  test('[payment-t634] the key of a subscription to another plan, or a list too long to read, makes none', async () => {
+    const billing = await connected();
+    const subscribeKey = createHash('sha256').update('s-1001').digest('base64url').slice(0, 32);
+    const page = (extra: object, next?: string): { status: number; body: object } => ({
+      status: 200,
+      body: {
+        _embedded: { subscriptions: [{ ...subscriptionOf(), ...extra }] },
+        _links: { next: next === undefined ? null : { href: next } },
+      },
+    });
+    const own = { ...ORDER, idempotencyKey: 's-1001' };
+    const unknown = async (call: Promise<unknown>): Promise<void> => {
+      const e = await testTool.rejectionOf(call);
+      assert.ok(e instanceof BillingOutcomeUnknownError, String(e));
+      assert.equal(e.params['reason'], 'unknown-key');
+    };
+    const before = api.requests().length;
+    const metadata = { subscribeKey };
+    // A year is 12 months at Mollie.
+    api.next.push(page({ metadata, interval: '12 months' }));
+    const yearly = { plan: { ...PLAN, interval: { unit: 'year' } } } as const;
+    testMatch.like(await billing.subscribe({ ...own, items: [yearly] }), { status: 'active' });
+    for (const extra of [
+      { interval: '12 months' },
+      { amount: { currency: 'EUR', value: '20.00' } },
+      { amount: { currency: 'USD', value: '10.50' } },
+    ]) {
+      api.next.push(page({ metadata, ...extra }));
+      await unknown(billing.subscribe(own));
+    }
+    const more = page({}, 'https://api.mollie.com/v2/subscriptions?from=sub_9');
+    api.next.push(...Array.from({ length: 4 }, () => more));
+    await unknown(billing.subscribe(own));
+    assert.equal(api.next.length, 0);
+    assert.ok(
+      api
+        .requests()
+        .slice(before)
+        .every((r) => r.method === 'GET'),
+    );
+  });
+
+  test('[payment-t636] a subscribe asked again after a change of the plan is answered; what it asked for first is compared, not the plan of today', async () => {
+    const billing = await connected();
+    const unknown = async (call: Promise<unknown>): Promise<void> => {
+      const e = await testTool.rejectionOf(call);
+      assert.ok(e instanceof BillingOutcomeUnknownError, String(e));
+      assert.equal(e.params['reason'], 'unknown-key');
+    };
+    const own = { ...ORDER, idempotencyKey: 's-1001', trialDays: 14 };
+    const none = { status: 200, body: { _embedded: { subscriptions: [] } } };
+    api.next.push(none);
+    await billing.subscribe(own);
+    const { metadata } = api.requests().at(-1)?.body as { metadata: object };
+    const larger = { plan: { ...PLAN, amount: { value: 2000, currency: 'EUR' } } };
+    await billing.change({ subscriptionId, items: [larger] });
+    const change = api.requests().at(-1);
+    assert.equal(change?.method, 'PATCH');
+    assert.ok(!('metadata' in (change.body as object)));
+    const before = api.requests().length;
+    const changed = {
+      status: 200,
+      body: {
+        _embedded: {
+          subscriptions: [
+            { ...subscriptionOf(), metadata, amount: { currency: 'EUR', value: '20.00' } },
+          ],
+        },
+      },
+    };
+    api.next.push(changed);
+    testMatch.like(await billing.subscribe(own), { id: subscriptionId, status: 'active' });
+    for (const other of [
+      { items: [larger] },
+      { trialDays: 30 },
+      { trialDays: undefined },
+      { items: [{ plan: { ...PLAN, interval: { unit: 'year' } } }] },
+    ] as const) {
+      api.next.push(changed);
+      await unknown(billing.subscribe({ ...own, ...other }));
+    }
+    assert.ok(
+      api
+        .requests()
+        .slice(before)
+        .every((r) => r.method === 'GET'),
+    );
   });
 });

@@ -8,6 +8,7 @@ export {
   BillingBase,
   type BillingBaseLeyyo,
   type BillingErrorClass,
+  type BillingMade,
   type BillingOptions,
   type BillingSettings,
   type BillingTransport,

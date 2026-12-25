@@ -3,8 +3,8 @@ import { FQN } from './namespace.ts';
 import { PAYOUT_INTERNAL_PARAMS } from './internal-params.ts';
 
 /**
- * Any other failure of the provider or of the driver's library (502): a 5xx, an answer the driver
- * cannot read.
+ * Any other failure of the provider or of the driver's library (502): a 5xx or an answer the
+ * driver cannot read, of a call that changes nothing.
  */
 @ErrorDef(FQN, {
   message: 'Payout connection {{connection}} failed ({{op}})',

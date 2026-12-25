@@ -110,7 +110,7 @@ export class PaymentHost {
     return {
       area: 'payment',
       name: payment.name,
-      open: () => payment.connect(),
+      open: (signal?: AbortSignal) => payment.connect(signal),
       probe: () => connections.probe(payment),
       unavailable: () =>
         new PaymentUnavailableError({ connection: payment.name, driver: payment.tech, op: 'down' }),

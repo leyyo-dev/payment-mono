@@ -48,6 +48,8 @@ import {
   type PaymentMercadopagoOptions,
 } from './config/mercadopago.config.ts';
 
+const DAY_MS = 86_400_000;
+
 /** The setup of `PaymentMercadopago`: `.configure(...)`, `.attach()`. */
 export class PaymentMercadopagoSetup extends PaymentSetup<
   PaymentMercadopago,
@@ -88,7 +90,12 @@ interface MercadopagoNotification {
   readonly action?: string;
   readonly actions?: readonly string[];
   readonly date_created?: string;
-  readonly data?: { readonly id?: number | string; readonly payment_id?: number | string };
+  readonly data?: { readonly id?: number | string };
+}
+
+/** What the driver reads of a chargeback (`/v1/chargebacks/{id}`): the ids of its payments. */
+interface MercadopagoChargeback {
+  readonly payments?: readonly (number | string)[];
 }
 
 /** The type of a notification of the topic "Chargebacks": `data.id` is the chargeback's id. */
@@ -188,6 +195,12 @@ export class PaymentMercadopago extends PaymentBase<HttpClient, PaymentMercadopa
     'cancel',
     'refund',
   ];
+
+  /** Mercado Pago does not say how long it keeps a key: a day is taken. */
+  override readonly keyLifetimesMs: Readonly<Partial<Record<PaymentOperation, number>>> = {
+    create: DAY_MS,
+    refund: DAY_MS,
+  };
 
   /** The setup of a Mercado Pago connection; `main` without a name. */
   static create(name?: string): PaymentMercadopagoSetup {
@@ -415,7 +428,8 @@ export class PaymentMercadopago extends PaymentBase<HttpClient, PaymentMercadopa
     const { id, status } = refund;
     // The answer has no currency: it is the payment's, given with the amount or read.
     const currency =
-      wire.amount?.currency ?? (await this._read(native, wire.paymentId, signal)).currency_id;
+      wire.amount?.currency ??
+      (await this.readBack('refund', () => this._read(native, wire.paymentId, signal))).currency_id;
     const amount = this._moneyOf(refund.amount, currency);
     if (id === undefined || typeof status !== 'string' || amount === undefined) {
       throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
@@ -471,7 +485,10 @@ export class PaymentMercadopago extends PaymentBase<HttpClient, PaymentMercadopa
     signal: AbortSignal,
   ): Promise<void> {
     const path = `v1/customers/${encodeURIComponent(customerId)}`;
-    for (const card of await this._cardsOf(native, customerId, signal)) {
+    const cards = await this.readFirst('delete-customer', () =>
+      this._cardsOf(native, customerId, signal),
+    );
+    for (const card of cards) {
       if (card.id !== undefined) {
         await native.delete(`${path}/cards/${encodeURIComponent(String(card.id))}`, {
           signal,
@@ -537,7 +554,7 @@ export class PaymentMercadopago extends PaymentBase<HttpClient, PaymentMercadopa
    * letters): the driver takes it from `query` of the notification, and refuses a body whose
    * `data.id` is another (`data-id`); without a query it takes the body's, which carries the same
    * id. The notification says only which payment changed, so its
-   * status and amount are read from the API.
+   * status and amount, or the payment of a chargeback, are read from the API.
    * @throws {DeveloperError} `leyyo.payment.mercadopago.missing-webhook-secret`.
    */
   protected override async verifyNotification(
@@ -588,7 +605,7 @@ export class PaymentMercadopago extends PaymentBase<HttpClient, PaymentMercadopa
     }
     const base = this._baseOf(notification);
     if (notification.type === CHARGEBACK_TOPIC && dataId !== undefined) {
-      return [this._chargebackOf(base, notification, dataId)];
+      return this._chargebackOf(native, base, dataId, signal);
     }
     if (notification.type !== 'payment' || dataId === undefined || !/^\d+$/.test(dataId)) {
       return [base];
@@ -750,18 +767,31 @@ export class PaymentMercadopago extends PaymentBase<HttpClient, PaymentMercadopa
     };
   }
 
-  /** The event of a chargeback: the dispute and its payment; where it stands is not told. */
-  private _chargebackOf(
+  /**
+   * The events of a chargeback: the dispute and its payment, one event for each payment of a cart;
+   * where it stands is not told. The body is not signed, so the payments are read from the API.
+   */
+  private async _chargebackOf(
+    native: HttpClient,
     base: PaymentEvent,
-    notification: MercadopagoNotification,
     disputeId: string,
-  ): PaymentEvent {
-    const paymentId = notification.data?.payment_id;
-    return {
+    signal: AbortSignal,
+  ): Promise<readonly PaymentEvent[]> {
+    const { body } = await native.get<MercadopagoChargeback | undefined>(
+      `v1/chargebacks/${encodeURIComponent(disputeId)}`,
+      { signal, retry: false },
+    );
+    const payments = body?.payments ?? [];
+    if (payments.length === 0) {
+      return [{ ...base, disputeId }];
+    }
+    return payments.map((p) => ({
       ...base,
+      // A receiver drops an id it saw, so the events of a cart have one each.
+      ...(payments.length > 1 && base.id !== undefined ? { id: `${base.id}:${String(p)}` } : {}),
       disputeId,
-      ...(paymentId === undefined ? {} : { paymentId: String(paymentId) }),
-    };
+      paymentId: String(p),
+    }));
   }
 
   /**

@@ -54,6 +54,8 @@ import {
   type PaymentBraintreeOptions,
 } from './config/braintree.config.ts';
 
+const DAY_MS = 86_400_000;
+
 /** The setup of `PaymentBraintree`: `.configure(...)`, `.attach()`. */
 export class PaymentBraintreeSetup extends PaymentSetup<
   PaymentBraintree,
@@ -443,6 +445,13 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
    */
   private _accounts: ReadonlyMap<string, string | undefined> | undefined;
 
+  /** Braintree keeps an `apiRequestKey` for 30 days. */
+  override readonly keyLifetimesMs: Readonly<Partial<Record<PaymentOperation, number>>> = {
+    create: 30 * DAY_MS,
+    capture: 30 * DAY_MS,
+    refund: 30 * DAY_MS,
+  };
+
   /** The setup of a Braintree connection; `main` without a name. */
   static create(name?: string): PaymentBraintreeSetup {
     return new PaymentBraintreeSetup(
@@ -700,15 +709,15 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
       const data = await this._call<{
         acceptDispute?: { dispute?: BraintreeDispute | null } | null;
       }>(native, ACCEPT_DISPUTE, { input }, signal, op);
-      return this._disputeOf(
-        data.acceptDispute?.dispute ?? (await this._dispute(native, wire.disputeId, signal, op)),
-      );
+      return this._answeredDispute(native, data.acceptDispute?.dispute, wire, signal);
     }
-    const current = await this._dispute(native, wire.disputeId, signal, op);
+    const current = await this.readFirst(op, () =>
+      this._dispute(native, wire.disputeId, signal, op),
+    );
     const isAdded = (current.evidence ?? []).some((e) => e.content === wire.evidence);
     if (isAdded && current.status !== 'OPEN') {
       // The same answer was given before: nothing to send again.
-      return this._disputeOf(current);
+      return this.readFirst(op, () => Promise.resolve(this._disputeOf(current)));
     }
     if (!isAdded) {
       await this._call(
@@ -722,9 +731,7 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
     const data = await this._call<{
       finalizeDispute?: { dispute?: BraintreeDispute | null } | null;
     }>(native, FINALIZE_DISPUTE, { input }, signal, op);
-    return this._disputeOf(
-      data.finalizeDispute?.dispute ?? (await this._dispute(native, wire.disputeId, signal, op)),
-    );
+    return this._answeredDispute(native, data.finalizeDispute?.dispute, wire, signal);
   }
 
   /**
@@ -773,7 +780,8 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
     signal: AbortSignal,
   ): Promise<void> {
     const op = 'delete-customer';
-    for (const method of await this._methods(native, customerId, signal, op)) {
+    const methods = await this.readFirst(op, () => this._methods(native, customerId, signal, op));
+    for (const method of methods) {
       if (method.id !== undefined) {
         await this._call(
           native,
@@ -1154,6 +1162,19 @@ export class PaymentBraintree extends PaymentBase<HttpClient, PaymentBraintreeOp
    */
   private _globalId(type: 'transaction' | 'dispute', legacyId: string): string {
     return Buffer.from(`${type}_${legacyId}`, 'utf8').toString('base64').replace(/=+$/, '');
+  }
+
+  /** The dispute an answer gave back, read when it gave none. */
+  private _answeredDispute(
+    native: HttpClient,
+    dispute: BraintreeDispute | null | undefined,
+    wire: WireDisputeAnswer,
+    signal: AbortSignal,
+  ): Promise<PaymentDispute> {
+    const op = 'answer-dispute';
+    return this.readBack(op, async () =>
+      this._disputeOf(dispute ?? (await this._dispute(native, wire.disputeId, signal, op))),
+    );
   }
 
   /**

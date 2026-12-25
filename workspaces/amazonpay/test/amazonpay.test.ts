@@ -15,6 +15,7 @@ import {
   PaymentSignatureError,
   PaymentUnavailableError,
   PaymentUnsupportedError,
+  PaymentOutcomeUnknownError,
   payments,
   type PaymentErrorClass,
 } from '@leyyo/payment';
@@ -489,6 +490,84 @@ describe('notifications', () => {
     );
   });
 
+  /** A forged notification whose certificate is asked from `url`. */
+  const forgedOf = (url: string): Parameters<PaymentAmazonpay['verify']>[0] =>
+    postOf({ ...snsOf({ Type: 'Notification', Message: '{}' }), SigningCertURL: url });
+
+  test('[payment-t553] ever-new certificate names fetch 20 a minute at most, and never lock out a certificate that is kept', async () => {
+    const payment = await connected({ snsBaseUrl: api.url() });
+    await payment.verify(ipnOf('OTHER', 'x'));
+    const before = api.requests().length;
+    api.next.push(...Array.from({ length: 60 }, () => ({ status: 404 })));
+    let last: unknown;
+    for (let index = 0; index < 60; index++) {
+      last = await testTool.rejectionOf(
+        payment.verify(forgedOf(CERT_URL.replace('velo', `n${String(index)}`))),
+      );
+    }
+    api.next.length = 0;
+    // The genuine one above took one of them.
+    assert.equal(since(before).length, 19);
+    // A 5xx: SNS sends a genuine notification under a new certificate again.
+    assert.ok(last instanceof PaymentProviderError, String(last));
+    assert.equal(last.params['reason'], 'certificate-fetch');
+    assert.equal((await payment.verify(ipnOf('OTHER', 'x'))).length, 1);
+  });
+
+  test('[payment-t547] a certificate that cannot be fetched never takes an optional connection down, and is not asked again at once', async () => {
+    attachFetch();
+    const payment = PaymentAmazonpay.create()
+      .configure({ ...KEYS, baseUrl: api.url(), snsBaseUrl: api.url() })
+      .optional()
+      .attach();
+    await payment.connect();
+    const before = api.requests().length;
+    api.next.push({ status: 503 });
+    const forged = forgedOf(CERT_URL.replace('velo', 'f0'));
+    for (let round = 0; round < 3; round++) {
+      const e = await testTool.rejectionOf(payment.verify(forged));
+      // A 5xx, so SNS sends a genuine one again; a 4xx would end its tries.
+      assert.ok(e instanceof PaymentProviderError, String(e));
+      assert.equal(e.params['reason'], 'certificate-fetch');
+      assert.equal((await payment.get(CHARGE)).id, CHARGE);
+    }
+    assert.equal(since(before).filter((r) => r.path.endsWith('.pem')).length, 1);
+    // A certificate SNS does not have, or a file that is none.
+    for (const [name, reply] of [
+      ['f1', { status: 404 }],
+      ['f2', { body: 'no certificate' }],
+    ] as const) {
+      api.next.push(reply);
+      const start = api.requests().length;
+      for (let round = 0; round < 3; round++) {
+        const e = await testTool.rejectionOf(
+          payment.verify(forgedOf(CERT_URL.replace('velo', name))),
+        );
+        assert.ok(e instanceof PaymentSignatureError, String(e));
+        assert.equal(e.params['reason'], 'certificate');
+      }
+      assert.equal(since(start).length, 1, name);
+    }
+  });
+
+  test('[payment-t548] concurrent notifications ask for a certificate once; a name that is no SNS region or file is not fetched', async () => {
+    const payment = await connected({ snsBaseUrl: api.url() });
+    const before = api.requests().length;
+    await Promise.all(Array.from({ length: 5 }, () => payment.verify(ipnOf('OTHER', 'x'))));
+    assert.equal(since(before).length, 1);
+    const sent = api.requests().length;
+    for (const url of [
+      'https://sns.velo1234.amazonaws.com/SimpleNotificationService-velo.pem',
+      'https://sns.us-east-1.amazonaws.com/other/file.pem',
+      `${CERT_URL}?n=1`,
+    ]) {
+      const e = await testTool.rejectionOf(payment.verify(forgedOf(url)));
+      assert.ok(e instanceof PaymentSignatureError, String(e));
+      assert.equal(e.params['reason'], 'certificate-url', url);
+    }
+    assert.equal(api.requests().length, sent);
+  });
+
   test('[payment-t357] a subscription is confirmed by its SubscribeURL on an SNS host', async () => {
     const payment = await connected({ snsBaseUrl: api.url() });
     const before = api.requests().length;
@@ -659,5 +738,104 @@ describe('signatures', () => {
     );
     await payment.close();
     assert.throws(() => payment.signPayload(payload), PaymentUnavailableError);
+  });
+});
+
+describe('a capture asked again, or half told', () => {
+  test('[payment-t556] a capture asked again answers the captured charge and captures nothing more', async () => {
+    const payment = await connected();
+    for (const amount of [undefined, { value: 1050, currency: 'USD' }]) {
+      const before = api.requests().length;
+      const again = await payment.capture({ paymentId: SESSION, amount, idempotencyKey: 'c1' });
+      testMatch.like(again, { id: SESSION, status: 'succeeded', capturedAmount: { value: 1050 } });
+      assert.equal(since(before).filter((r) => r.method === 'POST').length, 0);
+    }
+    // Another amount is another capture: Amazon Pay decides.
+    const before = api.requests().length;
+    await payment.capture({ paymentId: SESSION, amount: { value: 900, currency: 'USD' } });
+    assert.equal(since(before).filter((r) => r.path.endsWith('/capture')).length, 1);
+  });
+
+  test('[payment-t563] a completed session whose charge cannot be read is an unknown outcome', async () => {
+    const payment = await connected();
+    api.next.push(sessionOf('Open'), sessionOf('Completed'), errorOf(429, 'TooManyRequests'));
+    const e = await testTool.rejectionOf(payment.capture({ paymentId: SESSION }));
+    assert.ok(e instanceof PaymentOutcomeUnknownError, String(e));
+    assert.equal(e.params['reason'], 'not-read-back');
+  });
+});
+
+describe('a change that fails before it is sent', () => {
+  test('[payment-t577] a capture, a cancel or a refund whose first read fails is told as that read, never as an unknown outcome', async () => {
+    const payment = await connected();
+    for (const change of [
+      () => payment.capture({ paymentId: SESSION }),
+      () => payment.cancel({ paymentId: SESSION }),
+      () => payment.refund({ paymentId: SESSION }),
+    ]) {
+      const before = api.requests().length;
+      api.next.push({ status: 503, body: {} });
+      const e = await testTool.rejectionOf(change());
+      assert.ok(e instanceof PaymentUnavailableError, String(e));
+      assert.equal(api.requests().length - before, 1);
+    }
+    // An answer without what the change needs of it: still nothing was sent.
+    const before = api.requests().length;
+    api.next.push({
+      status: 200,
+      body: { checkoutSessionId: SESSION, statusDetails: { state: 'Open' } },
+    });
+    const e = await testTool.rejectionOf(payment.capture({ paymentId: SESSION }));
+    assert.ok(e instanceof PaymentProviderError, String(e));
+    assert.equal(api.requests().length - before, 1);
+  });
+});
+
+describe('a dispute answered, its read after it failed', () => {
+  test('[payment-t591] an answer the provider took whose dispute cannot be read is an unknown outcome', async () => {
+    const payment = await connected();
+    for (const status of [404, 429]) {
+      const before = api.requests().length;
+      api.next.push({ status: 200, body: {} }, { status, body: {} });
+      const e = await testTool.rejectionOf(
+        payment.answerDispute({ disputeId: 'P01-DISPUTE', action: 'accept' }),
+      );
+      assert.ok(e instanceof PaymentOutcomeUnknownError, String(e));
+      assert.equal(e.params['reason'], 'not-read-back');
+      assert.equal(api.requests().length - before, 2);
+    }
+  });
+});
+
+describe('a full refund asked again after its answer was lost', () => {
+  test('[payment-t598] with its own key, nothing left is an unknown outcome, since the refund may be the one of the key', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const refunded = { refundedAmount: { amount: '10.50', currencyCode: 'USD' } };
+    api.next.push(chargeOf('Captured', refunded));
+    const e = await testTool.rejectionOf(
+      payment.refund({ paymentId: CHARGE, idempotencyKey: 'refund-7' }),
+    );
+    assert.ok(e instanceof PaymentOutcomeUnknownError, String(e));
+    testMatch.like(e.params, { reason: 'nothing-left', op: 'refund', idempotencyKey: 'refund-7' });
+    // Nothing is sent a second time.
+    assert.deepEqual(
+      api
+        .requests()
+        .slice(before)
+        .filter((r) => r.method === 'POST'),
+      [],
+    );
+  });
+
+  test('[payment-t607] a charge of which nothing was captured is refused, not an unknown outcome', async () => {
+    const payment = await connected();
+    const captureAmount = { amount: '0.00', currencyCode: 'USD' };
+    api.next.push(chargeOf('Authorized', { captureAmount }));
+    const e = await testTool.rejectionOf(
+      payment.refund({ paymentId: CHARGE, idempotencyKey: 'refund-7' }),
+    );
+    assert.ok(e instanceof PaymentRejectedError, String(e));
+    assert.equal(e.params['reason'], 'not-captured');
   });
 });

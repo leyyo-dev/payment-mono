@@ -375,7 +375,8 @@ export class BillingPaddle extends BillingBase<HttpClient, BillingPaddleOptions>
   ): Promise<BillingSubscription> {
     const kept = wire.items.every((i) => i.quantity !== undefined)
       ? []
-      : ((await this._read(native, wire.subscriptionId, signal)).items ?? []);
+      : ((await this.readFirst('change', () => this._read(native, wire.subscriptionId, signal)))
+          .items ?? []);
     const { body } = await native.patch<PaddleAnswer<PaddleSubscription>>(
       this._pathOf(wire.subscriptionId),
       {
@@ -417,8 +418,10 @@ export class BillingPaddle extends BillingBase<HttpClient, BillingPaddleOptions>
     wire: WireResume,
     signal: AbortSignal,
   ): Promise<BillingSubscription> {
-    const current = await this._read(native, wire.subscriptionId, signal);
-    const subscription = this._subscriptionOf(current, 'resume');
+    const { current, subscription } = await this.readFirst('resume', async () => {
+      const read = await this._read(native, wire.subscriptionId, signal);
+      return { current: read, subscription: this._subscriptionOf(read, 'resume') };
+    });
     if (subscription.status === 'canceled') {
       this._reject('resume', subscription.providerStatus);
     }

@@ -53,6 +53,8 @@ import {
   type PaymentSquareOptions,
 } from './config/square.config.ts';
 
+const DAY_MS = 86_400_000;
+
 /** The setup of `PaymentSquare`: `.configure(...)`, `.attach()`. */
 export class PaymentSquareSetup extends PaymentSetup<PaymentSquare, PaymentSquareOptions> {}
 
@@ -226,6 +228,12 @@ export class PaymentSquare extends PaymentBase<HttpClient, PaymentSquareOptions>
     'saved-customers',
     'saved-methods',
   ];
+
+  /** Square does not say how long it keeps a key: a day is taken. */
+  override readonly keyLifetimesMs: Readonly<Partial<Record<PaymentOperation, number>>> = {
+    create: DAY_MS,
+    refund: DAY_MS,
+  };
 
   /** The setup of a Square connection; `main` without a name. */
   static create(name?: string): PaymentSquareSetup {
@@ -417,7 +425,18 @@ export class PaymentSquare extends PaymentBase<HttpClient, PaymentSquareOptions>
         { signal, retry: false },
       );
     }
-    return this._action(native, `${id}/complete`, signal);
+    try {
+      return await this._action(native, `${id}/complete`, signal);
+    } catch (e) {
+      const { amount } = wire;
+      if (amount === undefined) {
+        throw e;
+      }
+      // The payment stays lowered: a later capture in full would take this amount only.
+      const error = this.mapError(e, 'capture');
+      error.params = { ...error.params, loweredTo: amount.value };
+      throw error;
+    }
   }
 
   protected override async cancelPayment(
@@ -439,11 +458,18 @@ export class PaymentSquare extends PaymentBase<HttpClient, PaymentSquareOptions>
     this._checkKey(wire.idempotencyKey, 'refund');
     let amount: PaymentAmount | undefined = wire.amount;
     if (amount === undefined) {
-      const payment = await this._read(native, wire.paymentId, signal);
+      const payment = await this.readFirst('refund', () =>
+        this._read(native, wire.paymentId, signal),
+      );
       const total = payment.total_money ?? payment.amount_money;
       const left = (total?.amount ?? 0) - (payment.refunded_money?.amount ?? 0);
       if (total?.currency === undefined || left <= 0) {
-        throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
+        const error = this.notSent(
+          new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' }),
+          'refund',
+        );
+        // A refund of Square names no key, so the one of this key cannot be looked up.
+        throw total?.currency === undefined ? error : this.nothingLeft(wire, error);
       }
       amount = { value: left, currency: total.currency };
     }
@@ -577,7 +603,10 @@ export class PaymentSquare extends PaymentBase<HttpClient, PaymentSquareOptions>
     customerId: string,
     signal: AbortSignal,
   ): Promise<void> {
-    for (const card of await this._cardsOf(native, customerId, signal)) {
+    const cards = await this.readFirst('delete-customer', () =>
+      this._cardsOf(native, customerId, signal),
+    );
+    for (const card of cards) {
       if (typeof card.id === 'string') {
         await this._disable(native, card.id, signal);
       }

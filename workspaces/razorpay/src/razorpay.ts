@@ -31,6 +31,8 @@ import {
   type WireRefund,
   type PaymentOperation,
   type PaymentTransport,
+  type PaymentKeyLookup,
+  type PaymentMade,
 } from '@leyyo/payment';
 import {
   HttpClient,
@@ -79,6 +81,8 @@ interface RazorpayRefund {
   readonly status?: string;
   readonly amount?: number;
   readonly currency?: string;
+  /** An empty list when there are none. */
+  readonly notes?: Readonly<Record<string, unknown>> | readonly unknown[];
 }
 
 /** A Dispute, with what the driver reads. */
@@ -151,6 +155,10 @@ const RETRIEVAL = 'retrieval';
 
 /** The note key of the reference of an order. */
 const REFERENCE_KEY = 'reference';
+/** The largest page of Razorpay, and how many a lookup reads. */
+const LIST_PAGE = 100;
+const MAX_LIST_PAGES = 20;
+
 /** The most notes Razorpay keeps, and the longest value. */
 const MAX_NOTES = 15;
 const MAX_NOTE = 256;
@@ -306,7 +314,7 @@ export class PaymentRazorpay extends PaymentBase<HttpClient, PaymentRazorpayOpti
     wire: WireCapture,
     signal: AbortSignal,
   ): Promise<Payment> {
-    const read = await this._read(native, wire.paymentId, signal);
+    const read = await this.readFirst('capture', () => this._read(native, wire.paymentId, signal));
     const { body } = await native.post<RazorpayPayment>(
       `v1/payments/${encodeURIComponent(wire.paymentId)}/capture`,
       { amount: read.amount, currency: read.currency },
@@ -323,15 +331,31 @@ export class PaymentRazorpay extends PaymentBase<HttpClient, PaymentRazorpayOpti
     if (!REFUND_KEY.test(wire.idempotencyKey)) {
       this.refuse('refund', 'idempotency-key');
     }
+    const key = this.markOf(wire);
     const body = {
       amount: wire.amount?.value,
       receipt: wire.reference,
-      notes: wire.reason === undefined ? undefined : { reason: wire.reason.slice(0, MAX_NOTE) },
+      // The key too, so a repeat finds its own refund.
+      notes: {
+        ...(wire.reason === undefined ? {} : { reason: wire.reason.slice(0, MAX_NOTE) }),
+        refund_key: key,
+      },
     };
-    const { body: refund } = await native.post<RazorpayRefund>(
-      `v1/payments/${encodeURIComponent(wire.paymentId)}/refund`,
-      body,
-      { headers: { 'X-Refund-Idempotency': wire.idempotencyKey }, signal, retry: false },
+    const path = `v1/payments/${encodeURIComponent(wire.paymentId)}/refund`;
+    const refund = await this.sendOnce(
+      wire,
+      'refund',
+      () => this._madeOf(native, `${path}s`, key, signal),
+      async () => {
+        const answer = await native.post<RazorpayRefund>(path, body, {
+          headers: { 'X-Refund-Idempotency': wire.idempotencyKey },
+          signal,
+          retry: false,
+        });
+        return answer.body;
+      },
+      // No code names a key it knows with another body, only the text of its `400`.
+      (e) => /idempoten/i.test(this._descriptionOf(e)),
     );
     const { id, status } = refund;
     const amount = this._moneyOf(refund.amount, refund.currency);
@@ -345,6 +369,41 @@ export class PaymentRazorpay extends PaymentBase<HttpClient, PaymentRazorpayOpti
       providerStatus: status,
       amount,
     };
+  }
+
+  /** The refund of a payment whose notes have the mark, page after page. */
+  private async _madeOf(
+    native: HttpClient,
+    path: string,
+    key: string,
+    signal: AbortSignal,
+  ): Promise<PaymentKeyLookup<PaymentMade<RazorpayRefund>>> {
+    for (let page = 0; page < MAX_LIST_PAGES; page++) {
+      const { body } = await native.get<{ items?: readonly RazorpayRefund[] }>(path, {
+        query: { count: LIST_PAGE, skip: page * LIST_PAGE },
+        signal,
+        retry: false,
+      });
+      const items = body.items ?? [];
+      const answer = items.find(
+        (r) => r.status !== 'failed' && r.notes !== undefined && this._noteOf(r.notes) === key,
+      );
+      if (answer !== undefined) {
+        return {
+          made: { answer, amount: this._moneyOf(answer.amount, answer.currency) },
+          isComplete: true,
+        };
+      }
+      if (items.length < LIST_PAGE) {
+        return { isComplete: true };
+      }
+    }
+    return { isComplete: false };
+  }
+
+  /** The key in the notes of a refund. */
+  private _noteOf(notes: object): unknown {
+    return (notes as Readonly<Record<string, unknown>>)['refund_key'];
   }
 
   protected override async readDispute(
@@ -412,6 +471,12 @@ export class PaymentRazorpay extends PaymentBase<HttpClient, PaymentRazorpayOpti
     }
     const event = JSON.parse(wire.text) as RazorpayEvent;
     return Promise.resolve([this._eventOf(event, wire.headers['x-razorpay-event-id'])]);
+  }
+
+  private _descriptionOf(e: unknown): string {
+    const body =
+      e instanceof BaseError ? (e.sensitive['body'] as RazorpayError | undefined) : undefined;
+    return body?.error?.description ?? '';
   }
 
   protected override errorReasonOf(e: unknown): string | undefined {

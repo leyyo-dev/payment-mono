@@ -234,6 +234,9 @@ export function answerOf(request: TestHttpRequest, count: number): TestHttpReply
   if (path === '/v1/checkout/sessions') {
     return sessionOf(count);
   }
+  if (path === '/v1/refunds' && request.method === 'GET') {
+    return { status: 200, body: { data: [], has_more: false } };
+  }
   if (path === '/v1/refunds') {
     const form = formOf(request);
     return refundOf(count, Number(form['amount'] ?? 1050), form['payment_intent'] ?? '');

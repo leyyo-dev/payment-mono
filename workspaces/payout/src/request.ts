@@ -40,6 +40,12 @@ export interface PayoutCreateRequest {
    * a new one. 4 to 36 characters of letters, digits, `-` and `_`.
    */
   readonly idempotencyKey?: string | undefined;
+  /**
+   * When the call was first tried with this key, for a repeat: a provider keeps a key for a time
+   * only (`keyLifetimesMs`) and does the work again after it. A repeat later than that is not sent
+   * and fails as an unknown outcome (`reason: 'key-expired'`). Needs `idempotencyKey`.
+   */
+  readonly firstTriedAt?: Date | undefined;
 }
 
 /** A recipient as drivers get it, checked: only the fields of its kind. */
@@ -57,6 +63,8 @@ export interface WireRecipient {
 
 /** A payout as drivers get it, checked. */
 export interface WirePayoutCreate {
+  /** Whether the caller gave the key, so the call may repeat one whose answer was lost. */
+  readonly isKeyGiven?: boolean | undefined;
   /** The key of the call, given or generated. */
   readonly idempotencyKey: string;
   readonly amount: WireAmount;

@@ -22,7 +22,10 @@ const TYPES = new Set(['Notification', 'SubscriptionConfirmation', 'UnsubscribeC
  * The host of an SNS endpoint: `sns.<region>.amazonaws.com` (and `.com.cn` in China), the only one
  * a certificate or a subscription URL is taken from.
  */
-const SNS_HOST = /^sns\.[a-z0-9-]+\.amazonaws\.com(\.cn)?$/;
+const SNS_HOST = /^sns\.[a-z]{2,4}(-[a-z]+){1,2}-\d{1,2}\.amazonaws\.com(\.cn)?$/;
+
+/** The path of a certificate of SNS. */
+const CERTIFICATE_PATH = /^\/SimpleNotificationService(-[A-Za-z0-9]+)?\.pem$/;
 
 /** The algorithm of each `SignatureVersion`. */
 const ALGORITHMS: Readonly<Record<string, string>> = { '1': 'RSA-SHA1', '2': 'RSA-SHA256' };
@@ -30,8 +33,27 @@ const ALGORITHMS: Readonly<Record<string, string>> = { '1': 'RSA-SHA1', '2': 'RS
 /** The most certificates kept; SNS rotates its certificate rarely. */
 const MAX_CERTIFICATES = 16;
 
-/** The text of a URL, fetched by the connection's client. */
-type FetchText = (url: URL) => Promise<string>;
+/** How long a certificate that could not be had is not asked again: 30 seconds. */
+const FAILURE_TTL_MS = 30_000;
+
+/** The most failed certificates kept: their names come from notifications not verified yet. */
+const MAX_FAILURES = 256;
+
+/**
+ * The most certificates fetched a minute: a notification names its certificate before it is
+ * verified, so ever-new names would make a request each. SNS rotates its certificate rarely.
+ */
+const MAX_FETCHES = 20;
+const FETCH_WINDOW_MS = 60_000;
+
+/** The text of a URL, fetched by the connection's client; `undefined` when SNS does not have it. */
+type FetchText = (url: URL) => Promise<string | undefined>;
+
+/** A certificate that could not be had; `error` when the request failed. */
+interface CertificateFailure {
+  readonly untilMs: number;
+  readonly error?: Error;
+}
 
 /**
  * Verifies messages of Amazon SNS, as Amazon's own validators do: the certificate is taken only
@@ -42,15 +64,21 @@ type FetchText = (url: URL) => Promise<string>;
  */
 export class AmazonpaySns {
   private readonly _certificates = new Map<string, X509Certificate>();
+  private readonly _failures = new Map<string, CertificateFailure>();
+  private readonly _pending = new Map<string, Promise<X509Certificate | undefined>>();
+  /** When the certificates of the last minute were fetched. */
+  private _fetchedAtMs: readonly number[] = [];
 
   /**
    * @param _fetchText fetches the text of a certificate or a subscription URL.
    * @param _baseUrl when given, the path of an SNS URL is fetched from here instead of its host
    * (a proxy, a test server); the host of the URL is still checked.
+   * @param _tooMany the error of a certificate that is not fetched, over `MAX_FETCHES`.
    */
   constructor(
     private readonly _fetchText: FetchText,
     private readonly _baseUrl: string | undefined,
+    private readonly _tooMany: () => Error,
   ) {}
 
   /**
@@ -100,7 +128,7 @@ export class AmazonpaySns {
       return 'signature-version';
     }
     const url = this.snsUrlOf(message.SigningCertURL);
-    if (!url?.pathname.endsWith('.pem')) {
+    if (url?.search !== '' || !CERTIFICATE_PATH.test(url.pathname)) {
       return 'certificate-url';
     }
     const certificate = await this._certificateOf(url);
@@ -122,8 +150,7 @@ export class AmazonpaySns {
     if (url === undefined) {
       return false;
     }
-    await this._fetchText(this._targetOf(url));
-    return true;
+    return (await this._fetchText(this._targetOf(url))) !== undefined;
   }
 
   /** An `https` URL of an SNS host; `undefined` for any other. */
@@ -139,28 +166,78 @@ export class AmazonpaySns {
       : undefined;
   }
 
-  /** The certificate of a URL, from the cache or fetched; `undefined` when it is no certificate. */
+  /**
+   * The certificate of a URL, from the cache or fetched, once for concurrent calls; `undefined`
+   * when it is no certificate. A failure is kept for `FAILURE_TTL_MS`. Over `MAX_FETCHES` a minute
+   * nothing is fetched: a certificate that is kept still serves, a new one waits for the sender's
+   * next try.
+   */
   private async _certificateOf(url: URL): Promise<X509Certificate | undefined> {
     const key = url.href;
     const cached = this._certificates.get(key);
     if (cached !== undefined) {
       return cached;
     }
-    const pem = await this._fetchText(this._targetOf(url));
-    let certificate: X509Certificate;
+    const failure = this._failures.get(key);
+    if (failure !== undefined && failure.untilMs > Date.now()) {
+      if (failure.error !== undefined) {
+        throw failure.error;
+      }
+      return undefined;
+    }
+    let pending = this._pending.get(key);
+    if (pending === undefined) {
+      const now = Date.now();
+      this._fetchedAtMs = this._fetchedAtMs.filter((at) => at > now - FETCH_WINDOW_MS);
+      if (this._fetchedAtMs.length >= MAX_FETCHES) {
+        throw this._tooMany();
+      }
+      this._fetchedAtMs = [...this._fetchedAtMs, now];
+      pending = this._fetchCertificate(url, key).finally(() => this._pending.delete(key));
+      this._pending.set(key, pending);
+    }
+    return pending;
+  }
+
+  /** Fetches a certificate and keeps it, or its failure. */
+  private async _fetchCertificate(url: URL, key: string): Promise<X509Certificate | undefined> {
+    this._failures.delete(key);
+    let certificate: X509Certificate | undefined;
     try {
-      certificate = new X509Certificate(pem);
+      certificate = this._parse(await this._fetchText(this._targetOf(url)));
+    } catch (error) {
+      if (error instanceof Error) {
+        const untilMs = Date.now() + FAILURE_TTL_MS;
+        this._keep(this._failures, key, { untilMs, error }, MAX_FAILURES);
+      }
+      throw error;
+    }
+    if (certificate === undefined) {
+      this._keep(this._failures, key, { untilMs: Date.now() + FAILURE_TTL_MS }, MAX_FAILURES);
+    } else {
+      this._keep(this._certificates, key, certificate, MAX_CERTIFICATES);
+    }
+    return certificate;
+  }
+
+  /** The certificate of a PEM text; `undefined` when it is none. */
+  private _parse(pem: string | undefined): X509Certificate | undefined {
+    try {
+      return pem === undefined ? undefined : new X509Certificate(pem);
     } catch {
       return undefined;
     }
-    if (this._certificates.size >= MAX_CERTIFICATES) {
-      const [oldest] = this._certificates.keys();
+  }
+
+  /** Adds an entry to a cache of at most `max`, in place of the oldest one. */
+  private _keep<V>(cache: Map<string, V>, key: string, value: V, max: number): void {
+    if (cache.size >= max) {
+      const [oldest] = cache.keys();
       if (oldest !== undefined) {
-        this._certificates.delete(oldest);
+        cache.delete(oldest);
       }
     }
-    this._certificates.set(key, certificate);
-    return certificate;
+    cache.set(key, value);
   }
 
   /** Where a checked SNS URL is fetched from: itself, or its path and query on the base URL. */

@@ -124,6 +124,13 @@ Alipay+ and the Turkish banks' virtual POS have no package; why is in the decisi
    `idempotentOperations` (all five by default; none for Paddle, PayTR and iyzico; refunds for
    Razorpay and WeChat Pay, whose `out_refund_no` is the key without a reference) carry the key
    with their error, so no error tells to repeat a call with a key the provider ignores.
+   Providers forget keys (Mollie after an hour), so a repeat with the caller's own key looks for the
+   first one by a hash of the key kept with it (`sendOnce`, `markOf`), and where nothing can be
+   kept, a repeat told by `firstTriedAt` after `keyLifetimesMs` is refused as an unknown outcome
+   (2026-12-24, payment-t608 to payment-t621). What is found is answered only when it is what the
+   call asks for (amount, recipient, items), and nothing is sent when not everything could be read;
+   both are decided once, in `paymentKeyTool` (payment-t624 to payment-t638). Times a provider does not publish are taken as a day.
+
 7. **Notifications are verified by the connection** (2026-11-21, changed from "a pure function
    over the headers and the raw body"): `verify({ headers, body })` is an operation of the
    connection, since its secrets live in the connection's config and three providers cannot be
@@ -321,8 +328,9 @@ webhook setup, its errors, the documents it relied on and its live test. In shor
     Mercado Pago, Craftgate, iyzico, PayTR and Checkout.com take the amount without its currency.
     The payment's currency comes from `paymentCurrencyOf`, a read (`get`) by default, so a partial
     capture or refund costs one more call; Braintree and WeChat Pay answer it from their one
-    currency, Adyen (no `get`) is not checked. A connection that breaks after the request left
-    (`ECONNRESET`, `ECONNABORTED`, `EPIPE`, `ETIMEDOUT`, `UND_ERR_SOCKET`, also in the cause chain)
+    currency, Adyen (no `get`) is not checked. A connection that fails with any code but those of a
+    connection never made (`NEVER_SENT`, also in the cause chain; turned around on 2026-12-24, it was
+    a list of the codes of a broken one)
     is `PaymentOutcomeUnknownError` (502) for an operation that changes something, not
     `PaymentUnavailableError`: the provider may have done the work, so it is read before anything
     else; a refused connection, a DNS failure or a connection not made in time stays unavailable,
@@ -333,6 +341,11 @@ webhook setup, its errors, the documents it relied on and its live test. In shor
     (`PaymentUnavailableError`, `PaymentProviderError`), and Braintree and iyzico, whose failures
     come in the body, ask `classOfFailure`. A read keeps its class, so a 502 or 503 of `get` or
     `ping` still marks an optional connection down, and a 500 of a read stays a provider error.
+    An answer to a change that cannot be read is an unknown outcome too (2026-12-24): only a clear
+    refusal, or a request that certainly never left, is told as such. A full refund with a key of
+    the caller's own that finds nothing left is one too (`nothing-left`, `nothingLeft` of the base),
+    unless the provider tells the refund of that key (its hash is in the refund's metadata); a
+    refund of the same reference is only named (payment-t596 to payment-t607).
 
 19. **A connection opens on its first operation** (2026-11-27, `dsr.3.8`): `PaymentHost` reads and
     checks the config of every connection at bootstrap, so a wrong value still stops the start,

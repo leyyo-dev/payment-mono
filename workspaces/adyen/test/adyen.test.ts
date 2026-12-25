@@ -182,7 +182,7 @@ describe('requests', () => {
     });
     assert.ok(reversal.id.startsWith('MOD'));
     api.next.push({ status: 201, body: { paymentPspReference: 'PSP8', status: 'received' } });
-    await assert.rejects(payment.refund({ paymentId: 'PSP8' }), PaymentProviderError);
+    await assert.rejects(payment.refund({ paymentId: 'PSP8' }), PaymentOutcomeUnknownError);
   });
 
   test("[payment-t48] Adyen's own digits: CLP and ISK times 100, IDR and CVE without decimals", async () => {
@@ -327,7 +327,7 @@ describe('saved methods', () => {
     api.next.push({ status: 201, body: {} });
     await assert.rejects(
       payment.saveMethod({ customerId: 'C-1', paymentMethod: CARD }),
-      PaymentProviderError,
+      PaymentOutcomeUnknownError,
     );
     const listed = await payment.listMethods('C-1');
     assert.equal(
@@ -561,7 +561,10 @@ describe('errors', () => {
       assert.ok(e instanceof cls, `${String(reply.status)}: ${String(e)}`);
     }
     api.next.push({ status: 200, body: { resultCode: 'Authorised' } });
-    await assert.rejects(payment.create({ ...ORDER, paymentMethod: CARD }), PaymentProviderError);
+    await assert.rejects(
+      payment.create({ ...ORDER, paymentMethod: CARD }),
+      PaymentOutcomeUnknownError,
+    );
   });
 
   test('[payment-t54] a server nothing listens on, the live address, no key', async () => {

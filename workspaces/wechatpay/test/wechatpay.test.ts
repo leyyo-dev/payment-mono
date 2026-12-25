@@ -13,6 +13,7 @@ import {
   PaymentRejectedError,
   PaymentSignatureError,
   PaymentUnavailableError,
+  PaymentOutcomeUnknownError,
   payments,
   type PaymentErrorClass,
 } from '@leyyo/payment';
@@ -435,5 +436,27 @@ describe("signatures: the vectors of WeChat Pay's own SDK (wechatpay-go)", () =>
         associatedData: 'payscore',
       }),
     );
+  });
+});
+
+describe('a change made, its read after it failed', () => {
+  test('[payment-t562] a closed order that cannot be read is an unknown outcome', async () => {
+    const payment = await connected();
+    api.next.push(signedOf(undefined, 204), errorOf(429, 'FREQUENCY_LIMITED'));
+    const e = await testTool.rejectionOf(payment.cancel({ paymentId: 'R-1001' }));
+    assert.ok(e instanceof PaymentOutcomeUnknownError, String(e));
+  });
+});
+
+describe('a change that fails before it is sent', () => {
+  test('[payment-t583] a refund whose first read fails is told as that read, never as an unknown outcome', async () => {
+    const payment = await connected();
+    for (const change of [() => payment.refund({ paymentId: 'R-1001' })]) {
+      const before = api.requests().length;
+      api.next.push({ status: 503, body: {} });
+      const e = await testTool.rejectionOf(change());
+      assert.ok(e instanceof PaymentUnavailableError, String(e));
+      assert.equal(api.requests().length - before, 1);
+    }
   });
 });

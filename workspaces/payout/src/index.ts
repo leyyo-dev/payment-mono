@@ -7,6 +7,7 @@ export {
   PayoutBase,
   type PayoutBaseLeyyo,
   type PayoutErrorClass,
+  type PayoutMade,
   type PayoutOptions,
   type PayoutSettings,
   type PayoutTransport,

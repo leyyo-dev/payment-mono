@@ -11,6 +11,8 @@ import {
   PaymentNotFoundError,
   PaymentProviderError,
   PaymentQuotaError,
+  PaymentConflictError,
+  PaymentOutcomeUnknownError,
   PaymentRejectedError,
   PaymentSetup,
   PaymentTimeoutError,
@@ -52,6 +54,7 @@ import {
   oidcClientCredentials,
   OidcTokenRefusedError,
 } from '@leyyo/http';
+import { PaypalCertificates } from './paypal-certificates.ts';
 import {
   PAYMENT_PAYPAL_BASE_URL,
   PaymentPaypalConfig,
@@ -79,12 +82,14 @@ interface PaypalPart {
   readonly status?: string;
   readonly amount?: PaypalMoney;
   readonly custom_id?: string;
+  readonly invoice_id?: string;
   readonly supplementary_data?: { readonly related_ids?: { readonly order_id?: string } };
 }
 
 /** A purchase unit of an order, with what the driver reads. */
 interface PaypalUnit {
   readonly custom_id?: string;
+  readonly invoice_id?: string;
   readonly amount?: PaypalMoney;
   readonly payee?: { readonly merchant_id?: string };
   /** Only on an order made with `splits`: the driver always sends one there. */
@@ -204,9 +209,6 @@ const CERT_HOSTS: ReadonlySet<string> = new Set([
   'api-m.sandbox.paypal.com',
 ]);
 
-/** The most certificates a connection keeps. */
-const MAX_CERTIFICATES = 16;
-
 const SIGNATURE_HEADERS = {
   auth_algo: 'paypal-auth-algo',
   cert_url: 'paypal-cert-url',
@@ -313,6 +315,17 @@ const ISSUES: Readonly<Partial<Record<string, PaymentErrorClass>>> = {
   invalid_client: PaymentAuthenticationError,
 };
 
+/** The issue of a key PayPal knows with another body. */
+const REUSED = 'PAYPAL_REQUEST_ID_PREVIOUSLY_USED';
+
+/** The classes of a refusal of a change to a capture or authorization that is done. */
+const KEY_REFUSALS: readonly PaymentErrorClass[] = [
+  PaymentRejectedError,
+  PaymentConflictError,
+  PaymentDeclinedError,
+  PaymentNotFoundError,
+];
+
 /**
  * PayPal over its Orders API v2, Payments API v2, Payment Method Tokens API v3 and Disputes API
  * v1 through `HttpClient` of `@leyyo/http`, without the SDK: an OAuth token of the
@@ -327,7 +340,10 @@ const ISSUES: Readonly<Partial<Record<string, PaymentErrorClass>>> = {
  */
 export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions> {
   /** PayPal's certificates by address, kept until they expire. */
-  private readonly _certificates = new Map<string, X509Certificate>();
+  private readonly _certificates = new PaypalCertificates(
+    (url) => this._fetchCertificate(url),
+    () => this._certificateFailure(),
+  );
   /** The roots of certificate chains in place of those of Node.js; only tests set them. */
   private _roots: readonly X509Certificate[] | undefined;
   readonly features: readonly PaymentFeature[] = [
@@ -358,6 +374,11 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
     'refund',
     'save-method',
   ];
+
+  /** How long PayPal keeps the key of an order is not confirmed: 6 hours are taken. */
+  override readonly keyLifetimesMs: Readonly<Partial<Record<PaymentOperation, number>>> = {
+    create: 6 * 3_600_000,
+  };
 
   /** The setup of a PayPal connection; `main` without a name. */
   static create(name?: string): PaymentPaypalSetup {
@@ -462,11 +483,17 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
     }
     const unit = this._unitOf(wire, 'create');
     const kind =
-      paymentMethodType ?? this._kindOf(await this._token(native, paymentMethod, signal));
+      paymentMethodType ??
+      (await this.readFirst('create', async () =>
+        this._kindOf(await this._token(native, paymentMethod, signal)),
+      ));
     const fields = Object.hasOwn(VAULT_SOURCES, kind) ? VAULT_SOURCES[kind] : undefined;
     if (fields === undefined) {
       // A token of a kind the Orders API takes no `vault_id` for.
-      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'create' });
+      throw this.notSent(
+        new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'create' }),
+        'create',
+      );
     }
     const given = { return_url: wire.returnUrl, cancel_url: wire.cancelUrl, locale: wire.locale };
     const context = Object.fromEntries(
@@ -556,7 +583,7 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
     signal: AbortSignal,
   ): Promise<Payment> {
     const id = encodeURIComponent(wire.paymentId);
-    let order = await this._order(native, wire.paymentId, signal);
+    let order = await this.readFirst('capture', () => this._order(native, wire.paymentId, signal));
     const seller = this._sellerOf(order, wire.splits, 'capture');
     if (order.intent === 'CAPTURE') {
       if (wire.splits !== undefined) {
@@ -574,7 +601,8 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
         });
       }
       if (order.status === 'COMPLETED' && this._isCaptured(order, undefined)) {
-        return this._paymentOf(order);
+        const done = order;
+        return this.readFirst('capture', () => Promise.resolve(this._paymentOf(done)));
       }
       if (order.status !== 'APPROVED') {
         this._reject('capture');
@@ -608,24 +636,35 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
       }
       this._reject('capture');
     }
-    await this._post<PaypalPart>(
-      native,
-      `v2/payments/authorizations/${encodeURIComponent(authorization.id)}/capture`,
-      {
-        final_capture: true,
-        ...(wire.amount === undefined ? {} : { amount: this._moneyFor(wire.amount, 'capture') }),
-        ...this._instructionOf(wire.splits, 'capture'),
-      },
-      signal,
-      `${wire.idempotencyKey}-capture`,
-      seller,
+    await this._postPart(
+      wire,
+      'capture',
+      this._partsOf(order, 'authorizations'),
+      { open: ['CREATED', 'PENDING'], begun: 'PARTIALLY_CAPTURED', done: 'CAPTURED' },
+      (id) =>
+        this._post<PaypalPart>(
+          native,
+          `v2/payments/authorizations/${encodeURIComponent(id)}/capture`,
+          {
+            final_capture: true,
+            ...(wire.amount === undefined
+              ? {}
+              : { amount: this._moneyFor(wire.amount, 'capture') }),
+            ...this._instructionOf(wire.splits, 'capture'),
+          },
+          signal,
+          `${wire.idempotencyKey}-capture`,
+          seller,
+        ),
     );
-    return this._paymentOf(await this._order(native, wire.paymentId, signal));
+    return this.readBack('capture', async () =>
+      this._paymentOf(await this._order(native, wire.paymentId, signal)),
+    );
   }
 
   /**
    * Voids the authorization of an order of intent `AUTHORIZE`; an order without one cannot be
-   * voided through the API (it expires).
+   * voided through the API (it expires). One voided before is answered as it is.
    * @throws {PaymentRejectedError} for an order without an authorization to void.
    */
   protected override async cancelPayment(
@@ -633,11 +672,15 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
     wire: WireCancel,
     signal: AbortSignal,
   ): Promise<Payment> {
-    const order = await this._order(native, wire.paymentId, signal);
+    const order = await this.readFirst('cancel', () => this._order(native, wire.paymentId, signal));
     const authorization = this._partsOf(order, 'authorizations').find(
       (a) => a.status === 'CREATED' || a.status === 'PENDING',
     );
     if (authorization?.id === undefined) {
+      if (this._isVoided(order)) {
+        // Asked again after its answer was lost.
+        return this.readFirst('cancel', () => Promise.resolve(this._paymentOf(order)));
+      }
       this._reject('cancel');
     }
     await this._post<undefined>(
@@ -648,11 +691,14 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
       wire.idempotencyKey,
       this._sellerOf(order, undefined, 'cancel'),
     );
-    return this._paymentOf(await this._order(native, wire.paymentId, signal));
+    return this.readBack('cancel', async () =>
+      this._paymentOf(await this._order(native, wire.paymentId, signal)),
+    );
   }
 
   /**
-   * Refunds the first capture of the order that has money left: all of it, or `amount`.
+   * Refunds a capture of the order that has money left, one refunded in part before another: all of it, or `amount`. A call with
+   * a key of the caller's own goes to the refunded captures first (`_postPart`).
    * @throws {PaymentInvalidError} `reason` above 255 characters; {PaymentRejectedError} for an
    * order without such a capture.
    */
@@ -665,27 +711,41 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
       this.refuse('refund', 'reason');
     }
     const amount = wire.amount === undefined ? undefined : this._moneyFor(wire.amount, 'refund');
-    const order = await this._order(native, wire.paymentId, signal);
+    const order = await this.readFirst('refund', () => this._order(native, wire.paymentId, signal));
     const seller = this._sellerOf(order, wire.splits, 'refund');
-    const capture = this._partsOf(order, 'captures').find(
-      (c) => c.status === 'COMPLETED' || c.status === 'PARTIALLY_REFUNDED',
+    const customId = this.markOf(wire);
+    // PayPal forgets a key after 45 days at most; the refund keeps it as its `custom_id`.
+    const kept = this._partsOf(order, 'refunds').find(
+      (r) => r.custom_id === customId && REFUND_STATUSES[r.status ?? ''] !== 'failed',
     );
-    if (capture?.id === undefined) {
-      this._reject('refund');
-    }
-    const refund = await this._post<PaypalPart>(
-      native,
-      `v2/payments/captures/${encodeURIComponent(capture.id)}/refund`,
-      {
-        ...(amount === undefined ? {} : { amount }),
-        ...(wire.reason === undefined ? {} : { note_to_payer: wire.reason }),
-        ...(wire.reference === undefined ? {} : { invoice_id: wire.reference }),
-        ...this._instructionOf(wire.splits, 'refund'),
-      },
-      signal,
-      wire.idempotencyKey,
-      seller,
-    );
+    const known = this.madeOnce(wire, 'refund', {
+      made: kept && { answer: kept, amount: this._amountOf(kept.amount) },
+      isComplete: true,
+    });
+    const { capture, answer: refund } =
+      known !== undefined
+        ? { capture: known, answer: known }
+        : await this._postPart(
+            wire,
+            'refund',
+            this._partsOf(order, 'captures'),
+            { open: ['COMPLETED'], begun: 'PARTIALLY_REFUNDED', done: 'REFUNDED' },
+            (id) =>
+              this._post<PaypalPart>(
+                native,
+                `v2/payments/captures/${encodeURIComponent(id)}/refund`,
+                {
+                  ...(amount === undefined ? {} : { amount }),
+                  ...(wire.reason === undefined ? {} : { note_to_payer: wire.reason }),
+                  ...(wire.reference === undefined ? {} : { invoice_id: wire.reference }),
+                  custom_id: customId,
+                  ...this._instructionOf(wire.splits, 'refund'),
+                },
+                signal,
+                wire.idempotencyKey,
+                seller,
+              ),
+          );
     const money = this._amountOf(refund.amount ?? capture.amount);
     if (typeof refund.id !== 'string' || typeof refund.status !== 'string' || money === undefined) {
       throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
@@ -697,6 +757,62 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
       providerStatus: refund.status,
       amount: money,
     };
+  }
+
+  /**
+   * Sends a change to the capture or authorization of an order it is for: the first that is begun,
+   * else the first that is open. The change itself moves its part on in this order, so a repeat of a
+   * call finds the same part. With a key of the caller's own (`isKeyGiven`) those that are done are
+   * asked before: PayPal answers a key it knows with the change made for it, and changes nothing
+   * that is done. When they refuse the key, it cannot be
+   * told whether the call was made before (PayPal keeps a key for a time only), so the money of the
+   * next open one is never touched.
+   * @throws {PaymentOutcomeUnknownError} `unknown-key` then, or `nothing-left` for a refund with
+   * none open; {PaymentRejectedError} when there is none to send it to.
+   */
+  private async _postPart<T>(
+    wire: Pick<WireRefund, 'isKeyGiven'>,
+    op: 'capture' | 'refund',
+    parts: readonly PaypalPart[],
+    states: { readonly open: readonly string[]; readonly begun: string; readonly done: string },
+    post: (id: string) => Promise<T>,
+  ): Promise<{ readonly capture: PaypalPart; readonly answer: T }> {
+    const isIn = (p: PaypalPart, ...of: string[]): boolean => of.includes(p.status ?? '');
+    const open =
+      parts.find((p) => isIn(p, states.begun)) ?? parts.find((p) => isIn(p, ...states.open));
+    const done = wire.isKeyGiven === true ? parts.filter((p) => isIn(p, states.done)) : [];
+    let refusal: BaseError | undefined;
+    for (const part of done) {
+      if (part.id === undefined) {
+        continue;
+      }
+      try {
+        return { capture: part, answer: await post(part.id) };
+      } catch (e) {
+        refusal = this.mapError(e, op);
+        if (!KEY_REFUSALS.some((cls) => refusal instanceof cls)) {
+          throw refusal;
+        }
+      }
+    }
+    const params = { connection: this.name, driver: this.tech, op, reason: 'unknown-key' };
+    if (refusal !== undefined) {
+      throw op === 'refund' && open === undefined
+        ? this.nothingLeft(wire, refusal)
+        : new PaymentOutcomeUnknownError(params);
+    }
+    if (open?.id === undefined) {
+      this._reject(op);
+    }
+    try {
+      return { capture: open, answer: await post(open.id) };
+    } catch (e) {
+      // A key PayPal knows with another body: an older version sent it.
+      const mapped = this.mapError(e, op);
+      throw wire.isKeyGiven === true && mapped.params['reason'] === REUSED
+        ? PaymentOutcomeUnknownError.from(mapped, params)
+        : e;
+    }
   }
 
   /**
@@ -744,7 +860,7 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
       { note: ACCEPT_NOTE },
       signal,
     );
-    return this.readDispute(native, wire.disputeId, signal);
+    return this.readBack('answer-dispute', () => this.readDispute(native, wire.disputeId, signal));
   }
 
   /**
@@ -909,7 +1025,10 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
     }
   }
 
-  /** The certificate of an allowed address, read once and kept until it expires. */
+  /**
+   * The certificate of an allowed address, read once and kept until it expires. The query of the
+   * address is not sent, so it makes no other certificate.
+   */
   private async _certificateOf(address: string): Promise<X509Certificate> {
     let url: URL;
     try {
@@ -925,24 +1044,52 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
     ) {
       return this.unverified('certificate-url');
     }
-    const kept = this._certificates.get(url.href);
-    if (kept !== undefined && Date.parse(kept.validTo) > Date.now()) {
-      return kept;
-    }
+    return this._certificates.of(url);
+  }
+
+  /**
+   * Asks PayPal for a certificate and checks its chain. A failure says nothing of the API: anyone
+   * can post a notification that names a certificate, so it never takes the connection down.
+   * @throws {PaymentSignatureError} `certificate` when PayPal does not have it, or it is not valid;
+   * {PaymentProviderError} `certificate-fetch` when PayPal was not reached or failed: a 5xx, so a
+   * genuine notification is sent again.
+   */
+  private async _fetchCertificate(url: URL): Promise<X509Certificate> {
     const client = new HttpClient({
       name: 'paypal-certs',
       baseUrl: url.origin,
       shouldSendCorrelationId: false,
       shouldPropagate: false,
     });
-    const { body } = await client.get<string | Uint8Array>(url.pathname);
-    const pem = typeof body === 'string' ? body : Buffer.from(body).toString('utf8');
-    const certificate = this._chainedCertificate(pem);
-    if (this._certificates.size >= MAX_CERTIFICATES) {
-      this._certificates.delete(this._certificates.keys().next().value ?? '');
+    let body: string | Uint8Array;
+    try {
+      ({ body } = await client.get<string | Uint8Array>(url.pathname, { retry: false }));
+    } catch (e) {
+      if (e instanceof DeveloperError) {
+        throw e;
+      }
+      const status = this.statusOf(e);
+      if (status !== undefined && status >= 400 && status < 500 && ![408, 429].includes(status)) {
+        return this.unverified('certificate');
+      }
+      throw this._certificateFailure(e);
     }
-    this._certificates.set(url.href, certificate);
-    return certificate;
+    return this._chainedCertificate(
+      typeof body === 'string' ? body : Buffer.from(body).toString('utf8'),
+    );
+  }
+
+  /** The error of a certificate that was not fetched. */
+  private _certificateFailure(cause?: unknown): PaymentProviderError {
+    const params = {
+      connection: this.name,
+      driver: this.tech,
+      op: 'verify',
+      reason: 'certificate-fetch',
+    };
+    return cause === undefined
+      ? new PaymentProviderError(params)
+      : PaymentProviderError.from(cause, params);
   }
 
   /**
@@ -1321,6 +1468,16 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
     return done > 0 && (amount === undefined || amount.value === done);
   }
 
+  /** Whether the authorizations of the order were voided and nothing of it was captured. */
+  private _isVoided(order: PaypalOrder): boolean {
+    const authorizations = this._partsOf(order, 'authorizations');
+    return (
+      authorizations.length > 0 &&
+      authorizations.every((a) => a.status === 'VOIDED') &&
+      this._partsOf(order, 'captures').length === 0
+    );
+  }
+
   /** The captures, authorizations or refunds of every purchase unit. */
   private _partsOf(
     order: PaypalOrder,
@@ -1443,13 +1600,15 @@ export class PaymentPaypal extends PaymentBase<HttpClient, PaymentPaypalOptions>
     };
     const status = statuses[type];
     const isRefund = type === 'PAYMENT.CAPTURE.REFUNDED' || type === 'PAYMENT.CAPTURE.REVERSED';
+    // The `custom_id` of a refund is the mark of its key, its `invoice_id` the reference.
+    const reference = isRefund ? resource.invoice_id : resource.custom_id;
     return {
       ...base,
       ...(orderId === undefined ? {} : { paymentId: orderId }),
       ...(isRefund && resource.id !== undefined ? { refundId: resource.id } : {}),
       ...(status === undefined ? {} : { status }),
       ...(amount === undefined ? {} : { amount }),
-      ...(resource.custom_id === undefined ? {} : { reference: resource.custom_id }),
+      ...(reference === undefined ? {} : { reference }),
     };
   }
 }

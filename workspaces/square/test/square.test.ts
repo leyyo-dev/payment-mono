@@ -8,6 +8,7 @@ import {
   PaymentDeclinedError,
   PaymentInvalidError,
   PaymentNotFoundError,
+  PaymentOutcomeUnknownError,
   PaymentProviderError,
   PaymentQuotaError,
   PaymentRejectedError,
@@ -15,6 +16,7 @@ import {
   PaymentUnavailableError,
   payments,
   type PaymentErrorClass,
+  PaymentTimeoutError,
 } from '@leyyo/payment';
 import {
   PAYMENT_SQUARE_API_VERSION,
@@ -515,7 +517,7 @@ describe('saved customers and methods', () => {
     api.next.push({ status: 200, body: {} });
     await assert.rejects(
       payment.saveCustomer({ customer: { email: 'rider@velo.example' } }),
-      PaymentProviderError,
+      PaymentOutcomeUnknownError,
     );
     const first = await payment.saveMethod({
       customerId: saved.id,
@@ -589,7 +591,7 @@ describe('saved customers and methods', () => {
     api.next.push({ status: 200, body: {} });
     await assert.rejects(
       payment.saveMethod({ customerId: 'C7', paymentMethod: 'cnon:card-nonce-ok' }),
-      PaymentProviderError,
+      PaymentOutcomeUnknownError,
     );
   });
 
@@ -732,5 +734,108 @@ describe('package', () => {
     assert.equal(PAYMENT_SQUARE_CONFIG, 'leyyo.payment.square.PaymentSquareConfig');
     assert.equal(PAYMENT_SQUARE_BASE_URL, 'https://connect.squareup.com');
     assert.equal(typeof PaymentSquareConfig, 'function');
+  });
+});
+
+describe('a half-done partial capture', () => {
+  test('[payment-t557] a complete that fails after the amount was lowered says so', async () => {
+    const payment = await connected();
+    api.next.push(
+      paymentOf('P7', 'APPROVED'),
+      paymentOf('P7', 'APPROVED'),
+      errorOf(429, 'RATE_LIMIT_ERROR', 'RATE_LIMITED'),
+    );
+    const e = await testTool.rejectionOf(
+      payment.capture({ paymentId: 'P7', amount: { value: 900, currency: 'EUR' } }),
+    );
+    assert.ok(e instanceof PaymentQuotaError, String(e));
+    assert.equal(e.params['loweredTo'], 900);
+  });
+});
+
+describe('a change that fails before it is sent', () => {
+  test('[payment-t575] a full refund or a delete whose first read fails is told as that read, never as an unknown outcome', async () => {
+    const payment = await connected();
+    for (const change of [
+      () => payment.refund({ paymentId: 'P7' }),
+      () => payment.deleteCustomer('C1'),
+    ]) {
+      const before = api.requests().length;
+      api.next.push({ status: 503, body: {} });
+      const e = await testTool.rejectionOf(change());
+      assert.ok(e instanceof PaymentUnavailableError, String(e));
+      assert.equal(api.requests().length - before, 1);
+    }
+    // An answer without what the change needs of it: still nothing was sent.
+    const before = api.requests().length;
+    api.next.push({
+      status: 200,
+      body: {
+        payment: {
+          id: 'P7',
+          status: 'COMPLETED',
+          total_money: { amount: 100, currency: 'EUR' },
+          refunded_money: { amount: 100, currency: 'EUR' },
+        },
+      },
+    });
+    const e = await testTool.rejectionOf(payment.refund({ paymentId: 'P7' }));
+    assert.ok(e instanceof PaymentProviderError, String(e));
+    assert.equal(api.requests().length - before, 1);
+  });
+
+  test('[payment-t574] the read of the currency a part capture or refund is checked against is no change; out of time it stays a timeout', async () => {
+    const amount = { value: 300, currency: 'EUR' };
+    const payment = await connected({ callTimeoutMs: 300 });
+    for (const change of [
+      () => payment.capture({ paymentId: 'P7', amount }),
+      () => payment.refund({ paymentId: 'P7', amount }),
+    ]) {
+      const before = api.requests().length;
+      api.next.push({ status: 502, body: {} });
+      const e = await testTool.rejectionOf(change());
+      assert.ok(!(e instanceof PaymentOutcomeUnknownError), String(e));
+      api.next.push('hang');
+      const late = await testTool.rejectionOf(change());
+      assert.ok(late instanceof PaymentTimeoutError, String(late));
+      assert.equal(api.requests().length - before, 2);
+    }
+  });
+});
+
+describe('a full refund asked again after its answer was lost', () => {
+  test('[payment-t596] with its own key, nothing left is an unknown outcome, since the refund may be the one of the key', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    api.next.push({
+      status: 200,
+      body: {
+        payment: {
+          id: 'P7',
+          status: 'COMPLETED',
+          total_money: { amount: 100, currency: 'EUR' },
+          refunded_money: { amount: 100, currency: 'EUR' },
+        },
+      },
+    });
+    const e = await testTool.rejectionOf(
+      payment.refund({ paymentId: 'P7', idempotencyKey: 'refund-7' }),
+    );
+    assert.ok(e instanceof PaymentOutcomeUnknownError, String(e));
+    testMatch.like(e.params, { reason: 'nothing-left', op: 'refund', idempotencyKey: 'refund-7' });
+    // Nothing is sent a second time.
+    assert.deepEqual(
+      api
+        .requests()
+        .slice(before)
+        .filter((r) => r.method === 'POST'),
+      [],
+    );
+    // A payment whose amount cannot be read says nothing of a refund.
+    api.next.push({ status: 200, body: { payment: { id: 'P7', status: 'COMPLETED' } } });
+    const unread = await testTool.rejectionOf(
+      payment.refund({ paymentId: 'P7', idempotencyKey: 'refund-7' }),
+    );
+    assert.ok(unread instanceof PaymentProviderError, String(unread));
   });
 });

@@ -1,5 +1,6 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
+import { createHash } from 'node:crypto';
 import { provider } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
@@ -12,6 +13,7 @@ import {
   PaymentRejectedError,
   PaymentSignatureError,
   PaymentUnavailableError,
+  PaymentOutcomeUnknownError,
   payments,
   type PaymentErrorClass,
 } from '@leyyo/payment';
@@ -26,6 +28,9 @@ import { attachFetch, useFakeApi } from './fake-api.ts';
 import { answerOf, errorOf, KEYS, PAID, paymentOf, signedOf } from './mollie-api.ts';
 
 const api = useFakeApi((request) => answerOf(request, api.delivered));
+
+/** What the metadata of a refund keeps of the key `refund-7`. */
+const refundKey = createHash('sha256').update('refund-7').digest('base64url').slice(0, 32);
 
 afterEach(() => {
   payments.$testReset();
@@ -135,7 +140,10 @@ describe('requests', () => {
     );
     assert.equal(remove?.headers['idempotency-key'], undefined);
     api.next.push({ status: 201, body: { resource: 'customer' } });
-    await assert.rejects(payment.saveCustomer({ customer: { id: 'C-2' } }), PaymentProviderError);
+    await assert.rejects(
+      payment.saveCustomer({ customer: { id: 'C-2' } }),
+      PaymentOutcomeUnknownError,
+    );
     api.next.push(errorOf(404, 'Not Found'));
     await assert.rejects(payment.deleteCustomer('cst_gone'), PaymentNotFoundError);
     // Mandates are read and revoked through native: no half of saved-methods.
@@ -272,24 +280,32 @@ describe('requests', () => {
   test('[payment-t176] a capture, a refund of what is left, a release and a cancel', async () => {
     const payment = await connected();
     const before = api.requests().length;
-    await payment.capture({ paymentId: 'tr_1', amount: { value: 900, currency: 'EUR' } });
+    await payment.capture({
+      paymentId: 'tr_1',
+      amount: { value: 900, currency: 'EUR' },
+      idempotencyKey: 'refund-7',
+    });
     const refund = await payment.refund({
       paymentId: 'tr_1',
       reason: 'damaged bike',
       reference: 'RF-1',
+      idempotencyKey: 'refund-7',
     });
     api.next.push(paymentOf('tr_2', 'authorized'));
     await payment.cancel({ paymentId: 'tr_2' });
     api.next.push(paymentOf('tr_3', 'open'));
     testMatch.like(await payment.cancel({ paymentId: 'tr_3' }), { status: 'canceled' });
     const calls = since(before).map((r) => `${r.method} ${r.path}`);
-    assert.equal(calls.length, 10);
+    assert.equal(calls.length, 12);
     testMatch.same(calls, [
       // A partial capture reads the payment's currency first.
       'GET /v2/payments/tr_1',
+      // With a key of the caller's own: whether it was done before.
+      'GET /v2/payments/tr_1/captures',
       'POST /v2/payments/tr_1/captures',
       'GET /v2/payments/tr_1',
       'GET /v2/payments/tr_1',
+      'GET /v2/payments/tr_1/refunds',
       'POST /v2/payments/tr_1/refunds',
       'GET /v2/payments/tr_2',
       'POST /v2/payments/tr_2/release-authorization',
@@ -297,11 +313,14 @@ describe('requests', () => {
       'GET /v2/payments/tr_3',
       'DELETE /v2/payments/tr_3',
     ]);
-    testMatch.same(since(before)[1]?.body, { amount: { currency: 'EUR', value: '9.00' } });
-    testMatch.same(since(before)[4]?.body, {
+    testMatch.same(since(before)[2]?.body, {
+      amount: { currency: 'EUR', value: '9.00' },
+      metadata: { captureKey: refundKey },
+    });
+    testMatch.same(since(before)[6]?.body, {
       amount: { currency: 'EUR', value: '10.50' },
       description: 'damaged bike',
-      metadata: { reference: 'RF-1' },
+      metadata: { reference: 'RF-1', refundKey },
     });
     testMatch.like(refund, { status: 'pending', paymentId: 'tr_1', amount: { value: 1050 } });
   });
@@ -327,9 +346,9 @@ describe('requests', () => {
     for (const [fields, sent] of cases) {
       api.next.push(paymentOf('tr_4', 'paid', fields), paymentOf('tr_4', 'paid', fields));
       const before = api.requests().length;
-      await payment.refund({ paymentId: 'tr_4' });
+      await payment.refund({ paymentId: 'tr_4', idempotencyKey: 'refund-7' });
       const post = since(before).find((r) => r.method === 'POST');
-      testMatch.same(post?.body, { amount: money(sent) });
+      testMatch.same(post?.body, { amount: money(sent), metadata: { refundKey } });
     }
     // Nothing left: refused before anything is sent, never a refund of 0.00.
     for (const fields of [
@@ -454,5 +473,245 @@ describe('package', () => {
     assert.equal(PAYMENT_MOLLIE_CONFIG, 'leyyo.payment.mollie.PaymentMollieConfig');
     assert.equal(PAYMENT_MOLLIE_BASE_URL, 'https://api.mollie.com');
     assert.equal(typeof PaymentMollieConfig, 'function');
+  });
+});
+
+describe('a change made, its read after it failed', () => {
+  test('[payment-t558] a capture or a release whose payment cannot be read is an unknown outcome, never "not found" or "busy"', async () => {
+    const payment = await connected();
+    for (const status of [429, 404]) {
+      api.next.push({ status: 201, body: { id: 'cpt_1' } }, errorOf(status, 'fake'));
+      const e = await testTool.rejectionOf(payment.capture({ paymentId: 'tr_1' }));
+      assert.ok(e instanceof PaymentOutcomeUnknownError, String(e));
+      assert.equal(e.params['reason'], 'not-read-back');
+    }
+    api.next.push(paymentOf('tr_2', 'authorized'), { status: 202 }, errorOf(429, 'fake'));
+    const e = await testTool.rejectionOf(payment.cancel({ paymentId: 'tr_2' }));
+    assert.ok(e instanceof PaymentOutcomeUnknownError, String(e));
+  });
+});
+
+describe('a cancel asked again', () => {
+  test('[payment-t555] a payment that is canceled already is answered as it is, without a call that Mollie refuses', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    api.next.push(paymentOf('tr_2', 'canceled'), errorOf(422, 'Unprocessable Entity'));
+    testMatch.like(await payment.cancel({ paymentId: 'tr_2' }), { status: 'canceled' });
+    assert.equal(since(before).length, 1);
+  });
+});
+
+describe('a change that fails before it is sent', () => {
+  test('[payment-t576] a cancel or a full refund whose first read fails is told as that read, never as an unknown outcome', async () => {
+    const payment = await connected();
+    for (const change of [
+      () => payment.cancel({ paymentId: 'tr_2' }),
+      () => payment.refund({ paymentId: 'tr_5' }),
+    ]) {
+      const before = api.requests().length;
+      api.next.push({ status: 503, body: {} });
+      const e = await testTool.rejectionOf(change());
+      assert.ok(e instanceof PaymentUnavailableError, String(e));
+      assert.equal(api.requests().length - before, 1);
+    }
+  });
+});
+
+describe('a full refund asked again after its answer was lost', () => {
+  const own = { idempotencyKey: 'refund-7' };
+
+  test('[payment-t599] the refund of its own key is answered; one of its reference only is named, never answered', async () => {
+    const payment = await connected();
+    // The key goes with every refund.
+    await payment.refund({ paymentId: 'tr_1', reference: 'RF-1', ...own });
+    testMatch.like(api.requests().at(-1)?.body, { metadata: { reference: 'RF-1', refundKey } });
+    const eur = (value: string): object => ({ currency: 'EUR', value });
+    const nothing = paymentOf('tr_5', 'paid', {
+      amountRemaining: eur('0.00'),
+      amountRefunded: eur('10.50'),
+    });
+    const refund = (id: string, status: string, metadata: object | null): object => ({
+      id,
+      status,
+      paymentId: 'tr_5',
+      amount: eur('5.25'),
+      metadata,
+    });
+    const other = refund('re_1', 'refunded', { reference: 'RF-1' });
+    const refunds = [
+      refund('re_3', 'failed', { reference: 'RF-1', refundKey }),
+      refund('re_2', 'refunded', { reference: 'RF-1', refundKey }),
+      other,
+      refund('re_0', 'refunded', null),
+    ];
+    api.next.push(nothing, { status: 200, body: { _embedded: { refunds } } });
+    testMatch.like(await payment.refund({ paymentId: 'tr_5', reference: 'RF-1', ...own }), {
+      id: 're_2',
+      paymentId: 'tr_5',
+      status: 'succeeded',
+      amount: { value: 525, currency: 'EUR' },
+    });
+    // A refund of the reference may be another call's: its id is told, not its answer.
+    for (const [request, params] of [
+      [{ reference: 'RF-1', ...own }, { refundId: 're_1' }],
+      [{ reference: 'RF-1' }, { refundId: 're_1' }],
+      [own, {}],
+    ] as const) {
+      const before = api.requests().length;
+      api.next.push(nothing, { status: 200, body: { _embedded: { refunds: [other] } } });
+      const e = await testTool.rejectionOf(payment.refund({ paymentId: 'tr_5', ...request }));
+      assert.ok(e instanceof PaymentOutcomeUnknownError, String(e));
+      testMatch.like(e.params, { reason: 'nothing-left', ...params });
+      assert.equal('refundId' in e.params, 'refundId' in params);
+      assert.ok(since(before).every((r) => r.method === 'GET'));
+    }
+    // None of its reference, and no key of its own: refused as before.
+    api.next.push(nothing, { status: 200, body: { _embedded: { refunds } } });
+    await assert.rejects(
+      payment.refund({ paymentId: 'tr_5', reference: 'RF-9' }),
+      PaymentRejectedError,
+    );
+  });
+
+  test('[payment-t606] a payment of which nothing was captured is refused, not an unknown outcome', async () => {
+    const payment = await connected();
+    const zero = { currency: 'EUR', value: '0.00' };
+    api.next.push(paymentOf('tr_5', 'authorized', { amountRemaining: zero, amountCaptured: zero }));
+    const e = await testTool.rejectionOf(payment.refund({ paymentId: 'tr_5', ...own }));
+    assert.ok(e instanceof PaymentRejectedError, String(e));
+    assert.equal(e.params['reason'], 'not-captured');
+  });
+});
+
+describe('a change asked again after Mollie forgot its key', () => {
+  const eur = (value: string): object => ({ currency: 'EUR', value });
+  const part = { value: 400, currency: 'EUR' };
+  const paid = paymentOf('tr_5', 'paid', {
+    amountRemaining: eur('6.50'),
+    amountRefunded: eur('4.00'),
+  });
+  const refunds = (...list: object[]): { status: number; body: object } => ({
+    status: 200,
+    body: { _embedded: { refunds: list } },
+  });
+  const made = (metadata: object | null): object => ({
+    id: 're_2',
+    status: 'refunded',
+    paymentId: 'tr_5',
+    amount: eur('4.00'),
+    metadata,
+  });
+  const posts = (from: number): number => since(from).filter((r) => r.method === 'POST').length;
+  const own = { paymentId: 'tr_5', idempotencyKey: 'refund-7' };
+
+  test('[payment-t608] a part refund is answered with the one of its key, never paid twice', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    api.next.push(paid, refunds(made({ refundKey })));
+    testMatch.like(await payment.refund({ ...own, amount: part }), { id: 're_2' });
+    // All that is left, when the first call was for a part of it.
+    api.next.push(paid, refunds(made({ refundKey })));
+    testMatch.like(await payment.refund(own), { id: 're_2' });
+    assert.equal(posts(before), 0);
+    // Another refund of the same amount is not it: this one is sent, once.
+    api.next.push(paid, refunds(made({ refundKey: 'other' }), made(null)));
+    await payment.refund({ ...own, amount: part });
+    assert.equal(posts(before), 1);
+    // A list that cannot be read: nothing is sent.
+    api.next.push(paid, { status: 503, body: {} });
+    await assert.rejects(payment.refund({ ...own, amount: part }), PaymentUnavailableError);
+    assert.equal(posts(before), 1);
+  });
+
+  test('[payment-t609] a part capture is answered with the payment when the one of its key was made', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const captures = (...list: object[]): { status: number; body: object } => ({
+      status: 200,
+      body: { _embedded: { captures: list } },
+    });
+    const authorized = paymentOf('tr_5', 'authorized');
+    const mark = { captureKey: refundKey };
+    const capture = { id: 'cpt_1', status: 'succeeded', amount: eur('4.00'), metadata: mark };
+    api.next.push(authorized, captures(capture), paid);
+    testMatch.like(await payment.capture({ ...own, amount: part }), { id: 'tr_5' });
+    assert.equal(posts(before), 0);
+    // One that failed took no money.
+    api.next.push(authorized, captures({ ...capture, status: 'failed' }));
+    await payment.capture({ ...own, amount: part });
+    assert.equal(posts(before), 1);
+    testMatch.like(since(before).find((r) => r.method === 'POST')?.body, { metadata: mark });
+  });
+
+  test('[payment-t615] a key Mollie knows with another body (an older version sent it) is looked up, never told as refused', async () => {
+    const payment = await connected();
+    const known = { status: 400, body: { status: 400, title: 'Bad Request' } };
+    const call = { ...own, amount: part };
+    api.next.push(paid, refunds(), known, refunds(made({ reference: 'RF-1' })));
+    const e = await testTool.rejectionOf(payment.refund(call));
+    assert.ok(e instanceof PaymentOutcomeUnknownError, String(e));
+    testMatch.like(e.params, { reason: 'unknown-key', idempotencyKey: 'refund-7' });
+    // A concurrent call of the key made it meanwhile.
+    api.next.push(paid, refunds(), known, refunds(made({ refundKey })));
+    testMatch.like(await payment.refund(call), { id: 're_2' });
+    // The second list cannot be read: still unknown.
+    api.next.push(paid, refunds(), known, { status: 503, body: {} });
+    await assert.rejects(payment.refund(call), PaymentOutcomeUnknownError);
+    // Without a key of the caller's own it is a refusal.
+    api.next.push(paid, known);
+    const plain = await testTool.rejectionOf(payment.refund({ paymentId: 'tr_5', amount: part }));
+    assert.ok(!(plain instanceof PaymentOutcomeUnknownError), String(plain));
+  });
+
+  test('[payment-t627] the key of a change of another amount is never answered with it, and nothing is sent', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const unknown = async (call: Promise<unknown>): Promise<void> => {
+      const e = await testTool.rejectionOf(call);
+      assert.ok(e instanceof PaymentOutcomeUnknownError, String(e));
+      assert.equal(e.params['reason'], 'unknown-key');
+    };
+    const other = { ...own, amount: { value: 650, currency: 'EUR' } };
+    api.next.push(paid, refunds(made({ refundKey })));
+    await unknown(payment.refund(other));
+    const captures = [{ id: 'cpt_1', status: 'succeeded', amount: eur('4.00') }].map((c) => ({
+      ...c,
+      metadata: { captureKey: refundKey },
+    }));
+    api.next.push(paymentOf('tr_5', 'authorized'), {
+      status: 200,
+      body: { _embedded: { captures } },
+    });
+    await unknown(payment.capture(other));
+    assert.equal(posts(before), 0);
+  });
+
+  test('[payment-t628] the refund of the key is found on a later page; a list too long to read sends nothing', async () => {
+    const payment = await connected();
+    const before = api.requests().length;
+    const page = (...list: object[]): { status: number; body: object } => ({
+      status: 200,
+      body: {
+        _embedded: { refunds: list, captures: list },
+        _links: { next: { href: 'https://other.example/v2/refunds?from=re_9&limit=250' } },
+      },
+    });
+    api.next.push(paid, page(made({ refundKey: 'other' })), refunds(made({ refundKey })));
+    testMatch.like(await payment.refund({ ...own, amount: part }), { id: 're_2' });
+    assert.equal(
+      new URL(since(before).at(-1)?.url ?? '', 'http://x').searchParams.get('from'),
+      're_9',
+    );
+    const unknown = async (call: Promise<unknown>): Promise<void> => {
+      const e = await testTool.rejectionOf(call);
+      assert.ok(e instanceof PaymentOutcomeUnknownError, String(e));
+      assert.equal(e.params['reason'], 'unknown-key');
+    };
+    for (const change of [payment.refund.bind(payment), payment.capture.bind(payment)]) {
+      api.next.push(paid, ...Array.from({ length: 20 }, () => page()));
+      await unknown(change({ ...own, amount: part }));
+      assert.equal(api.next.length, 0);
+    }
+    assert.equal(posts(before), 0);
   });
 });

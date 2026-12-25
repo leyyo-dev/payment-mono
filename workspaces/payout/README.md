@@ -109,11 +109,25 @@ A payout moves money out, so a call is never retried by the driver. An error of 
 the `idempotencyKey` it used (also a generated one) in its params; repeat the call with that key
 and the provider answers the first payout instead of paying twice.
 
-- `PayoutOutcomeUnknownError`: the provider failed on its side (500, 502, 503) or the connection
-  broke after the request was sent. The payout may have been made: repeat with the same key, or
+A provider keeps a key for a time only. A repeat that may come late gives `firstTriedAt`, when the call
+was first tried: after `keyLifetimesMs` of the connection it is not sent and fails as
+`PayoutOutcomeUnknownError` with `reason: 'key-expired'`. Where the provider keeps a mark of the key, the driver
+looks for the first one instead (see its README).
+
+**Behaviour change (2026-12-24):** a `firstTriedAt` more than a minute in the future is refused
+(`PayoutInvalidError`, field `first-tried-at`), since it would hide the age of the key; where the provider keeps no keys
+(a lifetime of 0) a call with `firstTriedAt` is always `key-expired` (payment-t626).
+
+- `PayoutOutcomeUnknownError`: the provider failed on its side, the connection broke, or the answer
+  cannot be read (`reason: 'unreadable-answer'`). The payout may have been made: repeat with the same key, or
   wait for the webhook. Never create a new key for it.
 - `PayoutTimeoutError`: the same, by `callTimeoutMs`.
 - `PayoutUnavailableError` on a `create`: the provider was not reached; nothing was sent.
+
+**Behaviour change (2026-12-24):** a `create` is told as failed or not sent only when that is certain.
+An answer that cannot be read and a broken connection without a known code were
+`PayoutProviderError` and `PayoutUnavailableError`; they are `PayoutOutcomeUnknownError` now
+(payment-t571).
 
 ## Errors
 
@@ -142,6 +156,11 @@ exception from the transport policy of `@leyyo/core` for an `http://` address of
 
 `payout_operations_total` and `payout_operation_duration_seconds`, with the labels `connection`,
 `op` (`create`, `get`, `verify`) and `outcome`; never an amount, a reference or a recipient.
+
+**Behaviour change (2026-12-24):** a connection attached after the bootstrap hook (inside another
+hook, or while the application runs) is taken in as it is attached: its first call opens it
+(payment-t565). Before, nothing opened it and every call failed as unavailable. A shared first open that
+runs into `CONNECTIONS_OPEN_TIMEOUT_MS` ends at once, so the next call opens again (payment-t550).
 
 ## Testing
 

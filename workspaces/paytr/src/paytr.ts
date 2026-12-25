@@ -137,6 +137,11 @@ export class PaymentPaytr extends PaymentBase<HttpClient, PaymentPaytrOptions> {
   /** PayTR takes no idempotency key; a refund's key is only its `reference_no` when none is given. */
   override readonly idempotentOperations: readonly PaymentOperation[] = [];
 
+  /** PayTR has no keys: a repeat is a new call. */
+  override readonly keyLifetimesMs: Readonly<Partial<Record<PaymentOperation, number>>> = {
+    refund: 0,
+  };
+
   /** The setup of a PayTR connection; `main` without a name. */
   static create(name?: string): PaymentPaytrSetup {
     return new PaymentPaytrSetup(
@@ -350,11 +355,16 @@ export class PaymentPaytr extends PaymentBase<HttpClient, PaymentPaytrOptions> {
     }
     let amount: PaymentAmount;
     if (wire.amount === undefined) {
-      const read = await this.readPayment(native, oid, signal);
+      const read = await this.readFirst('refund', () => this.readPayment(native, oid, signal));
       // A read always has the amount; without one nothing is left to give back.
       const left = (read.amount?.value ?? 0) - (read.refundedAmount?.value ?? 0);
       if (read.amount === undefined || left <= 0) {
-        throw new PaymentRejectedError({ connection: this.name, driver: this.tech, op: 'refund' });
+        // The reference is the refund's id at PayTR, as the key without one; the status query is
+        // not documented to name it, so the refund made cannot be looked up.
+        throw this.nothingLeft(
+          { isKeyGiven: wire.isKeyGiven === true || wire.reference !== undefined },
+          new PaymentRejectedError({ connection: this.name, driver: this.tech, op: 'refund' }),
+        );
       }
       amount = { value: left, currency: read.amount.currency };
     } else {
@@ -536,9 +546,9 @@ export class PaymentPaytr extends PaymentBase<HttpClient, PaymentPaytrOptions> {
     return answer;
   }
 
-  /** An answer that cannot be read: of a refund, it may have been made. */
+  /** An answer that cannot be read: a refund or a checkout may have been made. */
   private _unreadable(op: PaymentOperation, cause?: unknown): BaseError {
-    const cls = op === 'refund' ? PaymentOutcomeUnknownError : PaymentProviderError;
+    const cls = op === 'get' ? PaymentProviderError : PaymentOutcomeUnknownError;
     const params = { connection: this.name, driver: this.tech, op, reason: 'unreadable-answer' };
     return cause === undefined ? new cls(params) : cls.from(cause, params);
   }

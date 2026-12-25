@@ -37,6 +37,8 @@ import {
   type WireOrder,
   type WireRefund,
   type PaymentTransport,
+  type PaymentKeyLookup,
+  type PaymentMade,
 } from '@leyyo/payment';
 import {
   HttpClient,
@@ -48,6 +50,8 @@ import {
   PaymentCheckoutcomConfig,
   type PaymentCheckoutcomOptions,
 } from './config/checkoutcom.config.ts';
+
+const DAY_MS = 86_400_000;
 
 /** The setup of `PaymentCheckoutcom`: `.configure(...)`, `.attach()`. */
 export class PaymentCheckoutcomSetup extends PaymentSetup<
@@ -81,6 +85,16 @@ interface CkoPage {
 interface CkoAction {
   readonly action_id?: string;
   readonly reference?: string;
+}
+
+/** An action of a payment (`GET /payments/{id}/actions`). */
+interface CkoPaymentAction {
+  readonly id?: string;
+  readonly type?: string;
+  readonly amount?: number;
+  readonly approved?: boolean;
+  readonly reference?: string;
+  readonly metadata?: Readonly<Record<string, unknown>> | null;
 }
 
 /** A dispute of the Disputes API (`GET /disputes/{id}`), with what the driver reads. */
@@ -262,6 +276,10 @@ const THREE_DECIMALS = new Set(['BHD', 'IQD', 'JOD', 'KWD', 'LYD', 'OMR', 'TND']
 /** The largest amount Checkout.com takes: nine digits. */
 const MAX_AMOUNT = 999_999_999;
 
+/** Whether Checkout.com refused a key it knows with another body. */
+const isReused = (_e: unknown, mapped: BaseError): boolean =>
+  mapped.params['reason'] === 'idempotency_key_reused';
+
 /**
  * Checkout.com over its Unified Payments API through `HttpClient` of `@leyyo/http`, without the
  * SDK: JSON bodies, the secret key as a bearer token, `Cko-Idempotency-Key` on every call of a
@@ -301,6 +319,11 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
     'cancel',
     'refund',
   ];
+
+  /** Checkout.com keeps a key for 72 hours, unless the account has another time. */
+  override readonly keyLifetimesMs: Readonly<Partial<Record<PaymentOperation, number>>> = {
+    create: 3 * DAY_MS,
+  };
 
   /** The setup of a Checkout.com connection; `main` without a name. */
   static create(name?: string): PaymentCheckoutcomSetup {
@@ -451,8 +474,23 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
   ): Promise<Payment> {
     const path = `payments/${encodeURIComponent(wire.paymentId)}/captures`;
     const amount = wire.amount === undefined ? undefined : this._amountOf(wire.amount, 'capture');
-    await this._post<CkoAction>(native, path, { amount }, signal, wire);
-    return this._paymentOf(await this._read(native, wire.paymentId, signal));
+    const captureKey = this.markOf(wire);
+    await this.sendOnce<object>(
+      wire,
+      'capture',
+      async () => {
+        const actions = await this._actionsOf(native, wire.paymentId, 'Capture', signal);
+        const answer = actions.find((a) => a.metadata?.['captureKey'] === captureKey);
+        // The actions name no currency: the base checked it against the payment.
+        const amount = this._moneyOf(answer?.amount, wire.amount?.currency);
+        return { made: answer && { answer, amount }, isComplete: true };
+      },
+      () => this._post<CkoAction>(native, path, { amount, metadata: { captureKey } }, signal, wire),
+      isReused,
+    );
+    return this.readBack('capture', async () =>
+      this._paymentOf(await this._read(native, wire.paymentId, signal)),
+    );
   }
 
   /** A void is answered `202`; the payment is read after it. */
@@ -463,7 +501,9 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
   ): Promise<Payment> {
     const path = `payments/${encodeURIComponent(wire.paymentId)}/voids`;
     await this._post<CkoAction>(native, path, {}, signal, wire);
-    return this._paymentOf(await this._read(native, wire.paymentId, signal));
+    return this.readBack('cancel', async () =>
+      this._paymentOf(await this._read(native, wire.paymentId, signal)),
+    );
   }
 
   /**
@@ -479,12 +519,24 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
     // Checkout.com's minor units of the amount sent.
     let sent: number;
     if (wire.amount === undefined) {
-      const payment = await this._read(native, wire.paymentId, signal);
+      const payment = await this.readFirst('refund', () =>
+        this._read(native, wire.paymentId, signal),
+      );
       const left = payment.balances?.available_to_refund;
       const currency = payment.currency;
       const money = this._moneyOf(left, currency);
       if (typeof left !== 'number' || money === undefined || left <= 0) {
-        throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
+        const error = this.notSent(
+          new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' }),
+          'refund',
+        );
+        if (typeof left !== 'number' || money === undefined) {
+          throw error;
+        }
+        if (payment.balances?.total_captured === 0) {
+          throw this.notCaptured();
+        }
+        return this._refundMade(native, wire, currency, error, signal);
       }
       amount = money;
       sent = left;
@@ -493,23 +545,112 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
       sent = this._amountOf(wire.amount, 'refund');
     }
     const path = `payments/${encodeURIComponent(wire.paymentId)}/refunds`;
-    // A refund has no reason of its own; its metadata keeps it in Checkout.com's records.
+    // A refund has no reason of its own; its metadata keeps it in Checkout.com's records, and the
+    // key, so a repeat finds its own refund.
     const body = {
       amount: sent,
       reference: wire.reference,
-      ...(wire.reason === undefined ? {} : { metadata: { reason: wire.reason } }),
+      metadata: {
+        ...(wire.reason === undefined ? {} : { reason: wire.reason }),
+        refundKey: this.markOf(wire),
+      },
     };
-    const action = await this._post<CkoAction>(native, path, body, signal, wire);
-    if (typeof action.action_id !== 'string') {
+    return this.sendOnce(
+      wire,
+      'refund',
+      async () =>
+        this._byKey(
+          await this._actionsOf(native, wire.paymentId, 'Refund', signal),
+          wire,
+          amount.currency,
+        ),
+      async () => {
+        const action = await this._post<CkoAction>(native, path, body, signal, wire);
+        if (typeof action.action_id !== 'string') {
+          throw new PaymentProviderError({
+            connection: this.name,
+            driver: this.tech,
+            op: 'refund',
+          });
+        }
+        return {
+          id: action.action_id,
+          paymentId: wire.paymentId,
+          status: 'pending',
+          providerStatus: 'accepted',
+          amount: { value: amount.value, currency: amount.currency },
+        };
+      },
+      isReused,
+    );
+  }
+
+  /**
+   * The refund of the key (in its metadata), made by a call whose answer was lost.
+   * @throws {PaymentOutcomeUnknownError} `nothing-left` when none has it, with the `refundId` of the
+   * one refund that has the reference; `refusal` for a call without a key and such a refund.
+   */
+  private async _refundMade(
+    native: HttpClient,
+    wire: WireRefund,
+    currency: string | undefined,
+    refusal: BaseError,
+    signal: AbortSignal,
+  ): Promise<PaymentRefund> {
+    const { reference, paymentId } = wire;
+    if (wire.isKeyGiven !== true && reference === undefined) {
+      throw refusal;
+    }
+    const refunds = await this.readFirst('refund', () =>
+      this._actionsOf(native, paymentId, 'Refund', signal),
+    );
+    const made = this.madeOnce(wire, 'refund', this._byKey(refunds, wire, currency));
+    if (made === undefined) {
+      const named = refunds.filter((r) => reference !== undefined && r.reference === reference);
+      throw this.nothingLeft(wire, refusal, named.length === 1 ? named[0]?.id : undefined);
+    }
+    return made;
+  }
+
+  /** The captures or the refunds of a payment that were not declined. */
+  private async _actionsOf(
+    native: HttpClient,
+    paymentId: string,
+    type: 'Capture' | 'Refund',
+    signal: AbortSignal,
+  ): Promise<readonly CkoPaymentAction[]> {
+    const { body } = await native.get<readonly CkoPaymentAction[]>(
+      `payments/${encodeURIComponent(paymentId)}/actions`,
+      { signal, retry: false },
+    );
+    return (Array.isArray(body) ? (body as readonly CkoPaymentAction[]) : []).filter(
+      (a) => a.type === type && a.approved !== false,
+    );
+  }
+
+  /** The refund whose metadata has the key of the call. */
+  private _byKey(
+    refunds: readonly CkoPaymentAction[],
+    wire: WireRefund,
+    currency: string | undefined,
+  ): PaymentKeyLookup<PaymentMade<PaymentRefund>> {
+    const key = this.markOf(wire);
+    const made = refunds.find((r) => r.metadata?.['refundKey'] === key);
+    const amount = this._moneyOf(made?.amount, currency);
+    if (made === undefined) {
+      return { isComplete: true };
+    }
+    if (made.id === undefined || amount === undefined) {
       throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
     }
-    return {
-      id: action.action_id,
+    const answer: PaymentRefund = {
+      id: made.id,
       paymentId: wire.paymentId,
       status: 'pending',
       providerStatus: 'accepted',
-      amount: { value: amount.value, currency: amount.currency },
+      amount,
     };
+    return { made: { answer, amount }, isComplete: true };
   }
 
   protected override async readDispute(
@@ -546,9 +687,8 @@ export class PaymentCheckoutcom extends PaymentBase<HttpClient, PaymentCheckoutc
       await native.put(`${path}/evidence`, { additional_evidence_text: evidence }, options);
       await native.post(`${path}/evidence`, undefined, options);
     }
-    return this._disputeOf(
-      await this._readDispute(native, wire.disputeId, signal),
-      'answer-dispute',
+    return this.readBack('answer-dispute', async () =>
+      this._disputeOf(await this._readDispute(native, wire.disputeId, signal), 'answer-dispute'),
     );
   }
 

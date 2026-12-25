@@ -1,5 +1,6 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
+import { createHash } from 'node:crypto';
 import { provider, BaseError } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
@@ -7,6 +8,7 @@ import {
   PaymentConflictError,
   PaymentInvalidError,
   PaymentNotFoundError,
+  PaymentOutcomeUnknownError,
   PaymentProviderError,
   PaymentQuotaError,
   PaymentRejectedError,
@@ -128,7 +130,9 @@ describe('requests', () => {
       idempotencyKey: 'refund-0001',
     });
     // A partial refund reads the payment's currency first.
-    const [get, capture, refundRead, refunded] = api.requests().slice(before);
+    const [get, capture, refundRead, look, refunded] = api.requests().slice(before);
+    // Then, with a key of the caller's own, whether the refund was made before.
+    assert.equal(look?.path, '/v1/payments/pay_7/refunds');
     assert.equal(refundRead?.path, '/v1/payments/pay_7');
     assert.equal(get?.method, 'GET');
     assert.equal(get.path, '/v1/payments/pay_7');
@@ -139,7 +143,10 @@ describe('requests', () => {
     testMatch.same(refunded.body, {
       amount: 300,
       receipt: 'RF-1',
-      notes: { reason: 'damaged bike' },
+      notes: {
+        reason: 'damaged bike',
+        refund_key: createHash('sha256').update('refund-0001').digest('base64url').slice(0, 32),
+      },
     });
     testMatch.like(refund, {
       id: 'rfnd_3',
@@ -441,5 +448,114 @@ describe('package', () => {
     assert.equal(PAYMENT_RAZORPAY_CONFIG, 'leyyo.payment.razorpay.PaymentRazorpayConfig');
     assert.equal(PAYMENT_RAZORPAY_BASE_URL, 'https://api.razorpay.com');
     assert.equal(typeof PaymentRazorpayConfig, 'function');
+  });
+});
+
+describe('a change that fails before it is sent', () => {
+  test('[payment-t584] a capture whose first read fails is told as that read, never as an unknown outcome', async () => {
+    const payment = await connected();
+    for (const change of [() => payment.capture({ paymentId: 'pay_7' })]) {
+      const before = api.requests().length;
+      api.next.push({ status: 503, body: {} });
+      const e = await testTool.rejectionOf(change());
+      assert.ok(e instanceof PaymentUnavailableError, String(e));
+      assert.equal(api.requests().length - before, 1);
+    }
+  });
+});
+
+describe('a refund asked again after Razorpay forgot its key', () => {
+  test('[payment-t612] the refund of the key is answered, never made twice', async () => {
+    const payment = await connected();
+    const refundKey = createHash('sha256').update('refund-0007').digest('base64url').slice(0, 32);
+    const own = {
+      paymentId: 'pay_7',
+      amount: { value: 300, currency: 'INR' },
+      idempotencyKey: 'refund-0007',
+    };
+    const list = (...items: object[]): { status: number; body: object } => ({
+      status: 200,
+      body: { entity: 'collection', count: items.length, items },
+    });
+    const read = paymentOf('pay_7', 'captured');
+    const made = {
+      id: 'rfnd_1',
+      payment_id: 'pay_7',
+      status: 'processed',
+      amount: 300,
+      currency: 'INR',
+      notes: { refund_key: refundKey },
+    };
+    const posts = (from: number): number =>
+      api
+        .requests()
+        .slice(from)
+        .filter((r) => r.method === 'POST').length;
+    const before = api.requests().length;
+    api.next.push(read, list({ ...made, id: 'rfnd_0', notes: [] }, made));
+    testMatch.like(await payment.refund(own), { id: 'rfnd_1', status: 'succeeded' });
+    assert.equal(posts(before), 0);
+    api.next.push(read, list({ ...made, status: 'failed' }));
+    await payment.refund(own);
+    assert.equal(posts(before), 1);
+    testMatch.like(api.requests().at(-1)?.body, { notes: { refund_key: refundKey } });
+    // The key with another body, sent by an older version.
+    const reused = {
+      status: 400,
+      body: {
+        error: {
+          code: 'BAD_REQUEST_ERROR',
+          description: 'Different request body sent for the same Idempotency Header',
+        },
+      },
+    };
+    api.next.push(read, list(), reused, list());
+    const e = await testTool.rejectionOf(payment.refund(own));
+    assert.ok(e instanceof PaymentOutcomeUnknownError, String(e));
+    assert.equal(e.params['reason'], 'unknown-key');
+  });
+
+  test('[payment-t631] a refund of the key is found on a later page; with another amount, or in a list too long to read, nothing is sent', async () => {
+    const payment = await connected();
+    const own = {
+      paymentId: 'pay_7',
+      amount: { value: 300, currency: 'INR' },
+      idempotencyKey: 'refund-0007',
+    };
+    const item = (id: string, amount: number, key: string): object => ({
+      id,
+      status: 'processed',
+      amount,
+      currency: 'INR',
+      notes: { refund_key: key },
+    });
+    const list = (items: object[]): { status: number; body: object } => ({
+      status: 200,
+      body: { items },
+    });
+    const full = list(Array.from({ length: 100 }, () => item('rfnd_x', 100, 'other')));
+    const refundKey = createHash('sha256').update('refund-0007').digest('base64url').slice(0, 32);
+    const read = paymentOf('pay_7', 'captured');
+    const before = api.requests().length;
+    api.next.push(read, full, list([item('rfnd_1', 300, refundKey)]));
+    testMatch.like(await payment.refund(own), { id: 'rfnd_1' });
+    const { searchParams } = new URL(api.requests().at(-1)?.url ?? '', 'http://x');
+    assert.equal(searchParams.get('skip'), '100');
+    const unknown = async (call: Promise<unknown>): Promise<void> => {
+      const e = await testTool.rejectionOf(call);
+      assert.ok(e instanceof PaymentOutcomeUnknownError, String(e));
+      assert.equal(e.params['reason'], 'unknown-key');
+    };
+    api.next.push(read, list([item('rfnd_1', 200, refundKey)]));
+    await unknown(payment.refund(own));
+    api.next.push(read, ...Array.from({ length: 20 }, () => full));
+    await unknown(payment.refund(own));
+    assert.equal(api.next.length, 0);
+    assert.ok(
+      api
+        .requests()
+        .slice(before)
+        .every((r) => r.method === 'GET'),
+    );
   });
 });

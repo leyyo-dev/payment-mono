@@ -5,6 +5,7 @@ import {
   type ConnectionDirection,
   connections,
   DeveloperError,
+  type ErrorParams,
   logger,
   networkErrors,
   sourceHookTool,
@@ -42,9 +43,12 @@ import type { PaymentConnectionScope } from './payment-connection-scope.ts';
 import type { PaymentFeature } from './payment-feature.ts';
 import { PaymentConfig } from './config/payment.config.ts';
 import { paymentHooks, type PaymentHook } from './hooks.ts';
+import { type PaymentKeyLookup, paymentKeyTool } from './payment-key.tool.ts';
 import { paymentMetrics, type PaymentOperation, type PaymentOutcome } from './metrics.ts';
 import type {
+  PaymentAmount,
   PaymentCancelRequest,
+  PaymentIdempotent,
   PaymentCaptureRequest,
   PaymentCheckoutRequest,
   PaymentCreateRequest,
@@ -140,18 +144,42 @@ const KEYED: readonly PaymentOperation[] = [
 const CHANGING: readonly PaymentOperation[] = [...KEYED, 'delete-customer', 'delete-method'];
 
 /**
- * The network codes of a connection that broke once it was made: reset, aborted or closed by the
- * other side, a broken pipe, a socket that timed out. The request may have reached the provider.
- * Any other failure (no address, no route, refused, no connection in time, a TLS failure, a port
- * `fetch` refuses) happened before it was sent.
+ * The codes of a connection that was never made: no address, no route, refused, no connection in
+ * time, a certificate that was not accepted. The request certainly did not reach the provider;
+ * after any other failure (a reset, an answer that is no HTTP, a stream cut short) it may have.
  */
-const MAYBE_SENT: ReadonlySet<string> = new Set([
-  'ECONNRESET',
-  'ECONNABORTED',
-  'EPIPE',
-  'ETIMEDOUT',
-  'UND_ERR_SOCKET',
+const NEVER_SENT: ReadonlySet<string> = new Set([
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EAI_NODATA',
+  'EAI_NONAME',
+  'EHOSTUNREACH',
+  'EHOSTDOWN',
+  'ENETUNREACH',
+  'ENETDOWN',
+  'EADDRNOTAVAIL',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'CERT_HAS_EXPIRED',
+  'CERT_NOT_YET_VALID',
+  'CERT_REVOKED',
+  'CERT_UNTRUSTED',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_GET_ISSUER_CERT',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
 ]);
+
+/**
+ * The server errors that say the request was not carried out: an operation the server does not
+ * have (501), an HTTP version it does not speak (505).
+ */
+const NOT_DONE: ReadonlySet<number> = new Set([501, 505]);
+
+/** The error of `@leyyo/http` for an answer above its limit, known by its name (`err`). */
+const TOO_LARGE = 'HttpClientResponseTooLargeError';
 
 /**
  * The statuses of an answer that the provider failed on its side after it may have done the work
@@ -291,6 +319,14 @@ const NEEDS: Readonly<Record<PaymentOperation, PaymentFeature>> = {
   'hold-split': 'hold-split',
 };
 
+/** A refund or a capture a driver found by the mark of a key, with what `sendOnce` compares. */
+export interface PaymentMade<T> {
+  readonly answer: T;
+  readonly amount: PaymentAmount | undefined;
+  /** Whether what only the driver can compare is the same (the splits); `true` when left out. */
+  readonly isSame?: boolean | undefined;
+}
+
 /**
  * A named connection to a payment provider (Stripe, Adyen, PayPal, iyzico, ...). Every operation
  * checks its request and turns it into a wire form before the driver gets it, so every driver gets
@@ -359,6 +395,13 @@ export abstract class PaymentBase<
    */
   readonly idempotentOperations: readonly PaymentOperation[] = KEYED;
   /**
+   * How long the provider keeps the key of an operation that would move money again after it, for
+   * `firstTriedAt`; 0 for one without keys. An operation is left out when the provider keeps its
+   * keys for good, its state refuses a repeat, or the driver finds the first one by its mark
+   * (`sendOnce`).
+   */
+  readonly keyLifetimesMs: Readonly<Partial<Record<PaymentOperation, number>>> = {};
+  /**
    * The answer the provider requires to its notifications (PayTR's plain `OK`); `undefined` when
    * any 2xx will do, so the route answers as it likes.
    */
@@ -372,6 +415,8 @@ export abstract class PaymentBase<
   private _paymentResolved: O | undefined;
   private _paymentLeyyo: PaymentBaseLeyyo<O> | undefined;
   private _paymentNative: N | undefined;
+  /** Errors of failures before a change was sent (`notSent`); told as they are. */
+  private readonly _paymentNotSent = new WeakSet<BaseError>();
   /** The connect on its way: a second `connect` joins it, `close` waits for it. */
   private _paymentConnecting: Promise<void> | undefined;
   /** When the connection opened, epoch milliseconds, for the `closed` hook. */
@@ -510,7 +555,7 @@ export abstract class PaymentBase<
         this._paymentCheckSplits(wire, 'create');
         return this.createPayment?.(native, wire, signal) ?? this._paymentMissing('create');
       },
-      keyed.idempotencyKey,
+      keyed,
     );
   }
 
@@ -532,7 +577,7 @@ export abstract class PaymentBase<
         this._paymentCheckSplits(wire, 'checkout');
         return this.createCheckout?.(native, wire, signal) ?? this._paymentMissing('checkout');
       },
-      keyed.idempotencyKey,
+      keyed,
     );
   }
 
@@ -566,7 +611,10 @@ export abstract class PaymentBase<
     return this._paymentRun(
       'capture',
       async (signal, native) => {
-        const wire = wireBuilder.capture(keyed, this._paymentWire);
+        const wire = {
+          ...wireBuilder.capture(keyed, this._paymentWire),
+          isKeyGiven: keyed.isKeyGiven,
+        };
         if (wire.amount !== undefined) {
           this._paymentAssertFeature('partial-capture', 'capture');
           this._paymentCheckSplits(wire, 'capture');
@@ -574,7 +622,7 @@ export abstract class PaymentBase<
         }
         return this.capturePayment?.(native, wire, signal) ?? this._paymentMissing('capture');
       },
-      keyed.idempotencyKey,
+      keyed,
     );
   }
 
@@ -591,7 +639,7 @@ export abstract class PaymentBase<
       (signal, native) =>
         this.cancelPayment?.(native, wireBuilder.cancel(keyed, this._paymentWire), signal) ??
         this._paymentMissing('cancel'),
-      keyed.idempotencyKey,
+      keyed,
     );
   }
 
@@ -609,7 +657,10 @@ export abstract class PaymentBase<
     return this._paymentRun(
       'refund',
       async (signal, native) => {
-        const wire = wireBuilder.refund(keyed, this._paymentWire);
+        const wire = {
+          ...wireBuilder.refund(keyed, this._paymentWire),
+          isKeyGiven: keyed.isKeyGiven,
+        };
         if (wire.amount !== undefined) {
           this._paymentAssertFeature('partial-refund', 'refund');
           this._paymentCheckSplits(wire, 'refund');
@@ -617,7 +668,7 @@ export abstract class PaymentBase<
         }
         return this.refundPayment?.(native, wire, signal) ?? this._paymentMissing('refund');
       },
-      keyed.idempotencyKey,
+      keyed,
     );
   }
 
@@ -639,7 +690,7 @@ export abstract class PaymentBase<
           wireBuilder.splitRelease(keyed, this._paymentWire, 'release-split'),
           signal,
         ) ?? this._paymentMissing('release-split'),
-      keyed.idempotencyKey,
+      keyed,
     );
   }
 
@@ -661,7 +712,7 @@ export abstract class PaymentBase<
           wireBuilder.splitRelease(keyed, this._paymentWire, 'hold-split'),
           signal,
         ) ?? this._paymentMissing('hold-split'),
-      keyed.idempotencyKey,
+      keyed,
     );
   }
 
@@ -721,7 +772,7 @@ export abstract class PaymentBase<
           wireBuilder.disputeAnswer(keyed, this._paymentWire),
           signal,
         ) ?? this._paymentMissing('answer-dispute'),
-      keyed.idempotencyKey,
+      keyed,
     );
   }
 
@@ -741,7 +792,7 @@ export abstract class PaymentBase<
           wireBuilder.customerSave(keyed, this._paymentWire),
           signal,
         ) ?? this._paymentMissing('save-customer'),
-      keyed.idempotencyKey,
+      keyed,
     );
   }
 
@@ -782,7 +833,7 @@ export abstract class PaymentBase<
           this.savePaymentMethod?.(native, wire, signal) ?? this._paymentMissing('save-method')
         );
       },
-      keyed.idempotencyKey,
+      keyed,
     );
   }
 
@@ -826,15 +877,18 @@ export abstract class PaymentBase<
    * `PaymentHost` at bootstrap for an eager one, after the config is loaded. Does nothing when it
    * is open; a call while one opens waits for that one.
    * @throws {PaymentUnavailableError} and the other error classes, mapped from the library's error.
+   * @param signal aborts the open (the deadline of a shared first open, `CONNECTIONS_OPEN_TIMEOUT_MS`
+   * of `@leyyo/core`): it fails at once, so the next call opens again, and a client that opens
+   * anyway is closed.
    */
-  async connect(): Promise<void> {
+  async connect(signal?: AbortSignal): Promise<void> {
     if (this._paymentNative !== undefined) {
       return;
     }
     // A missing or wrong config is the config's error, never one of the provider.
     this.resolved();
     // One open at a time: concurrent calls share it, so the driver never opens two clients.
-    const connecting = (this._paymentConnecting ??= this._paymentConnect());
+    const connecting = (this._paymentConnecting ??= this._paymentConnect(signal));
     try {
       await connecting;
     } finally {
@@ -895,28 +949,33 @@ export abstract class PaymentBase<
    * back as they are; another error of the platform (an error of `HttpClient` of `@leyyo/http`)
    * goes through the driver's `errorClassOf` first, and comes back as it is when the driver does
    * not map it. `PaymentOutcomeUnknownError` is only for an operation that changes something; for
-   * any other `op` it is `PaymentUnavailableError`. On an operation that changes something, an
-   * answer of 500, 502 or 503 (`statusOf`) that the driver mapped to `PaymentUnavailableError` or
-   * `PaymentProviderError` is `PaymentOutcomeUnknownError`: the provider may have done the work.
+   * any other `op` it is `PaymentUnavailableError`. On an operation that changes something,
+   * whatever is no clear refusal is `PaymentOutcomeUnknownError` too: a 500, 502 or 503, an answer
+   * that cannot be read (`reason: 'unreadable-answer'`), an error nobody mapped.
    */
   mapError(e: unknown, op = 'native'): BaseError {
+    return this._paymentMapped(e, op, this._paymentChanges(op));
+  }
+
+  /** `mapError`, for a failure that may have left a change behind (`isChange`) or surely did not. */
+  private _paymentMapped(e: unknown, op: string, isChange: boolean): BaseError {
     if (e instanceof DeveloperError || OUTCOMES.some(([cls]) => e instanceof cls)) {
       return e as BaseError;
     }
-    const cls = this._paymentClassFor(this.errorClassOf(e), e, op);
+    const params = { connection: this.name, driver: this.tech, op };
+    const cls = this._paymentClassFor(this.errorClassOf(e), e, isChange);
     if (cls !== undefined) {
       // The class takes none of the library error's params (its URL, its status): only these.
       const reason = this.errorReasonOf(e);
-      return cls.from(e, {
-        connection: this.name,
-        driver: this.tech,
-        op,
-        ...(reason === undefined ? {} : { reason }),
-      });
+      return cls.from(e, { ...params, ...(reason === undefined ? {} : { reason }) });
     }
-    return e instanceof BaseError
-      ? e
-      : PaymentProviderError.from(e, { connection: this.name, driver: this.tech, op });
+    // The client stopped reading an answer that was too large: the request had arrived.
+    if (e instanceof BaseError && !(isChange && e.name === TOO_LARGE)) {
+      return e;
+    }
+    return isChange
+      ? PaymentOutcomeUnknownError.from(e, { ...params, reason: 'unreadable-answer' })
+      : PaymentProviderError.from(e, params);
   }
 
   /**
@@ -928,20 +987,24 @@ export abstract class PaymentBase<
   private _paymentClassFor(
     given: PaymentErrorClass | undefined,
     e: unknown,
-    op: string,
+    isChange: boolean,
   ): PaymentErrorClass | undefined {
     if (given === PaymentOutcomeUnknownError) {
-      return (CHANGING as readonly string[]).includes(op) ? given : PaymentUnavailableError;
+      return isChange ? given : PaymentUnavailableError;
     }
     const status = this.statusOf(e);
-    if (
-      (given === PaymentUnavailableError || given === PaymentProviderError) &&
-      status !== undefined &&
-      MAYBE_DONE.has(status)
-    ) {
-      return this.classOfFailure(op, given);
-    }
-    return given;
+    // An answer that says neither yes nor no: a 2xx that cannot be read, a redirect, another 5xx.
+    const isUnclear =
+      given === PaymentProviderError &&
+      (status === undefined || status < 400 || (status >= 500 && !NOT_DONE.has(status)));
+    const isFailed =
+      given === PaymentUnavailableError && status !== undefined && MAYBE_DONE.has(status);
+    return isChange && (isUnclear || isFailed) ? PaymentOutcomeUnknownError : given;
+  }
+
+  /** Whether `op` changes something at the provider. */
+  private _paymentChanges(op: string): boolean {
+    return (CHANGING as readonly string[]).includes(op);
   }
 
   /**
@@ -951,7 +1014,192 @@ export abstract class PaymentBase<
    * changes something, since the provider may have done the work; else `cls`.
    */
   protected classOfFailure(op: string, cls: PaymentErrorClass): PaymentErrorClass {
-    return (CHANGING as readonly string[]).includes(op) ? PaymentOutcomeUnknownError : cls;
+    return this._paymentChanges(op) ? PaymentOutcomeUnknownError : cls;
+  }
+
+  /**
+   * The error of an operation that `cause` ended after a part of it was done, with what was done in
+   * `params`. Always a new error: `PaymentProviderError.from` answers a cause of its own class as
+   * it is, without the params.
+   */
+  protected halfDone(cause: unknown, op: string, params: ErrorParams): PaymentProviderError {
+    const mapped = this.mapError(cause, op);
+    const error = new PaymentProviderError({
+      connection: this.name,
+      driver: this.tech,
+      op,
+      ...params,
+    });
+    error.$causes = [mapped, ...mapped.$causes];
+    return error;
+  }
+
+  /**
+   * Runs `read`, the read that follows a change the provider already took. Its failure says
+   * nothing of the change, so it is never told as one of the change ("not found", "a limit",
+   * "unavailable", which a caller may take for "nothing was done"): it is
+   * `PaymentOutcomeUnknownError` with the reason `not-read-back`, the failure as its cause. Read
+   * the payment with `get`.
+   */
+  protected async readBack<T>(op: PaymentOperation, read: () => Promise<T>): Promise<T> {
+    try {
+      return await read();
+    } catch (e) {
+      const mapped = this.mapError(e, op);
+      if (
+        mapped instanceof DeveloperError ||
+        mapped instanceof PaymentTimeoutError ||
+        mapped instanceof PaymentOutcomeUnknownError
+      ) {
+        throw mapped;
+      }
+      throw PaymentOutcomeUnknownError.from(mapped, {
+        connection: this.name,
+        driver: this.tech,
+        op,
+        reason: 'not-read-back',
+      });
+    }
+  }
+
+  /**
+   * The error of an operation that ran out of `callTimeoutMs`. A driver whose operation makes
+   * several calls overrides it to tell what was done until then, by the operation's own `signal`.
+   */
+  protected expiredErrorOf(call: { readonly op: string; readonly signal: AbortSignal }): BaseError {
+    return new PaymentTimeoutError({ connection: this.name, driver: this.tech, op: call.op });
+  }
+
+  /**
+   * The error of an operation that failed before its change was sent (its connection did not open, a read it needs failed),
+   * mapped as one of a read: never `PaymentOutcomeUnknownError`, since nothing can have been done. A
+   * read that ran out of time stays `PaymentTimeoutError`.
+   */
+  protected notSent(e: unknown, op: PaymentOperation): BaseError {
+    const mapped = this._paymentMapped(e, op, false);
+    const error =
+      mapped instanceof PaymentOutcomeUnknownError
+        ? PaymentUnavailableError.from(mapped, { connection: this.name, driver: this.tech, op })
+        : mapped;
+    this._paymentNotSent.add(error);
+    return error;
+  }
+
+  /**
+   * The error of a full refund that finds nothing left to give back. With a key of the caller's own
+   * the refund of that key may be what took it (its answer was lost), so the outcome is unknown
+   * (`reason: 'nothing-left'`) and never "failed"; without one the call is refused with `refusal`. A
+   * driver whose provider keeps `markOf` with a refund looks for that one first. `refundId` is
+   * a refund that may be the one asked for (the same `reference`): it is told, never answered.
+   */
+  protected nothingLeft(
+    wire: Pick<WireRefund, 'isKeyGiven'>,
+    refusal: BaseError,
+    refundId?: string,
+  ): BaseError {
+    return wire.isKeyGiven === true || refundId !== undefined
+      ? new PaymentOutcomeUnknownError({
+          connection: this.name,
+          driver: this.tech,
+          op: 'refund',
+          reason: 'nothing-left',
+          ...(refundId === undefined ? {} : { refundId }),
+        })
+      : refusal;
+  }
+
+  /**
+   * The error of a full refund of a payment of which nothing was captured (`reason:
+   * 'not-captured'`): no refund can have been made, whatever the key.
+   */
+  protected notCaptured(): BaseError {
+    return this.notSent(
+      new PaymentRejectedError({
+        connection: this.name,
+        driver: this.tech,
+        op: 'refund',
+        reason: 'not-captured',
+      }),
+      'refund',
+    );
+  }
+
+  /** The mark of an idempotency key that a provider keeps with what was made: a hash of it. */
+  protected markOf(wire: { readonly idempotencyKey: string }): string {
+    return paymentKeyTool.markOf(wire.idempotencyKey);
+  }
+
+  /**
+   * Sends a change whose provider forgets the key after a time and can keep a mark of it
+   * (`markOf`) with what was made. With a key of the caller's own (`isKeyGiven`) `find` looks for
+   * that one first and it is answered, so a late repeat does nothing twice; one
+   * of another amount than the request names is not.
+   * A key the provider knows with another body (`isReused`) is looked up again.
+   * @throws {PaymentOutcomeUnknownError} `unknown-key` when what has the mark is not what the request
+   * asks for, when the lookup could not read everything, and when a refused key is found nowhere.
+   */
+  protected sendOnce<T>(
+    wire: Pick<WireRefund, 'isKeyGiven' | 'amount'>,
+    op: PaymentOperation,
+    find: () => Promise<PaymentKeyLookup<PaymentMade<T>>>,
+    send: () => Promise<T>,
+    isReused: (error: unknown, mapped: BaseError) => boolean,
+  ): Promise<T> {
+    return paymentKeyTool.once<T, PaymentMade<T>>({
+      isKeyGiven: wire.isKeyGiven === true,
+      find: () => this.readFirst(op, find),
+      isSame: (made) => this._isMadeFor(wire, made),
+      send,
+      isReused: (e) => isReused(e, this.mapError(e, op)),
+      unknown: (cause) => this.unknownKey(op, cause),
+    });
+  }
+
+  /** The error of a key that cannot be told: nothing was sent, or the provider refused the key. */
+  protected unknownKey(op: PaymentOperation, cause?: unknown): PaymentOutcomeUnknownError {
+    const params = { connection: this.name, driver: this.tech, op, reason: 'unknown-key' };
+    return cause === undefined
+      ? new PaymentOutcomeUnknownError(params)
+      : PaymentOutcomeUnknownError.from(this.mapError(cause, op), params);
+  }
+
+  /**
+   * What was made with the key of the call, for a driver that has it at hand (`sendOnce` looks for
+   * it itself); `undefined` without a key of the caller's own.
+   * @throws {PaymentOutcomeUnknownError} `unknown-key`, as `sendOnce`.
+   */
+  protected madeOnce<T>(
+    wire: Pick<WireRefund, 'isKeyGiven' | 'amount'>,
+    op: PaymentOperation,
+    lookup: PaymentKeyLookup<PaymentMade<T>>,
+  ): T | undefined {
+    return wire.isKeyGiven === true
+      ? paymentKeyTool.check(
+          lookup,
+          (made) => this._isMadeFor(wire, made),
+          () => this.unknownKey(op),
+        )?.answer
+      : undefined;
+  }
+
+  private _isMadeFor({ amount }: Pick<WireRefund, 'amount'>, made: PaymentMade<unknown>): boolean {
+    return (
+      made.isSame !== false &&
+      (amount === undefined ||
+        (made.amount?.value === amount.value && made.amount.currency === amount.currency))
+    );
+  }
+
+  /**
+   * Runs `read`, what a change does before it sends anything: the read of the payment, with the
+   * checks of its answer. Its failure is told as `notSent` tells it.
+   */
+  protected async readFirst<T>(op: PaymentOperation, read: () => Promise<T>): Promise<T> {
+    try {
+      return await read();
+    } catch (e) {
+      throw this.notSent(e, op);
+    }
   }
 
   /**
@@ -1113,18 +1361,14 @@ export abstract class PaymentBase<
 
   /**
    * The error class of a connection that failed (`HttpClientNetworkError` of `@leyyo/http`, a
-   * socket error), for the `errorClassOf` of a driver: `PaymentOutcomeUnknownError` when its
-   * network code (the cause chain included) says the connection broke once it was made (reset,
-   * closed by the provider, a broken pipe, a socket timeout), since the request may have reached
-   * the provider; else `PaymentUnavailableError` (no address, no route, refused, no connection in
-   * time). `mapError` makes the former `PaymentUnavailableError` for an operation that changes
-   * nothing.
+   * socket error), for the `errorClassOf` of a driver: `PaymentUnavailableError` only when its code
+   * (the causes included) says the connection was never made (no address, no route, refused, no
+   * connection in time, a refused certificate); any other failure, also one without a code, may
+   * have come after the request was sent, so it is `PaymentOutcomeUnknownError`. `mapError` makes
+   * the latter `PaymentUnavailableError` for an operation that changes nothing.
    */
   protected classOfNetwork(e: unknown): PaymentErrorClass {
-    const code = this._paymentNetworkCode(e);
-    return code !== undefined && MAYBE_SENT.has(code)
-      ? PaymentOutcomeUnknownError
-      : PaymentUnavailableError;
+    return this._paymentNeverSent(e) ? PaymentUnavailableError : PaymentOutcomeUnknownError;
   }
 
   /**
@@ -1375,9 +1619,33 @@ export abstract class PaymentBase<
   /** The request with its idempotency key: the given one, or a new UUID. */
   private _paymentKeyed<R extends { readonly idempotencyKey?: string | undefined }>(
     request: R,
-  ): R & { readonly idempotencyKey: string } {
+  ): R & { readonly idempotencyKey: string; readonly isKeyGiven: boolean } {
     const given = (request as Partial<R>).idempotencyKey;
-    return { ...request, idempotencyKey: given ?? randomUUID() };
+    return { ...request, idempotencyKey: given ?? randomUUID(), isKeyGiven: given !== undefined };
+  }
+
+  /**
+   * Refuses a repeat whose provider forgot the key: it would do the work again.
+   * @throws {PaymentInvalidError} `first-tried-at` for no date, one in the future, or without the key of the first try;
+   * {PaymentOutcomeUnknownError} `key-expired`.
+   */
+  private _paymentCheckTried(
+    op: PaymentOperation,
+    firstTriedAt: Date | undefined,
+    isKeyGiven: boolean,
+  ): void {
+    const age = paymentKeyTool.ageOf(firstTriedAt, this.keyLifetimesMs[op], isKeyGiven);
+    if (age === 'invalid') {
+      this.refuse(op, 'first-tried-at');
+    }
+    if (age === 'expired') {
+      throw new PaymentOutcomeUnknownError({
+        connection: this.name,
+        driver: this.tech,
+        op,
+        reason: 'key-expired',
+      });
+    }
   }
 
   /** `PAYMENT_EAGER`, once the config is loaded. */
@@ -1385,10 +1653,54 @@ export abstract class PaymentBase<
     return config.isLoaded ? config.get(PaymentConfig) : undefined;
   }
 
-  /** Opens the client and reports it; the work of one `connect`, however many wait for it. */
-  private async _paymentConnect(): Promise<void> {
+  /**
+   * Opens the client, or fails as soon as `signal` aborts; a client that still opens after that is
+   * closed when it arrives.
+   */
+  private async _openWithin(signal: AbortSignal | undefined): Promise<N> {
+    if (signal === undefined) {
+      return this.open();
+    }
+    const params = { connection: this.name, driver: this.tech, op: 'connect', reason: 'aborted' };
+    if (signal.aborted) {
+      throw new PaymentUnavailableError(params);
+    }
+    const aborted = Promise.withResolvers<never>();
+    const state = { isAborted: false };
+    const onAbort = (): void => {
+      state.isAborted = true;
+      aborted.reject(new PaymentUnavailableError(params));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    const opening = (async () => this.open())();
     try {
-      this._paymentNative = await this.open();
+      return await Promise.race([opening, aborted.promise]);
+    } catch (e) {
+      if (state.isAborted) {
+        // An open that fails late opened nothing; a client that fails to close is logged.
+        void opening.then(
+          (late) =>
+            Promise.resolve()
+              .then(() => this.disconnect(late))
+              .catch((f: unknown) => {
+                log.warn('a client that opened after its open was aborted failed to close', f, {
+                  connection: this.name,
+                  driver: this.tech,
+                });
+              }),
+          () => undefined,
+        );
+      }
+      throw e;
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
+
+  /** Opens the client and reports it; the work of one `connect`, however many wait for it. */
+  private async _paymentConnect(signal: AbortSignal | undefined): Promise<void> {
+    try {
+      this._paymentNative = await this._openWithin(signal);
     } catch (e) {
       throw this.mapError(e, 'connect');
     }
@@ -1453,23 +1765,25 @@ export abstract class PaymentBase<
   }
 
   /**
-   * The network code of an error: of a wrapped one (`HttpClientNetworkError.from(e)` keeps the
-   * original's `code` in `sensitive` and the original in `$causes`), else `networkErrors.codeOf`.
+   * Whether the failure says the connection was never made: one of `NEVER_SENT` as the code of the
+   * error, of one of its causes or of the attempts of an `AggregateError`, at most 5 levels deep;
+   * or a port that `fetch` refuses to call, which has no code.
    */
-  private _paymentNetworkCode(e: unknown): string | undefined {
-    if (e instanceof BaseError) {
-      const own = e.sensitive['code'];
-      if (typeof own === 'string' && networkErrors.codes.has(own)) {
-        return own;
-      }
-      for (const cause of e.$causes) {
-        const code = networkErrors.codeOf(cause);
-        if (code !== undefined) {
-          return code;
-        }
-      }
+  private _paymentNeverSent(e: unknown, depth = 0): boolean {
+    if (typeof e !== 'object' || e === null || depth > 5) {
+      return false;
     }
-    return networkErrors.codeOf(e);
+    const { code, cause, errors, message } = e as Readonly<Record<string, unknown>>;
+    const own = e instanceof BaseError ? e.sensitive['code'] : code;
+    return (
+      (typeof own === 'string' && NEVER_SENT.has(own)) ||
+      message === 'bad port' ||
+      [
+        cause,
+        ...(Array.isArray(errors) ? (errors as unknown[]) : []),
+        ...(e instanceof BaseError ? e.$causes : []),
+      ].some((c) => this._paymentNeverSent(c, depth + 1))
+    );
   }
 
   /**
@@ -1487,7 +1801,9 @@ export abstract class PaymentBase<
     if (currency === undefined) {
       return;
     }
-    const paymentCurrency = await this.paymentCurrencyOf(native, wire.paymentId, signal);
+    const paymentCurrency = await this.readFirst(op, () =>
+      this.paymentCurrencyOf(native, wire.paymentId, signal),
+    );
     if (paymentCurrency !== undefined && paymentCurrency !== currency) {
       throw new PaymentCurrencyMismatchError({
         connection: this.name,
@@ -1511,14 +1827,16 @@ export abstract class PaymentBase<
   private async _paymentRun<T>(
     op: PaymentOperation,
     work: (signal: AbortSignal, native: N) => Promise<T>,
-    idempotencyKey?: string,
+    keyed?: PaymentIdempotent & { readonly isKeyGiven: boolean },
   ): Promise<T> {
+    const idempotencyKey = keyed?.idempotencyKey;
     const connection = connections.find('payment', this.name);
     // Down: fails at once, before the request is even checked.
     connection?.assertUp();
     const startedAt = performance.now();
     try {
       this._paymentAssertFeature(NEEDS[op], op);
+      this._paymentCheckTried(op, keyed?.firstTriedAt, keyed?.isKeyGiven === true);
       // A connection left for its first use opens here; concurrent first calls share one open.
       if (connection !== undefined && !this.isConnected) {
         await connection.ensureOpen();
@@ -1548,6 +1866,25 @@ export abstract class PaymentBase<
   }
 
   /**
+   * An answer the driver could not read (`PaymentProviderError` of its own) after a change: the
+   * provider took the request, so the outcome is unknown, never "failed". One that carries causes
+   * (`halfDone`) already tells what was done.
+   */
+  private _paymentUnclear(mapped: BaseError, op: string): BaseError {
+    if (
+      !this._paymentChanges(op) ||
+      !(mapped instanceof PaymentProviderError) ||
+      mapped.$causes.length > 0
+    ) {
+      return mapped;
+    }
+    return PaymentOutcomeUnknownError.from(mapped, {
+      reason: 'unreadable-answer',
+      ...mapped.params,
+    });
+  }
+
+  /**
    * The error of an operation, mapped, after telling the connection: only an error of the
    * package's own classes that reached the provider, never a wrong request, a missing feature or
    * a forged notification, nor an error that reached the operation from elsewhere.
@@ -1557,7 +1894,10 @@ export abstract class PaymentBase<
     op: string,
     connection: { report(error?: unknown): void } | undefined,
   ): BaseError {
-    const mapped = this.mapError(e, op);
+    const mapped =
+      e instanceof BaseError && this._paymentNotSent.has(e)
+        ? e
+        : this._paymentUnclear(this.mapError(e, op), op);
     if (
       !UNREPORTED.some((cls) => mapped instanceof cls) &&
       OUTCOMES.some(([cls]) => mapped instanceof cls)
@@ -1588,7 +1928,7 @@ export abstract class PaymentBase<
     const expired = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {
         controller.abort();
-        reject(new PaymentTimeoutError({ connection: this.name, driver: this.tech, op }));
+        reject(this.expiredErrorOf({ op, signal: controller.signal }));
       }, limitMs);
     });
     try {

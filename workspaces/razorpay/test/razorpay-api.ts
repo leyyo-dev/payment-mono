@@ -87,6 +87,9 @@ export function answerOf(request: TestHttpRequest, count: number): TestHttpReply
     };
   }
   const id = /^\/v1\/payments\/([^/]+)/.exec(path)?.[1] ?? 'pay_0';
+  if (path.endsWith('/refunds')) {
+    return { status: 200, body: { entity: 'collection', count: 0, items: [] } };
+  }
   if (path.endsWith('/refund')) {
     const body = request.body as { amount?: number } | undefined;
     return {

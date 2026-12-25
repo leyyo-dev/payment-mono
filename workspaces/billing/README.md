@@ -189,10 +189,28 @@ connection lists the operations whose provider takes a key: `subscribe`, `checko
 `resume` and `record-usage` for Stripe, `subscribe` for Mollie, none for Paddle. The error of such a call carries the
 `idempotencyKey` it used (also a generated one); repeat the call with that key.
 
-- `BillingOutcomeUnknownError`: the provider failed on its side, or the connection broke after the
-  request was sent. It may have been done: repeat with the key, or read the subscription first
+A provider keeps a key for a time only. A repeat that may come late gives `firstTriedAt`, when the call
+was first tried: after `keyLifetimesMs` of the connection it is not sent and fails as
+`BillingOutcomeUnknownError` with `reason: 'key-expired'`. Where the provider keeps a mark of the key, the driver
+looks for the first one instead (see its README).
+
+**Behaviour change (2026-12-24):** a `firstTriedAt` more than a minute in the future is refused
+(`BillingInvalidError`, field `first-tried-at`), since it would hide the age of the key; where the provider keeps no keys
+(a lifetime of 0) a call with `firstTriedAt` is always `key-expired` (payment-t625).
+
+- `BillingOutcomeUnknownError`: the provider failed on its side, the connection broke, or the answer
+  cannot be read (`reason: 'unreadable-answer'`). It may have been done: repeat with the key, or read the subscription first
   where there is none.
 - `BillingTimeoutError`: the same, by `callTimeoutMs`.
+
+**Behaviour change (2026-12-24):** a change is told as failed or not sent only when that is certain.
+An answer that cannot be read and a broken connection without a known code were
+`BillingProviderError` and `BillingUnavailableError`; they are `BillingOutcomeUnknownError` now
+(payment-t572).
+
+**Behaviour change (2026-12-24):** the read a `change` or a `resume` makes before it sends anything
+(Paddle, Stripe) is no part of the change: its failure is the read's own error, never
+`BillingOutcomeUnknownError`. A driver wraps it in `readFirst(op, read)`.
 
 ## Errors
 
@@ -224,6 +242,11 @@ exception from the transport policy of `@leyyo/core` for an `http://` address of
 
 `billing_operations_total` and `billing_operation_duration_seconds`, with the labels `connection`,
 `op` and `outcome`; never an amount, a reference or a customer (payment-t513).
+
+**Behaviour change (2026-12-24):** a connection attached after the bootstrap hook (inside another
+hook, or while the application runs) is taken in as it is attached: its first call opens it
+(payment-t564). Before, nothing opened it and every call failed as unavailable. A shared first open that
+runs into `CONNECTIONS_OPEN_TIMEOUT_MS` ends at once, so the next call opens again (payment-t551).
 
 ## Testing
 

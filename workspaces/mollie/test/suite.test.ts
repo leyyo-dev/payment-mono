@@ -37,6 +37,7 @@ paymentSuite(1, async () => {
       return true;
     },
     calls: () => api.requests().length,
+    sent: () => api.requests().map((r) => JSON.stringify([r.path, r.headers, r.body])),
     notification: () => signedOf(PAID),
   };
 });

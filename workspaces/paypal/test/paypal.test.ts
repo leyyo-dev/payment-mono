@@ -1,5 +1,6 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
+import { createHash } from 'node:crypto';
 import { provider, BaseError } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
@@ -12,6 +13,7 @@ import {
   PaymentRejectedError,
   PaymentSignatureError,
   PaymentUnavailableError,
+  PaymentOutcomeUnknownError,
   payments,
   type PaymentErrorClass,
 } from '@leyyo/payment';
@@ -274,6 +276,7 @@ describe('requests', () => {
       amount: { value: 300, currency: 'EUR' },
       reason: 'damaged bike',
       reference: 'RF-1',
+      idempotencyKey: 'refund-7',
     });
     const paths = since(before).map((r) => `${r.method} ${r.path}`);
     testMatch.same(paths, [
@@ -289,6 +292,7 @@ describe('requests', () => {
       amount: { currency_code: 'EUR', value: '3.00' },
       note_to_payer: 'damaged bike',
       invoice_id: 'RF-1',
+      custom_id: createHash('sha256').update('refund-7').digest('base64url').slice(0, 32),
     });
     testMatch.like(refund, { status: 'succeeded', paymentId: ORDER_ID, amount: { value: 300 } });
     api.next.push(orderOf(ORDER_ID, 'APPROVED', { intent: 'CAPTURE' }));
@@ -600,7 +604,10 @@ describe('saved methods', () => {
       kind: 'card',
     });
     api.next.push({ status: 201, body: { payment_source: {} } });
-    await assert.rejects(payment.saveMethod({ paymentMethod: SETUP_CARD }), PaymentProviderError);
+    await assert.rejects(
+      payment.saveMethod({ paymentMethod: SETUP_CARD }),
+      PaymentOutcomeUnknownError,
+    );
     const calls = api.requests().length;
     for (const sending of [
       payment.saveMethod({ paymentMethod: SETUP_CARD, customerId: 'c-1' }),
@@ -1003,5 +1010,325 @@ describe('splits', () => {
         .slice(before)
         .every((r) => r.method === 'GET'),
     );
+  });
+});
+
+describe('a change made, its read after it failed', () => {
+  test('[payment-t559] a captured or voided authorization whose order cannot be read is an unknown outcome', async () => {
+    const payment = await connected();
+    // The token first, so the answers below meet the calls.
+    await payment.get(ORDER_ID);
+    const open = orderOf(
+      ORDER_ID,
+      'COMPLETED',
+      {},
+      { authorizations: [{ id: 'A1', status: 'CREATED' }] },
+    );
+    for (const change of [
+      () => payment.capture({ paymentId: ORDER_ID }),
+      () => payment.cancel({ paymentId: ORDER_ID }),
+    ]) {
+      api.next.push(open, { status: 201, body: { id: 'C1' } }, errorOf(429, 'RATE_LIMIT_REACHED'));
+      const e = await testTool.rejectionOf(change());
+      assert.ok(e instanceof PaymentOutcomeUnknownError, String(e));
+      assert.equal(e.params['reason'], 'not-read-back');
+    }
+  });
+});
+
+describe('a cancel asked again', () => {
+  test('[payment-t554] an authorization that is voided already answers the canceled payment', async () => {
+    const payment = await connected();
+    await payment.get(ORDER_ID);
+    const before = api.requests().length;
+    api.next.push(
+      orderOf(ORDER_ID, 'COMPLETED', {}, { authorizations: [{ id: 'A1', status: 'VOIDED' }] }),
+    );
+    testMatch.like(await payment.cancel({ paymentId: ORDER_ID }), { status: 'canceled' });
+    assert.equal(since(before).filter((r) => r.method === 'POST').length, 0);
+    // One that was captured is no cancel.
+    api.next.push(
+      orderOf(ORDER_ID, 'COMPLETED', {}, { ...PAYMENTS, authorizations: [{ status: 'VOIDED' }] }),
+    );
+    await assert.rejects(payment.cancel({ paymentId: ORDER_ID }), PaymentRejectedError);
+  });
+});
+
+describe('a change that fails before it is sent', () => {
+  test('[payment-t579] a create, a capture, a cancel or a refund whose first read fails is told as that read, never as an unknown outcome', async () => {
+    const payment = await connected();
+    // The access token first, so it is no request of the changes.
+    await payment.get(ORDER_ID);
+    for (const change of [
+      () =>
+        payment.create({
+          amount: { value: 1050, currency: 'EUR' },
+          reference: 'R-1',
+          paymentMethod: 'vault-card-1',
+        }),
+      () => payment.capture({ paymentId: ORDER_ID }),
+      () => payment.cancel({ paymentId: ORDER_ID }),
+      () => payment.refund({ paymentId: ORDER_ID }),
+    ]) {
+      const before = api.requests().length;
+      api.next.push({ status: 503, body: {} });
+      const e = await testTool.rejectionOf(change());
+      assert.ok(e instanceof PaymentUnavailableError, String(e));
+      assert.equal(api.requests().length - before, 1);
+    }
+  });
+});
+
+describe('a dispute answered, its read after it failed', () => {
+  test('[payment-t589] an answer the provider took whose dispute cannot be read is an unknown outcome', async () => {
+    const payment = await connected();
+    await payment.get(ORDER_ID);
+    for (const status of [404, 429]) {
+      const before = api.requests().length;
+      api.next.push({ status: 200, body: {} }, { status, body: {} });
+      const e = await testTool.rejectionOf(
+        payment.answerDispute({ disputeId: 'PP-D-1', action: 'accept' }),
+      );
+      assert.ok(e instanceof PaymentOutcomeUnknownError, String(e));
+      assert.equal(e.params['reason'], 'not-read-back');
+      assert.equal(api.requests().length - before, 2);
+    }
+  });
+});
+
+describe('a full refund asked again after its answer was lost', () => {
+  const refunded = orderOf(
+    ORDER_ID,
+    'COMPLETED',
+    { intent: 'CAPTURE' },
+    {
+      captures: [
+        { id: 'C-7', status: 'REFUNDED', amount: { currency_code: 'EUR', value: '10.50' } },
+      ],
+    },
+  );
+
+  test('[payment-t601] with its own key it is sent again, so PayPal answers the refund of the key; refused, the outcome is unknown', async () => {
+    const payment = await connected();
+    // The access token first, so the answers below meet the calls.
+    await payment.get(ORDER_ID);
+    const before = api.requests().length;
+    const amount = { currency_code: 'EUR', value: '10.50' };
+    api.next.push(refunded, { status: 200, body: { id: 'RF-7', status: 'COMPLETED', amount } });
+    testMatch.like(await payment.refund({ paymentId: ORDER_ID, idempotencyKey: 'refund-7' }), {
+      id: 'RF-7',
+      status: 'succeeded',
+      amount: { value: 1050 },
+    });
+    const sent = api.requests().slice(before).at(-1);
+    assert.equal(sent?.path, '/v2/payments/captures/C-7/refund');
+    assert.equal(sent.headers['paypal-request-id'], 'refund-7');
+    // PayPal no longer knows the key.
+    api.next.push(refunded, errorOf(422, 'UNPROCESSABLE_ENTITY', 'CAPTURE_FULLY_REFUNDED'));
+    const e = await testTool.rejectionOf(
+      payment.refund({ paymentId: ORDER_ID, idempotencyKey: 'refund-7' }),
+    );
+    assert.ok(e instanceof PaymentOutcomeUnknownError, String(e));
+    testMatch.like(e.params, { reason: 'nothing-left', idempotencyKey: 'refund-7' });
+    // Without a key of its own it cannot be the call before: refused, nothing sent.
+    const last = api.requests().length;
+    api.next.push(refunded);
+    await assert.rejects(payment.refund({ paymentId: ORDER_ID }), PaymentRejectedError);
+    assert.equal(api.requests().length - last, 1);
+  });
+
+  test('[payment-t603] with two captures, a repeat goes to the refunded one, never to the next open one', async () => {
+    const payment = await connected();
+    await payment.get(ORDER_ID);
+    const eur = (value: string): object => ({ currency_code: 'EUR', value });
+    const two = (first: string, second: string): ReturnType<typeof orderOf> =>
+      orderOf(
+        ORDER_ID,
+        'COMPLETED',
+        { intent: 'AUTHORIZE' },
+        {
+          captures: [
+            { id: 'C-1', status: first, amount: eur('4.00') },
+            { id: 'C-2', status: second, amount: eur('6.50') },
+          ],
+        },
+      );
+    const own = { paymentId: ORDER_ID, idempotencyKey: 'refund-7' };
+    const posts = (from: number): string[] =>
+      api
+        .requests()
+        .slice(from)
+        .filter((r) => r.method === 'POST')
+        .map((r) => `${r.path} ${String(r.headers['paypal-request-id'])}`);
+    const before = api.requests().length;
+    api.next.push(two('COMPLETED', 'COMPLETED'), { status: 502, body: {} });
+    await assert.rejects(payment.refund(own), PaymentOutcomeUnknownError);
+    api.next.push(two('REFUNDED', 'COMPLETED'), {
+      status: 200,
+      body: { id: 'RF-1', status: 'COMPLETED', amount: eur('4.00') },
+    });
+    testMatch.like(await payment.refund(own), { id: 'RF-1', amount: { value: 400 } });
+    const first = '/v2/payments/captures/C-1/refund refund-7';
+    assert.deepEqual(posts(before), [first, first]);
+    // The key is not known there: whether it was the other call's cannot be told, nothing else is sent.
+    const refused = errorOf(422, 'UNPROCESSABLE_ENTITY', 'CAPTURE_FULLY_REFUNDED');
+    const last = api.requests().length;
+    api.next.push(two('REFUNDED', 'COMPLETED'), refused);
+    const e = await testTool.rejectionOf(payment.refund(own));
+    assert.ok(e instanceof PaymentOutcomeUnknownError, String(e));
+    assert.equal(e.params['reason'], 'unknown-key');
+    assert.deepEqual(posts(last), [first]);
+    // A part refund of the second is asked again there, not of the first, which was pending then.
+    const part = api.requests().length;
+    api.next.push(two('COMPLETED', 'PARTIALLY_REFUNDED'), {
+      status: 200,
+      body: { id: 'RF-2', status: 'COMPLETED', amount: eur('6.50') },
+    });
+    await payment.refund(own);
+    assert.deepEqual(posts(part), ['/v2/payments/captures/C-2/refund refund-7']);
+    // Without a key of its own it is a new refund: the first that has money left.
+    const free = api.requests().length;
+    api.next.push(two('REFUNDED', 'COMPLETED'), {
+      status: 200,
+      body: { id: 'RF-3', status: 'COMPLETED', amount: eur('6.50') },
+    });
+    await payment.refund({ paymentId: ORDER_ID });
+    assert.equal(posts(free)[0]?.split(' ')[0], '/v2/payments/captures/C-2/refund');
+  });
+
+  test('[payment-t604] with two authorizations, a capture asked again never takes the money of the next one', async () => {
+    const payment = await connected();
+    await payment.get(ORDER_ID);
+    const eur = { currency_code: 'EUR', value: '5.00' };
+    const order = orderOf(
+      ORDER_ID,
+      'COMPLETED',
+      { intent: 'AUTHORIZE' },
+      {
+        authorizations: [
+          { id: 'A-1', status: 'CAPTURED', amount: eur },
+          { id: 'A-2', status: 'CREATED', amount: eur },
+        ],
+        captures: [{ id: 'C-1', status: 'COMPLETED', amount: eur }],
+      },
+    );
+    const own = { paymentId: ORDER_ID, idempotencyKey: 'capture-7' };
+    const posts = (from: number): string[] =>
+      api
+        .requests()
+        .slice(from)
+        .filter((r) => r.method === 'POST')
+        .map((r) => r.path);
+    const before = api.requests().length;
+    api.next.push(order, { status: 200, body: { id: 'C-1', status: 'COMPLETED' } }, order);
+    testMatch.like(await payment.capture(own), { capturedAmount: { value: 500 } });
+    assert.deepEqual(posts(before), ['/v2/payments/authorizations/A-1/capture']);
+    const last = api.requests().length;
+    api.next.push(order, errorOf(422, 'UNPROCESSABLE_ENTITY', 'AUTHORIZATION_ALREADY_CAPTURED'));
+    const e = await testTool.rejectionOf(payment.capture(own));
+    assert.ok(e instanceof PaymentOutcomeUnknownError, String(e));
+    assert.equal(e.params['reason'], 'unknown-key');
+    assert.deepEqual(posts(last), ['/v2/payments/authorizations/A-1/capture']);
+  });
+});
+
+describe('a change to one of the captures of an order', () => {
+  const eur = (value: string): object => ({ currency_code: 'EUR', value });
+  const orderWith = (parts: Readonly<Record<string, unknown>>): ReturnType<typeof orderOf> =>
+    orderOf(ORDER_ID, 'COMPLETED', { intent: 'AUTHORIZE' }, parts);
+  const part = (id: string, status: string): object => ({ id, status, amount: eur('5.00') });
+  const posts = (from: number): string[] =>
+    api
+      .requests()
+      .slice(from)
+      .filter((r) => r.method === 'POST')
+      .map((r) => r.path);
+
+  test('[payment-t613] the refund of the key in the order is answered, also after PayPal forgot the key', async () => {
+    const payment = await connected();
+    await payment.get(ORDER_ID);
+    const refundKey = createHash('sha256').update('refund-7').digest('base64url').slice(0, 32);
+    const own = {
+      paymentId: ORDER_ID,
+      idempotencyKey: 'refund-7',
+      amount: { value: 200, currency: 'EUR' },
+    };
+    const captures = [part('C-1', 'PARTIALLY_REFUNDED')];
+    const refund = { id: 'RF-1', status: 'COMPLETED', amount: eur('2.00') };
+    const before = api.requests().length;
+    const known = orderWith({ captures, refunds: [{ ...refund, custom_id: refundKey }] });
+    api.next.push(known, known);
+    testMatch.like(await payment.refund(own), { id: 'RF-1', amount: { value: 200 } });
+    assert.deepEqual(posts(before), []);
+    const other = orderWith({ captures, refunds: [refund] });
+    api.next.push(other, other, { status: 201, body: { ...refund, id: 'RF-2' } });
+    testMatch.like(await payment.refund(own), { id: 'RF-2' });
+    testMatch.like(api.requests().at(-1)?.body, { custom_id: refundKey });
+    // PayPal knows the key with the body of an older version.
+    api.next.push(
+      other,
+      other,
+      errorOf(422, 'UNPROCESSABLE_ENTITY', 'PAYPAL_REQUEST_ID_PREVIOUSLY_USED'),
+    );
+    const e = await testTool.rejectionOf(payment.refund(own));
+    assert.ok(e instanceof PaymentOutcomeUnknownError, String(e));
+    assert.equal(e.params['reason'], 'unknown-key');
+  });
+
+  test('[payment-t614] a call without a key and its repeat with the key of the error go to the same part: one begun before one that is open', async () => {
+    const payment = await connected();
+    await payment.get(ORDER_ID);
+    const cases = [
+      [
+        (r: object) => payment.refund({ paymentId: ORDER_ID, ...r }),
+        { captures: [part('C-1', 'COMPLETED'), part('C-2', 'PARTIALLY_REFUNDED')] },
+        '/v2/payments/captures/C-2/refund',
+      ],
+      [
+        (r: object) => payment.capture({ paymentId: ORDER_ID, ...r }),
+        { authorizations: [part('A-1', 'CREATED'), part('A-2', 'PARTIALLY_CAPTURED')] },
+        '/v2/payments/authorizations/A-2/capture',
+      ],
+    ] as const;
+    for (const [run, parts, path] of cases) {
+      const before = api.requests().length;
+      api.next.push(orderWith(parts), { status: 502, body: {} });
+      const e = await testTool.rejectionOf(run({}));
+      assert.ok(e instanceof PaymentOutcomeUnknownError, String(e));
+      api.next.push(orderWith(parts), { status: 502, body: {} });
+      await testTool.rejectionOf(run({ idempotencyKey: e.params['idempotencyKey'] }));
+      assert.deepEqual(posts(before), [path, path]);
+    }
+  });
+
+  test('[payment-t632] the key of a refund of another amount sends nothing; the event of a refund never tells the mark as its reference', async () => {
+    const payment = await connected();
+    await payment.get(ORDER_ID);
+    const custom_id = createHash('sha256').update('refund-7').digest('base64url').slice(0, 32);
+    const refund = { id: 'RF-1', status: 'COMPLETED', amount: eur('2.00'), custom_id };
+    const known = orderWith({ captures: [part('C-1', 'PARTIALLY_REFUNDED')], refunds: [refund] });
+    const before = api.requests().length;
+    api.next.push(known, known);
+    const e = await testTool.rejectionOf(
+      payment.refund({
+        paymentId: ORDER_ID,
+        idempotencyKey: 'refund-7',
+        amount: { value: 300, currency: 'EUR' },
+      }),
+    );
+    assert.ok(e instanceof PaymentOutcomeUnknownError, String(e));
+    assert.equal(e.params['reason'], 'unknown-key');
+    assert.deepEqual(posts(before), []);
+    for (const invoice_id of ['RF-1001', undefined]) {
+      const [event] = await payment.verify(
+        notificationOf({
+          id: 'WH-9',
+          event_type: 'PAYMENT.CAPTURE.REFUNDED',
+          resource: { ...refund, ...(invoice_id === undefined ? {} : { invoice_id }) },
+        }),
+      );
+      assert.equal(event?.refundId, 'RF-1');
+      assert.equal(event.reference, invoice_id);
+    }
   });
 });

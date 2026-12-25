@@ -21,6 +21,7 @@ import {
   type BillingErrorClass,
   type BillingFeature,
   type BillingSubscribeRequest,
+  BillingHost,
 } from '@leyyo/billing';
 import { BillingMemory } from '@leyyo/billing/testing';
 import { FakeBilling, fakeLibraryError } from './fake.ts';
@@ -63,6 +64,33 @@ async function fake(callTimeoutMs?: number): Promise<FakeBilling> {
 }
 
 describe('requests', () => {
+  test('[payment-t625] a first try in the future is refused, and always as expired where the provider has no keys', async () => {
+    const connection = await opened();
+    const subscribe = (firstTriedAt: Date): Promise<unknown> =>
+      connection.subscribe({
+        customerId: 'cus_1',
+        items: [{ priceId: 'price_pro' }],
+        reference: 'S-1001',
+        idempotencyKey: 'k-1',
+        firstTriedAt,
+      });
+    const inMin = (minutes: number): Date => new Date(Date.now() + minutes * 60_000);
+    for (const lifetime of [3_600_000, undefined]) {
+      Object.assign(connection, { keyLifetimesMs: { subscribe: lifetime } });
+      const wrong = await testTool.rejectionOf(subscribe(inMin(2)));
+      assert.ok(wrong instanceof BillingInvalidError, String(wrong));
+      assert.equal(wrong.params['field'], 'first-tried-at');
+    }
+    // Without keys at the provider every told repeat is refused, whatever its clock says.
+    Object.assign(connection, { keyLifetimesMs: { subscribe: 0 } });
+    for (const minutes of [-1, 0, 0.5, 2, 60]) {
+      const e = await testTool.rejectionOf(subscribe(inMin(minutes)));
+      assert.ok(e instanceof BillingOutcomeUnknownError, String(e));
+      assert.equal(e.params['reason'], 'key-expired');
+    }
+    assert.equal(connection.records.length, 0);
+  });
+
   test('[payment-t507] subscribe and checkout give the driver the checked request: the key, the items, a plan with its decimal amount', async () => {
     const billing = await opened();
     const made = await billing.subscribe({
@@ -81,6 +109,7 @@ describe('requests', () => {
     assert.equal(made.trialEndsAt?.getTime(), made.currentPeriodEnd?.getTime());
     testMatch.same(billing.records[0]?.wire, {
       idempotencyKey: 's-1001',
+      isKeyGiven: true,
       customerId: 'cus_1',
       items: [{ priceId: 'price_pro', quantity: 3 }],
       reference: 'S-1001',
@@ -519,5 +548,30 @@ describe('limits and metrics', () => {
     );
     assert.ok(!/secret|cus_1|price_/.test(text), text);
     await billing.close();
+  });
+});
+
+describe('an open that takes too long', () => {
+  test('[payment-t551] it fails at its deadline, so the next call opens again; the client that opens late is closed', async () => {
+    config.load({ sources: [testTool.source({ CONNECTIONS_OPEN_TIMEOUT_MS: '30' })] });
+    const connection = FakeBilling.create().configure({ eager: false }).attach();
+    const host = new BillingHost();
+    await host.connect();
+    const gate = Promise.withResolvers<undefined>();
+    connection.openGate = gate.promise;
+    await testTool.rejectionOf(connection.subscribe(ORDER));
+    await testTool.settle(5);
+    connection.openGate = undefined;
+    await connection.subscribe(ORDER);
+    const live = connection.native;
+    gate.resolve(undefined);
+    await testTool.settle(5);
+    assert.equal(connection.native, live);
+    testMatch.same(connection.clients, { opened: 2, closed: 1 });
+    // A signal aborted before opens nothing.
+    await connection.close();
+    await assert.rejects(connection.connect(AbortSignal.abort()));
+    assert.equal(connection.isConnected, false);
+    await host.close();
   });
 });

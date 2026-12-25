@@ -78,6 +78,9 @@ export function answerOf(request: TestHttpRequest, count: number): TestHttpReply
     return customerOf(request, count);
   }
   const id = /^\/v2\/payments\/([^/]+)/.exec(path)?.[1] ?? 'tr_x';
+  if (method === 'GET' && /\/(refunds|captures)$/.test(path)) {
+    return { status: 200, body: { count: 0, _embedded: {} } };
+  }
   if (path.endsWith('/refunds')) {
     const amount = (request.body as { amount?: unknown }).amount;
     return {

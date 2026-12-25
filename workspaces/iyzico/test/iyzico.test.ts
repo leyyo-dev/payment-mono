@@ -11,6 +11,7 @@ import {
   PaymentProviderError,
   PaymentRejectedError,
   PaymentSignatureError,
+  PaymentTimeoutError,
   PaymentUnavailableError,
   payments,
   type PaymentErrorClass,
@@ -277,6 +278,63 @@ describe('requests', () => {
       refundedTransactions: ['420'],
       refundedAmount: '6.00',
     });
+  });
+
+  /** The answer of a refund of the item `420` (6.00), signed. */
+  const FIRST_REFUND = (): ReturnType<typeof answerOf> =>
+    answerOf(
+      {
+        path: '/payment/refund',
+        method: 'POST',
+        headers: {},
+        body: { paymentTransactionId: '420', price: '6.0', currency: 'TRY', conversationId: 'x' },
+      } as unknown as Parameters<typeof answerOf>[0],
+      0,
+    );
+
+  test('[payment-t543] an item refunded before a wrong signature, an empty answer or the time limit is always named', async () => {
+    const payment = await connected({ callTimeoutMs: 400 });
+    const wrong = { body: { status: 'success', paymentId: '42', price: 4.5, signature: '00' } };
+    for (const [second, expected] of [
+      // iyzico said it refunded the second one too, only its signature does not match.
+      [wrong, { refundedTransactions: ['420', '421'], refundedAmount: '10.50' }],
+      [
+        { status: 200 },
+        {
+          refundedTransactions: ['420'],
+          refundedAmount: '6.00',
+          unknownTransactions: ['421'],
+        },
+      ],
+      [
+        'hang',
+        {
+          refundedTransactions: ['420'],
+          refundedAmount: '6.00',
+          unknownTransactions: ['421'],
+        },
+      ],
+      [errorOf('5115'), { refundedTransactions: ['420'], refundedAmount: '6.00' }],
+    ] as const) {
+      api.next.push(paymentOf(42, {}, 2), FIRST_REFUND(), second);
+      const e = await testTool.rejectionOf(payment.refund({ paymentId: '42' }));
+      assert.ok(e instanceof PaymentProviderError, String(e));
+      testMatch.like(e.params, { reason: 'partly-refunded', ...expected });
+      assert.equal('unknownTransactions' in e.params, 'unknownTransactions' in expected);
+      assert.equal(e.$causes.length > 0, true);
+    }
+  });
+
+  test('[payment-t544] nothing is sent for the items after the time limit, and a first item without an answer stays a timeout', async () => {
+    const payment = await connected({ callTimeoutMs: 300 });
+    api.next.push(paymentOf(42, {}, 3), FIRST_REFUND(), 'hang');
+    const before = api.requests().length;
+    await testTool.rejectionOf(payment.refund({ paymentId: '42' }));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(since(before).filter((r) => r.path === '/payment/refund').length, 2);
+    api.next.push(paymentOf(42, {}, 2), 'hang');
+    const e = await testTool.rejectionOf(payment.refund({ paymentId: '42' }));
+    assert.ok(e instanceof PaymentTimeoutError, String(e));
   });
 
   test('[payment-t148] statuses of a payment', async () => {
@@ -577,6 +635,22 @@ describe('splits', () => {
       const e = await testTool.rejectionOf(run());
       assert.ok(e instanceof PaymentInvalidError, String(e));
       assert.equal(e.params['field'], field);
+    }
+  });
+});
+
+describe('a change that fails before it is sent', () => {
+  test('[payment-t578] a refund or a release whose first read fails is told as that read, never as an unknown outcome', async () => {
+    const payment = await connected();
+    for (const change of [
+      () => payment.refund({ paymentId: '42' }),
+      () => payment.releaseSplit({ paymentId: '42', seller: 'one' }),
+    ]) {
+      const before = api.requests().length;
+      api.next.push({ status: 503, body: {} });
+      const e = await testTool.rejectionOf(change());
+      assert.ok(e instanceof PaymentUnavailableError, String(e));
+      assert.equal(api.requests().length - before, 1);
     }
   });
 });

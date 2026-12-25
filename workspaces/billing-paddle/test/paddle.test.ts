@@ -5,10 +5,12 @@ import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   BillingInvalidError,
   BillingNotFoundError,
+  BillingOutcomeUnknownError,
   BillingProviderError,
   BillingRejectedError,
   BillingSignatureError,
   billings,
+  BillingUnavailableError,
 } from '@leyyo/billing';
 import { billingTransportCheck } from '@leyyo/payment-testing/billing';
 import {
@@ -104,7 +106,7 @@ describe('requests', () => {
     assert.equal(api.requests().length, calls);
     api.next.push({ status: 201, body: { data: transactionOf({ checkout: { url: null } }) } });
     const noUrl = await testTool.rejectionOf(billing.checkout(order));
-    assert.ok(noUrl instanceof BillingProviderError, String(noUrl));
+    assert.ok(noUrl instanceof BillingOutcomeUnknownError, String(noUrl));
     assert.equal(noUrl.params['reason'], 'no-checkout-url');
 
     api.next.push({ status: 200, body: { data: [subscriptionOf({ id: 'sub_2' })], meta: MANY } });
@@ -334,5 +336,21 @@ describe('notifications and errors', () => {
           .attach(),
     });
     assert.equal(accepted.length, 1);
+  });
+});
+
+describe('a change that fails before it is sent', () => {
+  test('[payment-t593] a change without a quantity or a resume whose first read fails is told as that read, never as an unknown outcome', async () => {
+    const billing = await connected();
+    for (const change of [
+      () => billing.change({ subscriptionId: 'sub_1', items: [{ priceId: 'pri_1' }] }),
+      () => billing.resume({ subscriptionId: 'sub_1' }),
+    ]) {
+      const before = api.requests().length;
+      api.next.push({ status: 503, body: {} });
+      const e = await testTool.rejectionOf(change());
+      assert.ok(e instanceof BillingUnavailableError, String(e));
+      assert.equal(api.requests().length - before, 1);
+    }
   });
 });

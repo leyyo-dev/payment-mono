@@ -207,12 +207,16 @@ describe('errors and limits', () => {
       // A change the provider failed on its side may have been made.
       [{ status: 500 }, PaymentOutcomeUnknownError],
       [{ status: 501 }, PaymentProviderError],
+      // An answer that cannot be read, and one of a proxy in between.
+      [{ status: 200 }, PaymentOutcomeUnknownError],
+      [{ status: 302 }, PaymentOutcomeUnknownError],
+      [{ status: 520 }, PaymentOutcomeUnknownError],
       [{ status: 502 }, PaymentOutcomeUnknownError],
       [{ status: 503 }, PaymentOutcomeUnknownError],
       [{ status: 504 }, PaymentTimeoutError],
       [{ code: 'ECONNREFUSED' }, PaymentUnavailableError],
       [{ code: 'ECONNRESET' }, PaymentOutcomeUnknownError],
-      [{}, PaymentProviderError],
+      [{}, PaymentOutcomeUnknownError],
     ];
     for (const [given, cls] of cases) {
       payment.native.next = fakeLibraryError(given);
@@ -384,5 +388,57 @@ describe('errors and limits', () => {
       assert.ok(!json.message.includes('main') && !json.message.includes('fake'), json.message);
       assert.equal(error.params['driver'], 'fake', cls.name);
     }
+  });
+});
+
+describe('a repeat after the provider forgot the key', () => {
+  test('[payment-t617] a call first tried longer ago than the provider keeps its key is not sent', async () => {
+    const payment = await opened();
+    Object.assign(payment, { keyLifetimesMs: { create: 3_600_000 } });
+    const ago = (minutes: number): Date => new Date(Date.now() - minutes * 60_000);
+    const own = { ...ORDER, idempotencyKey: 'k-1' };
+    const e = await testTool.rejectionOf(payment.create({ ...own, firstTriedAt: ago(60) }));
+    assert.ok(e instanceof PaymentOutcomeUnknownError, String(e));
+    testMatch.like(e.params, { reason: 'key-expired', op: 'create', idempotencyKey: 'k-1' });
+    for (const request of [
+      { ...ORDER, firstTriedAt: ago(1) },
+      { ...own, firstTriedAt: new Date(Number.NaN) },
+    ]) {
+      const wrong = await testTool.rejectionOf(payment.create(request));
+      assert.ok(wrong instanceof PaymentInvalidError, String(wrong));
+      assert.equal(wrong.params['field'], 'first-tried-at');
+    }
+    assert.equal(payment.native.wires.length, 0);
+    await payment.create({ ...own, firstTriedAt: ago(30) });
+    assert.equal(payment.native.wires.length, 1);
+    // No time is known for this one: the provider keeps the key, or the driver looks it up.
+    Object.assign(payment, { keyLifetimesMs: {} });
+    await payment.create({ ...own, idempotencyKey: 'k-2', firstTriedAt: ago(1_000_000) });
+    assert.equal(payment.native.wires.length, 2);
+  });
+
+  test('[payment-t624] a first try in the future is refused, and always as expired where the provider has no keys', async () => {
+    const connection = await opened();
+    const create = (firstTriedAt: Date): Promise<unknown> =>
+      connection.create({ ...ORDER, idempotencyKey: 'k-1', firstTriedAt });
+    const inMin = (minutes: number): Date => new Date(Date.now() + minutes * 60_000);
+    for (const lifetime of [3_600_000, undefined]) {
+      Object.assign(connection, { keyLifetimesMs: { create: lifetime } });
+      const wrong = await testTool.rejectionOf(create(inMin(2)));
+      assert.ok(wrong instanceof PaymentInvalidError, String(wrong));
+      assert.equal(wrong.params['field'], 'first-tried-at');
+    }
+    // Without keys at the provider every told repeat is refused, whatever its clock says.
+    Object.assign(connection, { keyLifetimesMs: { create: 0 } });
+    for (const minutes of [-1, 0, 0.5, 2, 60]) {
+      const e = await testTool.rejectionOf(create(inMin(minutes)));
+      assert.ok(e instanceof PaymentOutcomeUnknownError, String(e));
+      assert.equal(e.params['reason'], 'key-expired');
+    }
+    assert.equal(connection.native.wires.length, 0);
+    // The clocks of two machines differ a little.
+    Object.assign(connection, { keyLifetimesMs: { create: 3_600_000 } });
+    await create(inMin(0.5));
+    assert.equal(connection.native.wires.length, 1);
   });
 });

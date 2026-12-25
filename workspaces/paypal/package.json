@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/payment-paypal",
-  "version": "0.1.27",
+  "version": "0.1.28",
   "description": "The PayPal driver of the Leyyo payment providers: Orders v2, captures and refunds with an OAuth token, and verified webhooks through HttpClient of @leyyo/http, without the SDK",
   "keywords": [
     "leyyo",
@@ -58,12 +58,12 @@
   },
   "peerDependencies": {
     "@leyyo/core": "^2.0.144",
-    "@leyyo/payment": "^0.1.42",
-    "@leyyo/http": "^2.0.46"
+    "@leyyo/payment": "^0.1.46",
+    "@leyyo/http": "^2.0.71"
   },
   "devDependencies": {
     "@leyyo/core": "^2.0.144",
-    "@leyyo/http": "^2.0.46",
+    "@leyyo/http": "^2.0.71",
     "@leyyo/http-fetch": "^2.0.12",
     "@leyyo/payment": "*",
     "@leyyo/payment-testing": "*",

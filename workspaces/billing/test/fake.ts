@@ -29,6 +29,10 @@ export class FakeBilling extends BillingMemory {
   override features: readonly BillingFeature[] = BillingFeatureItems;
   /** The next `subscribe` waits for it. */
   gate: Promise<void> | undefined;
+  /** When set, `open` waits for it before it gives its client. */
+  openGate: Promise<void> | undefined;
+  /** How many clients `open` gave, and how many were closed. */
+  readonly clients = { opened: 0, closed: 0 };
 
   static override create(name?: string): BillingSetup<FakeBilling, BillingOptions> {
     return new BillingSetup<FakeBilling, BillingOptions>(
@@ -44,6 +48,17 @@ export class FakeBilling extends BillingMemory {
     hooks: HookSet<BillingHook> | undefined,
   ) {
     super(name, settings, hooks);
+  }
+
+  protected override async open(): Promise<Map<string, BillingMemoryRecord>> {
+    await this.openGate;
+    this.clients.opened++;
+    return super.open();
+  }
+
+  protected override disconnect(): Promise<void> {
+    this.clients.closed++;
+    return super.disconnect();
   }
 
   protected override async createSubscription(

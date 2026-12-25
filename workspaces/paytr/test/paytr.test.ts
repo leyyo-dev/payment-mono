@@ -384,9 +384,9 @@ describe('errors and setup', () => {
       // The refund may have been made: reconcile with the status query, never refund again.
       assert.ok(e instanceof PaymentOutcomeUnknownError, `${String(index)}: ${String(e)}`);
       assert.equal(e.params['reason'], 'unreadable-answer');
-      // Nothing moved for a token or a read: the provider's error.
       api.next.push(reply);
-      await assert.rejects(payment.checkout(CHECKOUT), PaymentProviderError);
+      await assert.rejects(payment.checkout(CHECKOUT), PaymentOutcomeUnknownError);
+      // A read changed nothing: the provider's error.
       api.next.push(reply);
       await assert.rejects(payment.get('R1001'), PaymentProviderError);
     }
@@ -414,5 +414,29 @@ describe('errors and setup', () => {
     assert.equal(PAYMENT_PAYTR_CONFIG, 'leyyo.payment.paytr.PaymentPaytrConfig');
     assert.equal(PAYMENT_PAYTR_BASE_URL, 'https://www.paytr.com');
     assert.equal(typeof PaymentPaytrConfig, 'function');
+  });
+});
+
+describe('a full refund asked again after its answer was lost', () => {
+  test('[payment-t600] with its own key or reference, nothing left is an unknown outcome; a read that fails is told as that read', async () => {
+    const payment = await connected();
+    for (const own of [{ idempotencyKey: 'refund-7' }, { reference: 'RF7' }]) {
+      const before = api.requests().length;
+      api.next.push(statusOf(['10.50']));
+      const e = await testTool.rejectionOf(payment.refund({ paymentId: 'R1001', ...own }));
+      assert.ok(e instanceof PaymentOutcomeUnknownError, String(e));
+      testMatch.like(e.params, { reason: 'nothing-left', op: 'refund' });
+      // Nothing is sent a second time.
+      assert.deepEqual(
+        api
+          .requests()
+          .slice(before)
+          .filter((r) => r.path === '/odeme/iade'),
+        [],
+      );
+    }
+    api.next.push({ status: 503, body: {} });
+    const e = await testTool.rejectionOf(payment.refund({ paymentId: 'R1001' }));
+    assert.ok(e instanceof PaymentUnavailableError, String(e));
   });
 });

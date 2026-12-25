@@ -241,6 +241,25 @@ read the payment with `get`, and repeat the call with that key, never with a new
 without the param comes from a provider without keys: a call again may do the work twice, so read
 first.
 
+A provider keeps a key for a time only, an hour at Mollie, and does the work again after it. A driver whose
+provider keeps a mark looks for the refund, capture or subscription of the key first (see its README),
+only for a key the caller gave. For the others tell a repeat when the call was first tried:
+
+```ts
+await payment.create({ ...order, idempotencyKey: order.key, firstTriedAt: order.triedAt });
+```
+
+`keyLifetimesMs` of a connection says how long its provider keeps the key of an operation. After it
+the repeat is not sent and fails as `PaymentOutcomeUnknownError` with `reason: 'key-expired'`
+(payment-t617); `firstTriedAt` without the `idempotencyKey` of the first try is refused. A call without `firstTriedAt` is
+always sent. Refunds made by a version before 2026-12-24 carry no mark and are not found by it.
+
+**Behaviour change (2026-12-24):** a `firstTriedAt` more than a minute in the future is refused
+(`PaymentInvalidError`, field `first-tried-at`), since it would hide the age of the key; where the provider keeps no keys
+(a lifetime of 0) a call with `firstTriedAt` is always `key-expired` (payment-t624).
+A repeat with the key of a change of another amount is `unknown-key` and sends nothing. The rules are in `paymentKeyTool`,
+which the billing and payout packages share.
+
 ## Notifications
 
 `verify({ headers, body, query })` takes a notification exactly as it came (the raw body, before any
@@ -334,8 +353,8 @@ One class per kind; none carries a code:
 | `PaymentQuotaError`            | 429    | a rate limit or a lock of the provider                                                                          |
 | `PaymentAuthenticationError`   | 500    | the credentials were refused                                                                                    |
 | `PaymentUnsupportedError`      | 501    | the driver cannot do the operation                                                                              |
-| `PaymentProviderError`         | 502    | any other failure, an answer that cannot be read                                                                |
-| `PaymentOutcomeUnknownError`   | 502    | a change answered 500, 502 or 503, or a connection that broke after it was sent: the work may have been done    |
+| `PaymentProviderError`         | 502    | any other failure, an answer of a read that cannot be read                                                      |
+| `PaymentOutcomeUnknownError`   | 502    | a change that may have been made: a 5xx, a connection that broke, an answer that cannot be read                 |
 | `PaymentUnavailableError`      | 503    | the provider cannot be reached; the only one that marks a connection down                                       |
 | `PaymentTimeoutError`          | 504    | no answer within `callTimeoutMs`; the work may have been done                                                   |
 
@@ -346,19 +365,71 @@ failure as `reason` (`insufficient_funds`, `INSTRUMENT_DECLINED`): a driver retu
 reaches a caller; the library's error stays the cause, written to the log with it.
 
 `classOfStatus(status)` maps an HTTP status for a driver after its provider's own codes, and
-`classOfNetwork(e)` a connection that failed (`HttpClientNetworkError`): `PaymentOutcomeUnknownError`
-when its network code says it broke once made (`ECONNRESET`, `ECONNABORTED`, `EPIPE`, `ETIMEDOUT`,
-`UND_ERR_SOCKET`), since the request may have reached the provider; `PaymentUnavailableError`
-otherwise (no address, refused, no connection in time). An answer of 500, 502 or 503 to a change
+`classOfNetwork(e)` a connection that failed (`HttpClientNetworkError`): `PaymentUnavailableError`
+only when its code says the connection was never made (`ECONNREFUSED`, `ENOTFOUND`, `EAI_AGAIN`,
+`EHOSTUNREACH`, `UND_ERR_CONNECT_TIMEOUT`, a refused certificate, ...); `PaymentOutcomeUnknownError`
+otherwise, since the request may have reached the provider. An answer of 500, 502 or 503 to a change
 is `PaymentOutcomeUnknownError` too (`mapError`, whatever class the driver gave it): the provider,
 or a gateway in front of it, failed after the request arrived, so the work may have been done
 (payment-t317, payment-t318, payment-t319). A
 driver that reads such a failure from the body (a GraphQL error, an error code with a `200`) asks
-`classOfFailure(op, cls)`. An unknown outcome is only for `create`, `checkout`, `capture`, `cancel`
-and `refund`; a read that breaks so is unavailable (a 500 of a read stays `PaymentProviderError`).
+`classOfFailure(op, cls)`. An unknown outcome is only for the operations that change something; a read that breaks so is unavailable (a 500 of a read stays `PaymentProviderError`).
 After it, reconcile: read the payment with `get`, and repeat the call only with the key of its
 `idempotencyKey` param, never with a new one and never blindly. No driver retries
 (`docs/design.md`).
+
+**Behaviour change (2026-12-24):** a change is told as failed or not sent only when that is
+certain. An answer that cannot be read (a page of a proxy with a 200, half a JSON, an answer without
+its id: `reason: 'unreadable-answer'`), a redirect, a 5xx other than 501 and 505, a failure of the
+connection without a known code, an answer above the size limit and an error the driver does not map
+were `PaymentProviderError` or `PaymentUnavailableError`; they are `PaymentOutcomeUnknownError` now
+(payment-t89, payment-t570, and in payout and billing payment-t571, payment-t572). Code that catches
+`PaymentProviderError` of a `create`, a `checkout`, a `capture` or a `refund` catches
+`PaymentOutcomeUnknownError` too, and reads before it repeats.
+
+**Behaviour change (2026-12-24):** what a change does before it sends anything (the amount of a
+payment read before its full refund, the currency of a part refund) is no part of the change: when it
+fails, nothing was done, and the error is the one of that read (not found, a rate limit,
+unavailable), never `PaymentOutcomeUnknownError`; the `op` is still the change's. A driver wraps such
+a read, with the checks of its answer, in `readFirst(op, read)`, and throws `notSent(error, op)` for
+a check after it. A read that is not wrapped keeps the outcome unknown.
+
+**Behaviour change (2026-12-24):** a full refund (without an `amount`) whose answer was lost and that
+is repeated with its own `idempotencyKey` may find nothing left, since the first call took it. It was
+told as failed; now the refund made is answered where the provider can tell it, and else the error is
+`PaymentOutcomeUnknownError` with `reason: 'nothing-left'`: something gave the money back, read the
+payment with `get` and look at the provider's records before anything else.
+
+| Driver               | With nothing left                                                           |
+| -------------------- | --------------------------------------------------------------------------- |
+| Checkout.com, Mollie | the refund whose metadata has the call's key (`refundKey`, a hash of it)    |
+| PayPal               | the refunded captures are asked with the key; PayPal answers a key it knows |
+| Square, Amazon Pay   | no lookup: `nothing-left`                                                   |
+| PayTR                | no lookup: `nothing-left`, with a `reference` of the call's own too         |
+
+`nothing-left` is final: a first call with a new key on a payment that was refunded in full gets it
+too, since nothing tells it from a repeat, and repeating the call never settles it. On Checkout.com
+and Mollie a refund with the `reference` of the call may be another call's, so it is not answered: its
+id is in the params (`refundId`), also for a call without a key. A payment of which nothing was
+captured is refused (`PaymentRejectedError`, `reason: 'not-captured'`).
+
+**Behaviour change (2026-12-24):** where a change goes to one of several parts of a payment, the part is
+no longer picked by its present state alone, which the change itself alters. An order of PayPal with
+two captures (or authorizations) sent a repeat to the next open one: the money moved twice
+(payment-t603, payment-t604). With a key of the caller's own the parts that are done are asked first;
+when they refuse the key and another is open, the error is `PaymentOutcomeUnknownError` with `reason:
+'unknown-key'` and nothing else is sent. So after a refund of one capture the next one is refunded by a
+call without a key, or in full knowledge through `native`.
+
+A call without a key and a reference is refused as before. The other drivers send the refund and its key without such
+a check. A driver throws `nothingLeft(wire, refusal)`; `wire.isKeyGiven` tells a key of the caller's
+own (payment-t596 to payment-t607).
+
+**Behaviour change (2026-12-24):** when a change was taken and only the read after it failed (Mollie,
+Checkout.com, Mercado Pago, WeChat Pay, Amazon Pay and PayPal read the payment again; Checkout.com,
+Amazon Pay, PayPal and Braintree the answered dispute), the error is
+`PaymentOutcomeUnknownError` with `reason: 'not-read-back'` and the read's error as its cause, never
+"not found" or "a rate limit" of the change. A driver wraps such a read in `readBack(op, read)`.
 
 ### Currency of a capture or a refund
 
@@ -407,6 +478,10 @@ is logged as an error and the operation fails (payment-t489 … payment-t491). `
 [PaymentHost] })` is not needed for it (it works too). The module of `@leyyo/payment` (or a driver)
 must be imported before `lifecycle.start()`, as for every class with hooks: a host first loaded by
 an `import()` inside a hook never joins the start.
+
+**Behaviour change (2026-12-24):** a shared first open that runs into `CONNECTIONS_OPEN_TIMEOUT_MS` of
+`@leyyo/core` ends at once, so the next operation opens again; it used to wait for the hung open. A
+client that still opens later is closed (payment-t549).
 
 `PaymentMemory` of `@leyyo/payment/testing` is eager by default: it loads nothing and opens
 nothing real, so a test reads its `native` right after the start. `.configure({ eager: false })`

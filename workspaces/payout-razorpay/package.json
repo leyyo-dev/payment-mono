@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/payment-payout-razorpay",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "The RazorpayX driver of the Leyyo payouts: its Payouts API for payouts to a fund account or a bank account, through HttpClient of @leyyo/http, without the SDK",
   "keywords": [
     "leyyo",
@@ -60,7 +60,7 @@
   "peerDependencies": {
     "@leyyo/core": "^2.0.260",
     "@leyyo/http": "^2.0.46",
-    "@leyyo/payment": "^0.1.42",
+    "@leyyo/payment": "^0.1.46",
     "@leyyo/payment-payout": "^0.1.0",
     "@leyyo/webhook-signature": "^0.1.3"
   },

@@ -687,7 +687,10 @@ describe('vault', () => {
     api.next.push(dataOf({ node: null }));
     await assert.rejects(payment.deleteCustomer(CUSTOMER_ID), PaymentNotFoundError);
     api.next.push(dataOf({ createCustomer: { customer: null } }));
-    await assert.rejects(payment.saveCustomer({ customer: { name: 'Ada' } }), PaymentProviderError);
+    await assert.rejects(
+      payment.saveCustomer({ customer: { name: 'Ada' } }),
+      PaymentOutcomeUnknownError,
+    );
     // Nothing was deleted for the unknown customer.
     testMatch.same(
       callsSince(before).map((c) => c.operation),
@@ -749,7 +752,7 @@ describe('vault', () => {
     api.next.push(errorOf('VALIDATION', '91565'));
     await assert.rejects(payment.saveMethod(request), PaymentRejectedError);
     api.next.push(dataOf({ vaultPaymentMethod: { paymentMethod: null, verification: null } }));
-    await assert.rejects(payment.saveMethod(request), PaymentProviderError);
+    await assert.rejects(payment.saveMethod(request), PaymentOutcomeUnknownError);
   });
 
   test('[payment-t430] listMethods reads every page and maps every kind; deleteMethod takes the id only', async () => {
@@ -856,5 +859,45 @@ describe('package', () => {
     assert.equal(PAYMENT_BRAINTREE_BASE_URL, 'https://payments.braintree-api.com');
     assert.equal(PAYMENT_BRAINTREE_SANDBOX_URL, 'https://payments.sandbox.braintree-api.com');
     assert.equal(typeof PaymentBraintreeConfig, 'function');
+  });
+});
+
+describe('a change that fails before it is sent', () => {
+  test('[payment-t580] a contest or a delete whose first read fails is told as that read, never as an unknown outcome', async () => {
+    const payment = await connected();
+    for (const change of [
+      () =>
+        payment.answerDispute({
+          disputeId: DISPUTE_ID,
+          action: 'contest',
+          evidence: 'Signed rental contract',
+        }),
+      () => payment.deleteCustomer(CUSTOMER_ID),
+    ]) {
+      const before = api.requests().length;
+      api.next.push({ status: 503, body: {} });
+      const e = await testTool.rejectionOf(change());
+      assert.ok(e instanceof PaymentUnavailableError, String(e));
+      assert.equal(api.requests().length - before, 1);
+    }
+  });
+});
+
+describe('a dispute answered, its read after it failed', () => {
+  test('[payment-t590] an answer the provider took whose dispute cannot be read is an unknown outcome', async () => {
+    const payment = await connected();
+    for (const status of [404, 429]) {
+      const before = api.requests().length;
+      api.next.push(
+        { status: 200, body: { data: { acceptDispute: { dispute: null } } } },
+        { status, body: {} },
+      );
+      const e = await testTool.rejectionOf(
+        payment.answerDispute({ disputeId: DISPUTE_ID, action: 'accept' }),
+      );
+      assert.ok(e instanceof PaymentOutcomeUnknownError, String(e));
+      assert.equal(e.params['reason'], 'not-read-back');
+      assert.equal(api.requests().length - before, 2);
+    }
   });
 });

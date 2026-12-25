@@ -6,6 +6,7 @@ import {
   PaymentBase,
   PaymentDeclinedError,
   PaymentNotFoundError,
+  PaymentOutcomeUnknownError,
   PaymentProviderError,
   PaymentRejectedError,
   PaymentSetup,
@@ -134,6 +135,23 @@ const SYSTEM_CODES = new Set(['1', '2']);
 /** Bank error codes start at 10000: declines. */
 const BANK_ERROR_CODE = 10_000;
 
+/** The errors after which an item sent to iyzico may have been refunded. */
+const UNKNOWN_OUTCOMES: readonly PaymentErrorClass[] = [
+  PaymentOutcomeUnknownError,
+  PaymentProviderError,
+  PaymentTimeoutError,
+];
+
+/** How far a refund item by item came. */
+interface RefundProgress {
+  readonly refunded: string[];
+  /** What was refunded, in minor units of `currency`. */
+  total: number;
+  readonly currency: string;
+  /** The item sent and not answered yet. */
+  sent: string | undefined;
+}
+
 /**
  * iyzico over its REST API through `HttpClient` of `@leyyo/http`, without the SDK: every request
  * signed in `Authorization: IYZWSv2 ...` with `x-iyzi-rnd` by the client's request signer, every
@@ -154,8 +172,17 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
     'release-split',
     'hold-split',
   ];
+  /** The refunds item by item that run, by the signal of their operation. */
+  private readonly _refunds = new WeakMap<AbortSignal, RefundProgress>();
+
   /** iyzico takes no idempotency key: a call again is a new one. */
   override readonly idempotentOperations: readonly PaymentOperation[] = [];
+
+  /** iyzico has no keys: a repeat is a new call. */
+  override readonly keyLifetimesMs: Readonly<Partial<Record<PaymentOperation, number>>> = {
+    create: 0,
+    refund: 0,
+  };
 
   /** The setup of an iyzico connection; `main` without a name. */
   static create(name?: string): PaymentIyzicoSetup {
@@ -376,7 +403,7 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
     signal: AbortSignal,
   ): Promise<PaymentRefund> {
     const id = this._numberOf(wire.paymentId, 'refund');
-    const payment = await this._detailOf(native, id, signal);
+    const payment = await this.readFirst('refund', () => this._detailOf(native, id, signal));
     if (wire.splits !== undefined || (payment.itemTransactions?.length ?? 0) > 1) {
       return this._refundItems(native, wire, id, payment, signal);
     }
@@ -384,7 +411,10 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
     let currency: string;
     if (wire.amount === undefined) {
       if (typeof payment.paidPrice !== 'number' || typeof payment.currency !== 'string') {
-        throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
+        throw this.notSent(
+          new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' }),
+          'refund',
+        );
       }
       price = String(payment.paidPrice);
       currency = payment.currency;
@@ -430,7 +460,8 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
    * items were paid is `PaymentRejectedError` (`reason: 'above-items'`) with nothing sent. iyzico
    * refunds each item on its own: when a call fails after others went through, the error is
    * `PaymentProviderError` (`reason: 'partly-refunded'`) with the refunded transactions and amount,
-   * so the caller refunds the rest instead of repeating the whole.
+   * so the caller refunds the rest instead of repeating the whole; an item that may or may not
+   * have been refunded is in `unknownTransactions`.
    * @throws {PaymentProviderError} for a payment whose items or currency cannot be read.
    */
   private async _refundItems(
@@ -443,7 +474,10 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
     const currency = payment.currency;
     const paid = this._moneyOf(payment.paidPrice, currency);
     if (typeof currency !== 'string' || paid === undefined) {
-      throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
+      throw this.notSent(
+        new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' }),
+        'refund',
+      );
     }
     let left = wire.amount?.value ?? paid.value;
     const plan: { readonly transaction: string; readonly value: number }[] = [];
@@ -458,7 +492,10 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
     for (const item of items) {
       const share = this._moneyOf(item.paidPrice, currency);
       if (item.paymentTransactionId === undefined || share === undefined) {
-        throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
+        throw this.notSent(
+          new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' }),
+          'refund',
+        );
       }
       const asked =
         splits === undefined
@@ -479,19 +516,26 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
       });
     }
     const conversationId = wire.reference ?? wire.idempotencyKey;
-    const refunded: string[] = [];
-    let total = 0;
+    const progress: RefundProgress = { refunded: [], total: 0, currency, sent: undefined };
+    this._refunds.set(signal, progress);
     for (const { transaction, value } of plan) {
+      if (signal.aborted) {
+        throw this.expiredErrorOf({ op: 'refund', signal });
+      }
       const price = this._priceOf(paymentCurrencyTool.toDecimal(value, currency));
-      let answer: IyzicoMoney;
+      progress.sent = transaction;
       try {
-        answer = await this._call<IyzicoMoney>(
+        const answer = await this._call<IyzicoMoney>(
           native,
           'payment/refund',
           { conversationId, paymentTransactionId: transaction, price, currency },
           signal,
           'refund',
         );
+        // iyzico said it is refunded: it counts before anything else of the answer is checked.
+        progress.sent = undefined;
+        progress.refunded.push(transaction);
+        progress.total += this._moneyOf(answer.price, answer.currency ?? currency)?.value ?? value;
         // iyzico's docs sign a refund the same way as one of v2.
         this._checkSignature(
           answer,
@@ -499,28 +543,46 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
           'refund',
         );
       } catch (e) {
-        if (refunded.length === 0) {
-          throw e;
-        }
-        throw PaymentProviderError.from(e, {
-          connection: this.name,
-          driver: this.tech,
-          op: 'refund',
-          reason: 'partly-refunded',
-          refundedTransactions: refunded,
-          refundedAmount: paymentCurrencyTool.toDecimal(total, currency),
-        });
+        throw this._partlyRefunded(progress, e);
       }
-      refunded.push(transaction);
-      total += this._moneyOf(answer.price, answer.currency ?? currency)?.value ?? value;
     }
     return {
       id: conversationId,
       paymentId: id,
       status: 'succeeded',
       providerStatus: 'success',
-      amount: { value: total, currency },
+      amount: { value: progress.total, currency },
     };
+  }
+
+  /** A refund item by item that ran out of time tells what was refunded until then. */
+  protected override expiredErrorOf(call: {
+    readonly op: string;
+    readonly signal: AbortSignal;
+  }): BaseError {
+    const expired = super.expiredErrorOf(call);
+    const progress = this._refunds.get(call.signal);
+    return progress === undefined ? expired : this._partlyRefunded(progress, expired);
+  }
+
+  /**
+   * The error of a refund item by item that `cause` ended: `partly-refunded` with what was
+   * refunded, and the item whose outcome is not known in `unknownTransactions`; `cause` itself when
+   * nothing was refunded.
+   */
+  private _partlyRefunded(progress: RefundProgress, cause: unknown): BaseError {
+    const mapped = this.mapError(cause, 'refund');
+    const { refunded, total, currency, sent } = progress;
+    if (refunded.length === 0) {
+      return mapped;
+    }
+    const isUnknown = sent !== undefined && UNKNOWN_OUTCOMES.some((cls) => mapped instanceof cls);
+    return this.halfDone(mapped, 'refund', {
+      reason: 'partly-refunded',
+      refundedTransactions: [...refunded],
+      refundedAmount: paymentCurrencyTool.toDecimal(total, currency),
+      ...(isUnknown ? { unknownTransactions: [sent] } : {}),
+    });
   }
 
   /**
@@ -829,7 +891,7 @@ export class PaymentIyzico extends PaymentBase<PaymentIyzicoNative, PaymentIyzic
     op: 'release-split' | 'hold-split',
   ): Promise<void> {
     const id = this._numberOf(wire.paymentId, op);
-    const payment = await this._detailOf(native, id, signal);
+    const payment = await this.readFirst(op, () => this._detailOf(native, id, signal));
     const item = payment.itemTransactions?.find((i) => i.itemId === wire.seller);
     if (item?.paymentTransactionId === undefined) {
       this.refuse(op, 'seller');

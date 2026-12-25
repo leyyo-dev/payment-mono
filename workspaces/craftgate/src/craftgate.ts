@@ -17,6 +17,7 @@ import {
   type PaymentEvent,
   type PaymentFeature,
   type PaymentHook,
+  type PaymentOperation,
   type PaymentRefund,
   type PaymentRefundStatus,
   type PaymentSettings,
@@ -43,6 +44,8 @@ import {
   PaymentCraftgateConfig,
   type PaymentCraftgateOptions,
 } from './config/craftgate.config.ts';
+
+const DAY_MS = 86_400_000;
 
 /** The setup of `PaymentCraftgate`: `.configure(...)`, `.attach()`. */
 export class PaymentCraftgateSetup extends PaymentSetup<
@@ -197,6 +200,12 @@ export class PaymentCraftgate extends PaymentBase<PaymentCraftgateNative, Paymen
     'release-split',
     'hold-split',
   ];
+
+  /** Craftgate does not say how long it keeps a key: a day is taken. */
+  override readonly keyLifetimesMs: Readonly<Partial<Record<PaymentOperation, number>>> = {
+    create: DAY_MS,
+    refund: DAY_MS,
+  };
 
   /** The setup of a Craftgate connection; `main` without a name. */
   static create(name?: string): PaymentCraftgateSetup {
@@ -435,12 +444,7 @@ export class PaymentCraftgate extends PaymentBase<PaymentCraftgateNative, Paymen
       );
     } else {
       const refundPrice = this._priceOf(wire.amount.decimal, wire.amount.currency, 'refund');
-      const payment = await this._call<CraftgatePayment>(
-        native,
-        'GET',
-        `payment/v1/card-payments/${id}`,
-        signal,
-      );
+      const payment = await this._paymentFirst(native, id, 'refund', signal);
       const all = payment.paymentTransactions ?? [];
       const transactions =
         member === undefined ? all : all.filter((t) => t.subMerchantMemberId === member);
@@ -508,6 +512,18 @@ export class PaymentCraftgate extends PaymentBase<PaymentCraftgateNative, Paymen
     return this._approveTransaction(native, wire, signal, 'hold-split');
   }
 
+  /** The payment a change of its transactions reads first. */
+  private _paymentFirst(
+    native: PaymentCraftgateNative,
+    id: string,
+    op: 'refund' | 'release-split' | 'hold-split',
+    signal: AbortSignal,
+  ): Promise<CraftgatePayment> {
+    return this.readFirst(op, () =>
+      this._call<CraftgatePayment>(native, 'GET', `payment/v1/card-payments/${id}`, signal),
+    );
+  }
+
   /** Approves a seller's transaction, or takes its approval back; one that is so already is not sent. */
   private async _approveTransaction(
     native: PaymentCraftgateNative,
@@ -517,12 +533,7 @@ export class PaymentCraftgate extends PaymentBase<PaymentCraftgateNative, Paymen
   ): Promise<void> {
     const id = this._numberOf(wire.paymentId, op);
     const member = MEMBER.test(wire.seller) ? Number(wire.seller) : this.refuse(op, 'seller');
-    const payment = await this._call<CraftgatePayment>(
-      native,
-      'GET',
-      `payment/v1/card-payments/${id}`,
-      signal,
-    );
+    const payment = await this._paymentFirst(native, id, op, signal);
     const transaction = payment.paymentTransactions?.find((t) => t.subMerchantMemberId === member);
     if (transaction?.id === undefined) {
       this.refuse(op, 'seller');

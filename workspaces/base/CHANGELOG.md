@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.46 (2026-12-25)
+
+payment: a repeated request is known by its key; unknown outcomes are looked up
+
 ## 0.1.43 (2026-12-24)
 
 stripe: several sellers in one payment, held until releaseSplit, taken back by holdSplit and by refunds (payment-14)

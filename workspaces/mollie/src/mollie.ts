@@ -32,6 +32,8 @@ import {
   type WireOrder,
   type WireRefund,
   type PaymentTransport,
+  type PaymentKeyLookup,
+  type PaymentMade,
 } from '@leyyo/payment';
 import {
   HttpClient,
@@ -74,6 +76,21 @@ interface MollieRefund {
   readonly status?: string;
   readonly amount?: MollieMoney;
   readonly paymentId?: string;
+  readonly metadata?: Readonly<Record<string, unknown>> | null;
+}
+
+/** A page of the refunds or the captures of a payment. */
+interface MollieRefunds {
+  readonly _embedded?: {
+    readonly refunds?: readonly MollieRefund[];
+    readonly captures?: readonly MollieRefund[];
+  };
+  readonly _links?: { readonly next?: { readonly href?: string } | null } | null;
+}
+
+/** What was read of them, with the one that has the mark of the call. */
+interface MollieFound extends PaymentKeyLookup<PaymentMade<MollieRefund>> {
+  readonly all: readonly MollieRefund[];
 }
 
 /** An event of a next-gen webhook. */
@@ -143,6 +160,10 @@ const LANGUAGES: Readonly<Record<string, string>> = {
 /** The longest description of a payment and of a refund. */
 const MAX_DESCRIPTION = 255;
 
+/** The largest page of Mollie, and how many a lookup reads. */
+const LIST_PAGE = 250;
+const MAX_LIST_PAGES = 20;
+
 /** The most bytes of metadata Mollie keeps (about 1 kB). */
 const MAX_METADATA_BYTES = 1024;
 
@@ -185,6 +206,11 @@ export class PaymentMollie extends PaymentBase<HttpClient, PaymentMollieOptions>
     'verify',
     'saved-customers',
   ];
+
+  /** Mollie keeps a key for an hour. */
+  override readonly keyLifetimesMs: Readonly<Partial<Record<PaymentOperation, number>>> = {
+    create: 3_600_000,
+  };
 
   /** The setup of a Mollie connection; `main` without a name. */
   static create(name?: string): PaymentMollieSetup {
@@ -367,10 +393,23 @@ export class PaymentMollie extends PaymentBase<HttpClient, PaymentMollieOptions>
     wire: WireCapture,
     signal: AbortSignal,
   ): Promise<Payment> {
-    const body = wire.amount === undefined ? {} : { amount: this._moneyFor(wire.amount) };
+    const captureKey = this.markOf(wire);
+    const body = {
+      ...(wire.amount === undefined ? {} : { amount: this._moneyFor(wire.amount) }),
+      metadata: { captureKey },
+    };
     const path = `v2/payments/${encodeURIComponent(wire.paymentId)}/captures`;
-    await this._post<unknown>(native, path, body, signal, wire);
-    return this._paymentOf(await this._read(native, wire.paymentId, signal));
+    await this.sendOnce<object>(
+      wire,
+      'capture',
+      () => this._listOf(native, wire.paymentId, 'captures', captureKey, signal),
+      () => this._post<object>(native, path, body, signal, wire),
+      // `400` without a code: a key Mollie knows with another body.
+      (e) => this.statusOf(e) === 400,
+    );
+    return this.readBack('capture', async () =>
+      this._paymentOf(await this._read(native, wire.paymentId, signal)),
+    );
   }
 
   /**
@@ -384,10 +423,18 @@ export class PaymentMollie extends PaymentBase<HttpClient, PaymentMollieOptions>
     signal: AbortSignal,
   ): Promise<Payment> {
     const path = `v2/payments/${encodeURIComponent(wire.paymentId)}`;
-    const current = await this._read(native, wire.paymentId, signal);
+    const current = await this.readFirst('cancel', () =>
+      this._read(native, wire.paymentId, signal),
+    );
     if (current.status === 'authorized') {
       await this._post<unknown>(native, `${path}/release-authorization`, {}, signal, wire);
-      return this._paymentOf(await this._read(native, wire.paymentId, signal));
+      return this.readBack('cancel', async () =>
+        this._paymentOf(await this._read(native, wire.paymentId, signal)),
+      );
+    }
+    if (current.status === 'canceled') {
+      // A cancel asked again after its answer was lost: Mollie would refuse it.
+      return this.readFirst('cancel', () => Promise.resolve(this._paymentOf(current)));
     }
     const { body } = await native.delete<MolliePayment>(path, { signal, retry: false });
     return this._paymentOf(body);
@@ -408,22 +455,119 @@ export class PaymentMollie extends PaymentBase<HttpClient, PaymentMollieOptions>
     }
     const amount =
       wire.amount === undefined
-        ? this._leftOf(await this._read(native, wire.paymentId, signal))
+        ? await this.readFirst('refund', async () =>
+            this._leftOf(await this._read(native, wire.paymentId, signal)),
+          )
         : this._moneyFor(wire.amount);
+    if (amount === undefined) {
+      return this._refundOf(await this._refundMade(native, wire, signal), wire.paymentId);
+    }
     const body = {
       amount,
       ...(wire.reason === undefined ? {} : { description: wire.reason }),
-      ...(wire.reference === undefined ? {} : { metadata: { reference: wire.reference } }),
+      // The key too, so a repeat finds its own refund.
+      metadata: {
+        ...(wire.reference === undefined ? {} : { reference: wire.reference }),
+        refundKey: this.markOf(wire),
+      },
     };
     const path = `v2/payments/${encodeURIComponent(wire.paymentId)}/refunds`;
-    const refund = await this._post<MollieRefund>(native, path, body, signal, wire);
+    const refund = await this.sendOnce(
+      wire,
+      'refund',
+      () => this._listOf(native, wire.paymentId, 'refunds', this.markOf(wire), signal),
+      () => this._post<MollieRefund>(native, path, body, signal, wire),
+      // `400` without a code: a key Mollie knows with another body.
+      (e) => this.statusOf(e) === 400,
+    );
+    return this._refundOf(refund, wire.paymentId);
+  }
+
+  /**
+   * The refund of the key (in its metadata), made by a call whose answer was lost.
+   * @throws {PaymentOutcomeUnknownError} `nothing-left` when none has it, with the `refundId` of the
+   * one refund that has the reference; {PaymentRejectedError} for a call without a key and such a
+   * refund.
+   */
+  private async _refundMade(
+    native: HttpClient,
+    wire: WireRefund,
+    signal: AbortSignal,
+  ): Promise<MollieRefund> {
+    const { reference } = wire;
+    const refusal = new PaymentRejectedError({
+      connection: this.name,
+      driver: this.tech,
+      op: 'refund',
+    });
+    if (wire.isKeyGiven !== true && reference === undefined) {
+      throw refusal;
+    }
+    const refunds = await this.readFirst('refund', () =>
+      this._listOf(native, wire.paymentId, 'refunds', this.markOf(wire), signal),
+    );
+    const made = this.madeOnce(wire, 'refund', refunds);
+    if (made === undefined) {
+      const named = refunds.all.filter(
+        (r) => reference !== undefined && r.metadata?.['reference'] === reference,
+      );
+      throw this.nothingLeft(wire, refusal, named.length === 1 ? named[0]?.id : undefined);
+    }
+    return made;
+  }
+
+  /**
+   * The refunds or captures of a payment that took or take money, page after page until one has the
+   * mark.
+   */
+  private async _listOf(
+    native: HttpClient,
+    paymentId: string,
+    kind: 'refunds' | 'captures',
+    mark: string,
+    signal: AbortSignal,
+  ): Promise<MollieFound> {
+    const all: MollieRefund[] = [];
+    let from: string | undefined;
+    for (let page = 0; page < MAX_LIST_PAGES; page++) {
+      const { body } = await native.get<MollieRefunds>(
+        `v2/payments/${encodeURIComponent(paymentId)}/${kind}`,
+        {
+          query: { limit: LIST_PAGE, ...(from === undefined ? {} : { from }) },
+          signal,
+          retry: false,
+        },
+      );
+      const taken = (body._embedded?.[kind] ?? []).filter(
+        (r) => r.status !== 'failed' && r.status !== 'canceled',
+      );
+      all.push(...taken);
+      const answer = taken.find(
+        (r) => r.metadata?.[kind === 'refunds' ? 'refundKey' : 'captureKey'] === mark,
+      );
+      // Only the cursor of the link is used; the driver never follows an address of an answer.
+      const next = body._links?.next?.href;
+      from = next === undefined ? undefined : (URL.parse(next)?.searchParams.get('from') ?? '');
+      if (answer !== undefined || next === undefined) {
+        const made =
+          answer === undefined ? undefined : { answer, amount: this._amountOf(answer.amount) };
+        return { all, made, isComplete: true };
+      }
+      if (from === '') {
+        break;
+      }
+    }
+    return { all, isComplete: false };
+  }
+
+  private _refundOf(refund: MollieRefund, paymentId: string): PaymentRefund {
     const money = this._amountOf(refund.amount);
     if (typeof refund.id !== 'string' || typeof refund.status !== 'string' || money === undefined) {
       throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
     }
     return {
       id: refund.id,
-      paymentId: refund.paymentId ?? wire.paymentId,
+      paymentId: refund.paymentId ?? paymentId,
       status: REFUND_STATUSES[refund.status] ?? 'pending',
       providerStatus: refund.status,
       amount: money,
@@ -604,18 +748,21 @@ export class PaymentMollie extends PaymentBase<HttpClient, PaymentMollieOptions>
    * (`amountCaptured`, else `amount`) less `amountRefunded`. Mollie's docs do not bound
    * `amountRemaining` by the payment, so a full refund never sends more than it took.
    * @throws {PaymentProviderError} for a payment without them; {PaymentRejectedError} when nothing
-   * is left, before anything is sent.
+   * was captured. `undefined` when nothing is left.
    */
-  private _leftOf(payment: MolliePayment): { currency: string; value: string } {
+  private _leftOf(payment: MolliePayment): { currency: string; value: string } | undefined {
     const remaining = this._amountOf(payment.amountRemaining);
     const taken = this._amountOf(payment.amountCaptured) ?? this._amountOf(payment.amount);
     if (remaining === undefined || taken === undefined) {
       throw new PaymentProviderError({ connection: this.name, driver: this.tech, op: 'refund' });
     }
+    if (taken.value === 0) {
+      throw this.notCaptured();
+    }
     const refunded = this._amountOf(payment.amountRefunded)?.value ?? 0;
     const left = Math.min(remaining.value, taken.value - refunded);
     if (left <= 0) {
-      throw new PaymentRejectedError({ connection: this.name, driver: this.tech, op: 'refund' });
+      return undefined;
     }
     const { currency } = remaining;
     return { currency, value: paymentCurrencyTool.toDecimal(left, currency) };

@@ -4,6 +4,7 @@ import {
   type ConnectionDirection,
   connections,
   DeveloperError,
+  logger,
   networkErrors,
   sourceHookTool,
   sourceSettings,
@@ -13,7 +14,12 @@ import {
   type HookSet,
   type SourceSettings,
 } from '@leyyo/core';
-import type { PaymentNotification } from '@leyyo/payment';
+import {
+  type PaymentAmount,
+  type PaymentKeyLookup,
+  paymentKeyTool,
+  type PaymentNotification,
+} from '@leyyo/payment';
 import type { Payout, PayoutEvent } from './answer.ts';
 import { PayoutAuthenticationError } from './payout-authentication.error.ts';
 import { PayoutConflictError } from './payout-conflict.error.ts';
@@ -32,6 +38,8 @@ import { payoutHooks, type PayoutHook } from './hooks.ts';
 import { payoutMetrics, type PayoutOperation, type PayoutOutcome } from './metrics.ts';
 import type { PayoutCreateRequest, WirePayoutCreate, WirePayoutNotification } from './request.ts';
 import { payoutWireBuilder } from './wire-builder.ts';
+
+const log = logger.named('leyyo.payment.payout.PayoutBase');
 
 /** One of the error classes a driver maps the errors of its library to. */
 export type PayoutErrorClass =
@@ -75,18 +83,42 @@ const UNREPORTED: readonly PayoutErrorClass[] = [PayoutInvalidError, PayoutSigna
 const CHANGING: readonly PayoutOperation[] = ['create'];
 
 /**
- * The network codes of a connection that broke once it was made: reset, aborted or closed by the
- * other side, a broken pipe, a socket that timed out. The request may have reached the provider.
- * Any other failure (no address, no route, refused, no connection in time, a TLS failure, a port
- * `fetch` refuses) happened before it was sent.
+ * The codes of a connection that was never made: no address, no route, refused, no connection in
+ * time, a certificate that was not accepted. The request certainly did not reach the provider;
+ * after any other failure (a reset, an answer that is no HTTP, a stream cut short) it may have.
  */
-const MAYBE_SENT: ReadonlySet<string> = new Set([
-  'ECONNRESET',
-  'ECONNABORTED',
-  'EPIPE',
-  'ETIMEDOUT',
-  'UND_ERR_SOCKET',
+const NEVER_SENT: ReadonlySet<string> = new Set([
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EAI_NODATA',
+  'EAI_NONAME',
+  'EHOSTUNREACH',
+  'EHOSTDOWN',
+  'ENETUNREACH',
+  'ENETDOWN',
+  'EADDRNOTAVAIL',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'CERT_HAS_EXPIRED',
+  'CERT_NOT_YET_VALID',
+  'CERT_REVOKED',
+  'CERT_UNTRUSTED',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_GET_ISSUER_CERT',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
 ]);
+
+/**
+ * The server errors that say the request was not carried out: an operation the server does not
+ * have (501), an HTTP version it does not speak (505).
+ */
+const NOT_DONE: ReadonlySet<number> = new Set([501, 505]);
+
+/** The error of `@leyyo/http` for an answer above its limit, known by its name (`err`). */
+const TOO_LARGE = 'HttpClientResponseTooLargeError';
 
 /**
  * The statuses of an answer that the provider failed on its side after it may have done the work
@@ -184,6 +216,14 @@ export interface PayoutBaseLeyyo<O> {
 
 const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 
+/** A payout a driver found by the mark of a key, with what `sendOnce` compares. */
+export interface PayoutMade<T> {
+  readonly answer: T;
+  readonly amount: PaymentAmount | undefined;
+  /** Whether it goes to the recipient of the request; `false` when that cannot be told. */
+  readonly isRecipient: boolean;
+}
+
 /**
  * A named connection to a provider that pays third parties from the account's balance (PayPal
  * Payouts, RazorpayX): a vendor, a seller, a customer owed a prize or a cashback. Settling the
@@ -244,6 +284,13 @@ export abstract class PayoutBase<
   readonly name: string;
   /** The driver, e.g. `paypal`. */
   readonly tech: string;
+  /**
+   * How long the provider keeps the key of an operation that would move money again after it, for
+   * `firstTriedAt`; 0 for one without keys. An operation is left out when the provider keeps its
+   * keys for good, its state refuses a repeat, or the driver finds the first one by its mark
+   * (`sendOnce`).
+   */
+  readonly keyLifetimesMs: Readonly<Partial<Record<PayoutOperation, number>>> = {};
   /**
    * The kinds of recipient the provider of the driver pays; a payout to another kind is refused
    * with `PayoutInvalidError` (`recipient`) before any call.
@@ -359,8 +406,13 @@ export abstract class PayoutBase<
     return this._payoutRun(
       'create',
       (signal, native) => {
-        const wire = payoutWireBuilder.create(request, this._payoutWire, this.recipientKinds);
+        const isKeyGiven = request.idempotencyKey !== undefined;
+        const wire = {
+          ...payoutWireBuilder.create(request, this._payoutWire, this.recipientKinds),
+          isKeyGiven,
+        };
         key = wire.idempotencyKey;
+        this._payoutCheckTried('create', request.firstTriedAt, isKeyGiven);
         return this.createPayout(native, wire, signal);
       },
       () => key,
@@ -405,15 +457,18 @@ export abstract class PayoutBase<
    * `PayoutHost` at bootstrap for an eager one, after the config is loaded. Does nothing when it
    * is open; a call while one opens waits for that one.
    * @throws {PayoutUnavailableError} and the other error classes, mapped from the library's error.
+   * @param signal aborts the open (the deadline of a shared first open, `CONNECTIONS_OPEN_TIMEOUT_MS`
+   * of `@leyyo/core`): it fails at once, so the next call opens again, and a client that opens
+   * anyway is closed.
    */
-  async connect(): Promise<void> {
+  async connect(signal?: AbortSignal): Promise<void> {
     if (this._payoutNative !== undefined) {
       return;
     }
     // A missing or wrong config is the config's error, never one of the provider.
     this.resolved();
     // One open at a time: concurrent calls share it, so the driver never opens two clients.
-    const connecting = (this._payoutConnecting ??= this._payoutConnect());
+    const connecting = (this._payoutConnecting ??= this._payoutConnect(signal));
     try {
       await connecting;
     } finally {
@@ -474,28 +529,28 @@ export abstract class PayoutBase<
    * back as they are; another error of the platform (an error of `HttpClient` of `@leyyo/http`)
    * goes through the driver's `errorClassOf` first, and comes back as it is when the driver does
    * not map it. `PayoutOutcomeUnknownError` is only for an operation that changes something; for
-   * any other `op` it is `PayoutUnavailableError`. On an operation that changes something, an
-   * answer of 500, 502 or 503 (`statusOf`) that the driver mapped to `PayoutUnavailableError` or
-   * `PayoutProviderError` is `PayoutOutcomeUnknownError`: the provider may have done the work.
+   * any other `op` it is `PayoutUnavailableError`. On an operation that changes something,
+   * whatever is no clear refusal is `PayoutOutcomeUnknownError` too: a 500, 502 or 503, an answer
+   * that cannot be read (`reason: 'unreadable-answer'`), an error nobody mapped.
    */
   mapError(e: unknown, op = 'native'): BaseError {
     if (e instanceof DeveloperError || OUTCOMES.some(([cls]) => e instanceof cls)) {
       return e as BaseError;
     }
+    const params = { connection: this.name, driver: this.tech, op };
     const cls = this._payoutClassFor(this.errorClassOf(e), e, op);
     if (cls !== undefined) {
       // The class takes none of the library error's params (its URL, its status): only these.
       const reason = this.errorReasonOf(e);
-      return cls.from(e, {
-        connection: this.name,
-        driver: this.tech,
-        op,
-        ...(reason === undefined ? {} : { reason }),
-      });
+      return cls.from(e, { ...params, ...(reason === undefined ? {} : { reason }) });
     }
-    return e instanceof BaseError
-      ? e
-      : PayoutProviderError.from(e, { connection: this.name, driver: this.tech, op });
+    // The client stopped reading an answer that was too large: the request had arrived.
+    if (e instanceof BaseError && !(this._payoutChanges(op) && e.name === TOO_LARGE)) {
+      return e;
+    }
+    return this._payoutChanges(op)
+      ? PayoutOutcomeUnknownError.from(e, { ...params, reason: 'unreadable-answer' })
+      : PayoutProviderError.from(e, params);
   }
 
   /**
@@ -510,17 +565,21 @@ export abstract class PayoutBase<
     op: string,
   ): PayoutErrorClass | undefined {
     if (given === PayoutOutcomeUnknownError) {
-      return (CHANGING as readonly string[]).includes(op) ? given : PayoutUnavailableError;
+      return this._payoutChanges(op) ? given : PayoutUnavailableError;
     }
     const status = this.statusOf(e);
-    if (
-      (given === PayoutUnavailableError || given === PayoutProviderError) &&
-      status !== undefined &&
-      MAYBE_DONE.has(status)
-    ) {
-      return this.classOfFailure(op, given);
-    }
-    return given;
+    // An answer that says neither yes nor no: a 2xx that cannot be read, a redirect, another 5xx.
+    const isUnclear =
+      given === PayoutProviderError &&
+      (status === undefined || status < 400 || (status >= 500 && !NOT_DONE.has(status)));
+    const isFailed =
+      given === PayoutUnavailableError && status !== undefined && MAYBE_DONE.has(status);
+    return isUnclear || isFailed ? this.classOfFailure(op, given) : given;
+  }
+
+  /** Whether `op` changes something at the provider. */
+  private _payoutChanges(op: string): boolean {
+    return (CHANGING as readonly string[]).includes(op);
   }
 
   /**
@@ -530,7 +589,7 @@ export abstract class PayoutBase<
    * changes something, since the provider may have done the work; else `cls`.
    */
   protected classOfFailure(op: string, cls: PayoutErrorClass): PayoutErrorClass {
-    return (CHANGING as readonly string[]).includes(op) ? PayoutOutcomeUnknownError : cls;
+    return this._payoutChanges(op) ? PayoutOutcomeUnknownError : cls;
   }
 
   /**
@@ -544,6 +603,72 @@ export abstract class PayoutBase<
     }
     const status = e.params['status'];
     return typeof status === 'number' ? status : undefined;
+  }
+
+  /** The mark of an idempotency key that a provider keeps with what was made: a hash of it. */
+  protected markOf(wire: { readonly idempotencyKey: string }): string {
+    return paymentKeyTool.markOf(wire.idempotencyKey);
+  }
+
+  /**
+   * Sends a change whose provider forgets the key after a time and can keep a mark of it
+   * (`markOf`) with what was made. With a key of the caller's own (`isKeyGiven`) `find` looks for
+   * that one first and it is answered, so a late repeat does nothing twice; one
+   * of another amount or to another recipient is not.
+   * A key the provider knows with another body (`isReused`) is looked up again.
+   * @throws {PayoutOutcomeUnknownError} `unknown-key` when what has the mark is not what the request
+   * asks for, when the lookup could not read everything, and when a refused key is found nowhere.
+   */
+  protected sendOnce<T>(
+    wire: Pick<WirePayoutCreate, 'isKeyGiven' | 'amount'>,
+    op: PayoutOperation,
+    find: () => Promise<PaymentKeyLookup<PayoutMade<T>>>,
+    send: () => Promise<T>,
+    isReused: (error: unknown, mapped: BaseError) => boolean,
+  ): Promise<T> {
+    return paymentKeyTool.once<T, PayoutMade<T>>({
+      isKeyGiven: wire.isKeyGiven === true,
+      find: () => this._readFirst(find),
+      isSame: (made) =>
+        made.isRecipient &&
+        made.amount?.value === wire.amount.value &&
+        made.amount.currency === wire.amount.currency,
+      send,
+      isReused: (e) => isReused(e, this.mapError(e, op)),
+      unknown: (cause) => this.unknownKey(op, cause),
+    });
+  }
+
+  /** The error of a key that cannot be told: nothing was sent, or the provider refused the key. */
+  protected unknownKey(op: PayoutOperation, cause?: unknown): PayoutOutcomeUnknownError {
+    const params = { connection: this.name, driver: this.tech, op, reason: 'unknown-key' };
+    return cause === undefined
+      ? new PayoutOutcomeUnknownError(params)
+      : PayoutOutcomeUnknownError.from(this.mapError(cause, op), params);
+  }
+
+  private async _readFirst<T>(read: () => Promise<T>): Promise<T> {
+    try {
+      return await read();
+    } catch (e) {
+      // Nothing was sent: the error of a read, never an unknown outcome of the change.
+      throw this.mapError(e, 'get');
+    }
+  }
+
+  /**
+   * The mark of the recipient of a payout, for a provider that keeps it with the payout: an HMAC
+   * with a secret of the connection (its API secret). A plain hash would tell the account: its few
+   * digits can be tried, and the key is often the reference. After the secret is rotated the mark
+   * of an earlier payout differs, so a repeat of it is `unknown-key`.
+   */
+  protected recipientMarkOf(
+    wire: Pick<WirePayoutCreate, 'idempotencyKey' | 'recipient'>,
+    secret: string,
+  ): string {
+    const { kind, value, accountNumber = '', bankCode = '' } = wire.recipient;
+    const parts = [wire.idempotencyKey, kind, value, accountNumber, bankCode];
+    return paymentKeyTool.secretMarkOf(secret, ...parts);
   }
 
   /**
@@ -624,18 +749,14 @@ export abstract class PayoutBase<
 
   /**
    * The error class of a connection that failed (`HttpClientNetworkError` of `@leyyo/http`, a
-   * socket error), for the `errorClassOf` of a driver: `PayoutOutcomeUnknownError` when its
-   * network code (the cause chain included) says the connection broke once it was made (reset,
-   * closed by the provider, a broken pipe, a socket timeout), since the request may have reached
-   * the provider; else `PayoutUnavailableError` (no address, no route, refused, no connection in
-   * time). `mapError` makes the former `PayoutUnavailableError` for an operation that changes
-   * nothing.
+   * socket error), for the `errorClassOf` of a driver: `PayoutUnavailableError` only when its code
+   * (the causes included) says the connection was never made (no address, no route, refused, no
+   * connection in time, a refused certificate); any other failure, also one without a code, may
+   * have come after the request was sent, so it is `PayoutOutcomeUnknownError`. `mapError` makes
+   * the latter `PayoutUnavailableError` for an operation that changes nothing.
    */
   protected classOfNetwork(e: unknown): PayoutErrorClass {
-    const code = this._payoutNetworkCode(e);
-    return code !== undefined && MAYBE_SENT.has(code)
-      ? PayoutOutcomeUnknownError
-      : PayoutUnavailableError;
+    return this._payoutNeverSent(e) ? PayoutUnavailableError : PayoutOutcomeUnknownError;
   }
 
   /**
@@ -745,10 +866,54 @@ export abstract class PayoutBase<
     return config.isLoaded ? config.get(PayoutConfig) : undefined;
   }
 
-  /** Opens the client and reports it; the work of one `connect`, however many wait for it. */
-  private async _payoutConnect(): Promise<void> {
+  /**
+   * Opens the client, or fails as soon as `signal` aborts; a client that still opens after that is
+   * closed when it arrives.
+   */
+  private async _openWithin(signal: AbortSignal | undefined): Promise<N> {
+    if (signal === undefined) {
+      return this.open();
+    }
+    const params = { connection: this.name, driver: this.tech, op: 'connect', reason: 'aborted' };
+    if (signal.aborted) {
+      throw new PayoutUnavailableError(params);
+    }
+    const aborted = Promise.withResolvers<never>();
+    const state = { isAborted: false };
+    const onAbort = (): void => {
+      state.isAborted = true;
+      aborted.reject(new PayoutUnavailableError(params));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    const opening = (async () => this.open())();
     try {
-      this._payoutNative = await this.open();
+      return await Promise.race([opening, aborted.promise]);
+    } catch (e) {
+      if (state.isAborted) {
+        // An open that fails late opened nothing; a client that fails to close is logged.
+        void opening.then(
+          (late) =>
+            Promise.resolve()
+              .then(() => this.disconnect(late))
+              .catch((f: unknown) => {
+                log.warn('a client that opened after its open was aborted failed to close', f, {
+                  connection: this.name,
+                  driver: this.tech,
+                });
+              }),
+          () => undefined,
+        );
+      }
+      throw e;
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
+
+  /** Opens the client and reports it; the work of one `connect`, however many wait for it. */
+  private async _payoutConnect(signal: AbortSignal | undefined): Promise<void> {
+    try {
+      this._payoutNative = await this._openWithin(signal);
     } catch (e) {
       throw this.mapError(e, 'connect');
     }
@@ -766,23 +931,49 @@ export abstract class PayoutBase<
   }
 
   /**
-   * The network code of an error: of a wrapped one (`HttpClientNetworkError.from(e)` keeps the
-   * original's `code` in `sensitive` and the original in `$causes`), else `networkErrors.codeOf`.
+   * Whether the failure says the connection was never made: one of `NEVER_SENT` as the code of the
+   * error, of one of its causes or of the attempts of an `AggregateError`, at most 5 levels deep;
+   * or a port that `fetch` refuses to call, which has no code.
    */
-  private _payoutNetworkCode(e: unknown): string | undefined {
-    if (e instanceof BaseError) {
-      const own = e.sensitive['code'];
-      if (typeof own === 'string' && networkErrors.codes.has(own)) {
-        return own;
-      }
-      for (const cause of e.$causes) {
-        const code = networkErrors.codeOf(cause);
-        if (code !== undefined) {
-          return code;
-        }
-      }
+  private _payoutNeverSent(e: unknown, depth = 0): boolean {
+    if (typeof e !== 'object' || e === null || depth > 5) {
+      return false;
     }
-    return networkErrors.codeOf(e);
+    const { code, cause, errors, message } = e as Readonly<Record<string, unknown>>;
+    const own = e instanceof BaseError ? e.sensitive['code'] : code;
+    return (
+      (typeof own === 'string' && NEVER_SENT.has(own)) ||
+      message === 'bad port' ||
+      [
+        cause,
+        ...(Array.isArray(errors) ? (errors as unknown[]) : []),
+        ...(e instanceof BaseError ? e.$causes : []),
+      ].some((c) => this._payoutNeverSent(c, depth + 1))
+    );
+  }
+
+  /**
+   * Refuses a repeat whose provider forgot the key: it would do the work again.
+   * @throws {PayoutInvalidError} `first-tried-at` for no date, one in the future, or without the key of the first try;
+   * {PayoutOutcomeUnknownError} `key-expired`.
+   */
+  private _payoutCheckTried(
+    op: PayoutOperation,
+    firstTriedAt: Date | undefined,
+    isKeyGiven: boolean,
+  ): void {
+    const age = paymentKeyTool.ageOf(firstTriedAt, this.keyLifetimesMs[op], isKeyGiven);
+    if (age === 'invalid') {
+      this.refuse(op, 'first-tried-at');
+    }
+    if (age === 'expired') {
+      throw new PayoutOutcomeUnknownError({
+        connection: this.name,
+        driver: this.tech,
+        op,
+        reason: 'key-expired',
+      });
+    }
   }
 
   /**
@@ -831,6 +1022,25 @@ export abstract class PayoutBase<
   }
 
   /**
+   * An answer the driver could not read (`PayoutProviderError` of its own) after a change: the
+   * provider took the request, so the outcome is unknown, never "failed". One that carries causes
+   * (`halfDone`) already tells what was done.
+   */
+  private _payoutUnclear(mapped: BaseError, op: string): BaseError {
+    if (
+      !this._payoutChanges(op) ||
+      !(mapped instanceof PayoutProviderError) ||
+      mapped.$causes.length > 0
+    ) {
+      return mapped;
+    }
+    return PayoutOutcomeUnknownError.from(mapped, {
+      reason: 'unreadable-answer',
+      ...mapped.params,
+    });
+  }
+
+  /**
    * The error of an operation, mapped, after telling the connection: only an error of the
    * package's own classes that reached the provider, never a wrong request, a missing feature or
    * a forged notification, nor an error that reached the operation from elsewhere.
@@ -840,7 +1050,7 @@ export abstract class PayoutBase<
     op: string,
     connection: { report(error?: unknown): void } | undefined,
   ): BaseError {
-    const mapped = this.mapError(e, op);
+    const mapped = this._payoutUnclear(this.mapError(e, op), op);
     if (
       !UNREPORTED.some((cls) => mapped instanceof cls) &&
       OUTCOMES.some(([cls]) => mapped instanceof cls)

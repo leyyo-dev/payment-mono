@@ -171,6 +171,26 @@ the locales, `description` up to 255 characters, metadata about 1 kB, the status
 [API idempotency](https://docs.mollie.com/reference/api-idempotency) and
 [next-gen webhooks](https://docs.mollie.com/reference/webhooks-new), read 2026-11-21.
 
+**Behaviour change (2026-12-24):** Mollie keeps an idempotency key for one hour and does the work again after it.
+With an `idempotencyKey` of the caller's own a refund, also of a part, and a capture first read those the
+payment has (one more `GET`), and the one with a hash of the key in its metadata (`refundKey`, `captureKey`) is answered
+without sending (payment-t608, payment-t609). A `400` on such a call may be a key an older version
+sent with another body: when none has the key it is `PaymentOutcomeUnknownError` with `reason:
+'unknown-key'`, never a refusal (payment-t615). A `create` has no such mark: give `firstTriedAt` with a repeat: an hour after the first try, it is not sent and fails as `PaymentOutcomeUnknownError` (`reason: 'key-expired'`); look the payment up (`get`, the dashboard) then.
+
+**Behaviour change (2026-12-24):** a full refund repeated with its own `idempotencyKey` that finds nothing
+left is no longer told as failed, since the first call may have made it. Every refund keeps a hash of its key in its metadata (`refundKey`), and the one with the call's key is
+looked up and answered. Otherwise it is `PaymentOutcomeUnknownError` with `reason: 'nothing-left'`, with
+the `refundId` of a refund that has the call's `reference` (payment-t599).
+
+**Behaviour change (2026-12-24):** when the provider took a change and only the read after it failed, the error is
+`PaymentOutcomeUnknownError` with `reason: 'not-read-back'`, no longer the read's own class (not
+found, a rate limit). A `cancel` of a payment that is `canceled` already answers it.
+
+**Behaviour change (2026-12-24):** what has the key is answered only when it is of the amount and currency the call names (a call
+without an amount takes it as it is). Otherwise the call is `PaymentOutcomeUnknownError` with `reason: 'unknown-key'` and nothing is sent. The refunds and captures are read page after page; when
+the key is not in the first 5000, the call fails the same way instead of sending (payment-t627, payment-t628).
+
 ## Tests
 
 **A sandbox run is still due** (common-1597, review 2 16b-20): whether `amountRemaining` can exceed

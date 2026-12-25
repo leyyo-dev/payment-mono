@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4 (2026-12-25)
+
+payment: a repeated request is known by its key; unknown outcomes are looked up
+
 ## 0.1.3 (2026-12-24)
 
 floors raised

@@ -1,15 +1,19 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
+import { createHash } from 'node:crypto';
 import { provider } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   BillingInvalidError,
   BillingNotFoundError,
+  BillingOutcomeUnknownError,
   BillingProviderError,
   BillingRejectedError,
   BillingSignatureError,
+  BillingUnavailableError,
   billings,
 } from '@leyyo/billing';
+import { HttpClientNetworkError } from '@leyyo/http';
 import { billingTransportCheck } from '@leyyo/payment-testing/billing';
 import {
   BILLING_STRIPE_API_VERSION,
@@ -113,7 +117,9 @@ describe('requests', () => {
     assert.equal(request.headers['idempotency-key'], 's-1001');
     assert.equal(request.headers['stripe-version'], BILLING_STRIPE_API_VERSION);
     assert.equal(request.headers['correlation-id'], undefined);
-    testMatch.same(formOf(request), {
+    const form = formOf(request);
+    assert.match(String(form['metadata[subscribe_order]']), /^[\w-]{32}$/);
+    testMatch.same(form, {
       customer: 'cus_velo',
       'items[0][price]': 'price_pro',
       'items[0][quantity]': '3',
@@ -123,6 +129,11 @@ describe('requests', () => {
       trial_period_days: '14',
       'discounts[0][coupon]': 'WELCOME',
       'metadata[reference]': 'S-1001',
+      'metadata[subscribe_key]': createHash('sha256')
+        .update('s-1001')
+        .digest('base64url')
+        .slice(0, 32),
+      'metadata[subscribe_order]': form['metadata[subscribe_order]'],
       'expand[0]': 'latest_invoice',
     });
     testMatch.same(made, {
@@ -401,5 +412,201 @@ describe('notifications and errors', () => {
           .attach(),
     });
     assert.equal(accepted.length, 1);
+  });
+
+  test('[payment-t572] a subscription that may have been made is never told as failed or not sent', async () => {
+    const billing = await connected();
+    const order = {
+      customerId: 'cus_velo',
+      reference: 'V-1001',
+      items: [{ priceId: 'price_velo' }],
+      idempotencyKey: 's-9',
+    };
+    api.next.push(
+      // None of the key yet.
+      { status: 200, body: { data: [], has_more: false } },
+      { status: 200, body: '<html></html>', headers: { 'content-type': 'text/html' } },
+    );
+    const page = await testTool.rejectionOf(billing.subscribe(order));
+    assert.ok(page instanceof BillingOutcomeUnknownError, String(page));
+    assert.equal(page.params['idempotencyKey'], 's-9');
+    const broken = (code?: string): HttpClientNetworkError =>
+      HttpClientNetworkError.from(Object.assign(new Error('fetch failed'), { code }), {
+        method: 'POST',
+        url: 'https://api.velo.example',
+      });
+    for (const code of ['HPE_INVALID_CONSTANT', undefined]) {
+      assert.ok(billing.mapError(broken(code), 'subscribe') instanceof BillingOutcomeUnknownError);
+      assert.ok(billing.mapError(broken(code), 'get') instanceof BillingUnavailableError);
+    }
+    assert.ok(
+      billing.mapError(broken('ENOTFOUND'), 'subscribe') instanceof BillingUnavailableError,
+    );
+  });
+});
+
+describe('a change that fails before it is sent', () => {
+  test('[payment-t594] a change or a resume whose first read fails is told as that read, never as an unknown outcome', async () => {
+    const billing = await connected();
+    for (const change of [
+      () => billing.change({ subscriptionId: 'sub_1', items: [{ priceId: 'price_pro' }] }),
+      () => billing.resume({ subscriptionId: 'sub_1' }),
+    ]) {
+      const before = api.requests().length;
+      api.next.push({ status: 503, body: {} });
+      const e = await testTool.rejectionOf(change());
+      assert.ok(e instanceof BillingUnavailableError, String(e));
+      assert.equal(api.requests().length - before, 1);
+    }
+  });
+});
+
+describe('a subscribe asked again after Stripe forgot its key', () => {
+  test('[payment-t619] the subscription of the key is answered, never made twice', async () => {
+    const billing = await connected();
+    const key = createHash('sha256').update('s-1001').digest('base64url').slice(0, 32);
+    const own = {
+      customerId: 'cus_velo',
+      items: [{ priceId: 'price_pro', quantity: 3 }],
+      reference: 'S-1001',
+      idempotencyKey: 's-1001',
+    };
+    const posts = (from: number): number =>
+      api
+        .requests()
+        .slice(from)
+        .filter((r) => r.method === 'POST').length;
+    const list = (metadata: object, hasMore = false): { status: number; body: object } => ({
+      status: 200,
+      body: { data: [subscriptionOf({ id: 'sub_first', metadata })], has_more: hasMore },
+    });
+    const before = api.requests().length;
+    // Also on a later page.
+    api.next.push(list({}, true), list({ subscribe_key: key }));
+    testMatch.like(await billing.subscribe(own), { id: 'sub_first' });
+    assert.equal(posts(before), 0);
+    api.next.push(list({ reference: 'S-1001' }));
+    await billing.subscribe(own);
+    const sent = api.requests().at(-1);
+    assert.equal(posts(before), 1);
+    assert.ok(sent !== undefined);
+    assert.equal(formOf(sent)['metadata[subscribe_key]'], key);
+    // Usage older than Stripe keeps its identifier is not sent.
+    const usage = { customerId: 'cus_velo', meter: 'calls', value: 1, idempotencyKey: 'u-1' };
+    const e = await testTool.rejectionOf(
+      billing.recordUsage({ ...usage, firstTriedAt: new Date(Date.now() - 25 * 3_600_000) }),
+    );
+    assert.ok(e instanceof BillingOutcomeUnknownError, String(e));
+    assert.equal(e.params['reason'], 'key-expired');
+    assert.equal(posts(before), 1);
+  });
+
+  test('[payment-t635] the key of a subscription to other items, or a list too long to read, makes none', async () => {
+    const billing = await connected();
+    const subscribe_key = createHash('sha256').update('s-1001').digest('base64url').slice(0, 32);
+    const page = (metadata: object, hasMore = false): { status: number; body: object } => ({
+      status: 200,
+      body: { data: [subscriptionOf({ metadata })], has_more: hasMore },
+    });
+    const unknown = async (call: Promise<unknown>): Promise<void> => {
+      const e = await testTool.rejectionOf(call);
+      assert.ok(e instanceof BillingOutcomeUnknownError, String(e));
+      assert.equal(e.params['reason'], 'unknown-key');
+    };
+    const before = api.requests().length;
+    const pro = { priceId: 'price_pro', quantity: 3 };
+    const subscribe = (...items: { priceId: string; quantity?: number }[]): Promise<unknown> =>
+      billing.subscribe({
+        customerId: 'cus_velo',
+        items,
+        reference: 'S-1001',
+        idempotencyKey: 's-1001',
+      });
+    api.next.push(page({ subscribe_key }));
+    testMatch.like(await subscribe(pro), { status: 'active' });
+    for (const items of [
+      [{ priceId: 'price_pro' }],
+      [{ ...pro, priceId: 'price_max' }],
+      [pro, { priceId: 'price_seat' }],
+    ]) {
+      api.next.push(page({ subscribe_key }));
+      await unknown(subscribe(...items));
+    }
+    api.next.push(...Array.from({ length: 10 }, () => page({}, true)));
+    await unknown(subscribe(pro));
+    assert.equal(api.next.length, 0);
+    assert.ok(
+      api
+        .requests()
+        .slice(before)
+        .every((r) => r.method === 'GET'),
+    );
+  });
+
+  test('[payment-t637] a subscribe asked again after a change of the items is answered; what it asked for first is compared, with the trial and the coupon', async () => {
+    const billing = await connected();
+    const unknown = async (call: Promise<unknown>): Promise<void> => {
+      const e = await testTool.rejectionOf(call);
+      assert.ok(e instanceof BillingOutcomeUnknownError, String(e));
+      assert.equal(e.params['reason'], 'unknown-key');
+    };
+    const items = Array.from({ length: 20 }, (_, index) => ({
+      priceId: `price_of_a_long_name_${String(index)}`,
+      quantity: index + 1,
+    }));
+    const own = {
+      customerId: 'cus_velo',
+      items,
+      reference: 'S-1001',
+      idempotencyKey: 's-1001',
+      trialDays: 14,
+      coupon: 'WELCOME',
+    };
+    api.next.push({ status: 200, body: { data: [], has_more: false } });
+    await billing.subscribe(own);
+    const sent = api.requests().at(-1);
+    assert.ok(sent !== undefined);
+    const metadata = Object.fromEntries(
+      Object.entries(formOf(sent)).flatMap(([name, value]) => {
+        const key = /^metadata\[(.+)\]$/u.exec(name)?.[1];
+        return key === undefined ? [] : [[key, value]];
+      }),
+    );
+    // The limit of Stripe for a value.
+    assert.ok(Object.values(metadata).every((v) => v.length <= 500));
+    const before = api.requests().length;
+    // Its items are others today: `price_pro`, 3 times.
+    const changed = {
+      status: 200,
+      body: { data: [subscriptionOf({ metadata })], has_more: false },
+    };
+    for (const order of [items, [...items].reverse()]) {
+      api.next.push(changed);
+      testMatch.like(await billing.subscribe({ ...own, items: order }), { status: 'active' });
+    }
+    for (const other of [
+      { items: [{ priceId: 'price_pro', quantity: 3 }] },
+      { items: items.slice(1) },
+      { trialDays: 30 },
+      { trialDays: undefined },
+      { coupon: 'OTHER' },
+      { coupon: undefined },
+    ]) {
+      api.next.push(changed);
+      await unknown(billing.subscribe({ ...own, ...other }));
+    }
+    assert.ok(
+      api
+        .requests()
+        .slice(before)
+        .every((r) => r.method === 'GET'),
+    );
+    await billing.change({
+      subscriptionId: String(subscriptionOf()['id']),
+      items: [{ priceId: 'price_pro', quantity: 5 }],
+    });
+    const change = api.requests().at(-1);
+    assert.ok(change?.method === 'POST');
+    assert.ok(Object.keys(formOf(change)).every((name) => !name.startsWith('metadata')));
   });
 });

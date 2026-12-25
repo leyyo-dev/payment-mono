@@ -38,6 +38,7 @@ paymentSuite(1, async () => {
       return true;
     },
     calls: () => api.requests().length,
+    sent: () => api.requests().map((r) => JSON.stringify([r.path, r.headers, r.body])),
     notification: () => webhookOf(),
     // Only the signed fields count: another status with the same signature.
     tampered: () => {

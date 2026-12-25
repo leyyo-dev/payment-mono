@@ -65,6 +65,10 @@ interface MollieSubscription {
   readonly metadata?: unknown;
 }
 
+/** What the driver keeps in the metadata of a subscription; another program may keep anything. */
+type MollieMetadata =
+  { readonly subscribeKey?: unknown; readonly subscribeOrder?: unknown } | null | undefined;
+
 /** A payment of Mollie, with what the driver reads. */
 interface MolliePayment {
   readonly id?: string;
@@ -236,22 +240,53 @@ export class BillingMollie extends BillingBase<HttpClient, BillingMollieOptions>
   ): Promise<BillingSubscription> {
     this._checkCustomer(wire.customerId, 'subscribe');
     const { webhookUrl } = this.resolved();
-    const { body } = await native.post<MollieSubscription>(
-      `v2/customers/${wire.customerId}/subscriptions`,
-      {
-        ...this._planOf(wire.items, 'subscribe'),
-        ...(wire.trialDays === undefined
-          ? {}
-          : {
-              startDate: new Date(Date.now() + wire.trialDays * DAY_MS).toISOString().slice(0, 10),
-            }),
-        ...(wire.paymentMethod === undefined ? {} : { mandateId: wire.paymentMethod }),
-        ...(webhookUrl === undefined ? {} : { webhookUrl }),
-        metadata: { reference: wire.reference },
+    const subscribeKey = this.markOf(wire);
+    const made = await this.sendOnce(
+      wire,
+      'subscribe',
+      async () => {
+        const { all, isComplete } = await this._subscriptionsOf(native, wire.customerId, signal);
+        const answer = all.find(
+          (s) => (s.metadata as MollieMetadata)?.subscribeKey === subscribeKey,
+        );
+        return {
+          made: answer && {
+            answer,
+            orderMark: (answer.metadata as MollieMetadata)?.subscribeOrder,
+            items: [this._itemOf(answer)],
+          },
+          isComplete,
+        };
       },
-      { headers: { 'Idempotency-Key': wire.idempotencyKey }, signal, retry: false },
+      async () => {
+        const { body } = await native.post<MollieSubscription>(
+          `v2/customers/${wire.customerId}/subscriptions`,
+          {
+            ...this._planOf(wire.items, 'subscribe'),
+            ...(wire.trialDays === undefined
+              ? {}
+              : {
+                  startDate: new Date(Date.now() + wire.trialDays * DAY_MS)
+                    .toISOString()
+                    .slice(0, 10),
+                }),
+            ...(wire.paymentMethod === undefined ? {} : { mandateId: wire.paymentMethod }),
+            ...(webhookUrl === undefined ? {} : { webhookUrl }),
+            // The key too, so a repeat finds its own subscription: Mollie forgets a key after an hour.
+            metadata: {
+              reference: wire.reference,
+              subscribeKey,
+              subscribeOrder: this.orderMarkOf(wire),
+            },
+          },
+          { headers: { 'Idempotency-Key': wire.idempotencyKey }, signal, retry: false },
+        );
+        return body;
+      },
+      // `400` without a code: a key Mollie knows with another body.
+      (e) => this.statusOf(e) === 400,
     );
-    return this._subscriptionOf(body, wire.customerId, 'subscribe');
+    return this._subscriptionOf(made, wire.customerId, 'subscribe');
   }
 
   protected override async readSubscription(
@@ -269,7 +304,16 @@ export class BillingMollie extends BillingBase<HttpClient, BillingMollieOptions>
     signal: AbortSignal,
   ): Promise<readonly BillingSubscription[]> {
     this._checkCustomer(customerId, 'list');
-    const all: BillingSubscription[] = [];
+    const { all } = await this._subscriptionsOf(native, customerId, signal);
+    return all.map((s) => this._subscriptionOf(s, customerId, 'list'));
+  }
+
+  private async _subscriptionsOf(
+    native: HttpClient,
+    customerId: string,
+    signal: AbortSignal,
+  ): Promise<{ readonly all: readonly MollieSubscription[]; readonly isComplete: boolean }> {
+    const all: MollieSubscription[] = [];
     let from: string | undefined;
     for (let page = 0; page < MAX_PAGES; page++) {
       const { body } = await native.get<MollieList>(`v2/customers/${customerId}/subscriptions`, {
@@ -278,15 +322,18 @@ export class BillingMollie extends BillingBase<HttpClient, BillingMollieOptions>
         retry: false,
       });
       const data = body._embedded?.subscriptions ?? [];
-      all.push(...data.map((s) => this._subscriptionOf(s, customerId, 'list')));
+      all.push(...data);
       // Only the cursor of the link is used; the driver never follows an address of an answer.
       const next = URL.parse(body._links?.next?.href ?? '')?.searchParams.get('from');
+      if (body._links?.next?.href === undefined) {
+        return { all, isComplete: true };
+      }
       if (next === undefined || next === null) {
         break;
       }
       from = next;
     }
-    return all;
+    return { all, isComplete: false };
   }
 
   /** `PATCH` of the amount, the interval and the name; it counts from the next payment. */

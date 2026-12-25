@@ -21,6 +21,7 @@ import {
   type PaymentEvent,
   type PaymentFeature,
   type PaymentHook,
+  type PaymentOperation,
   type PaymentRefund,
   type PaymentRefundStatus,
   type PaymentSavedCustomer,
@@ -55,6 +56,8 @@ import {
 } from './config/stripe.config.ts';
 import { stripeShares, type StripeTransfer } from './shares.ts';
 import { stripeWire, type StripeFields } from './wire.ts';
+
+const DAY_MS = 86_400_000;
 
 /** The setup of `PaymentStripe`: `.configure(...)`, `.attach()`. */
 export class PaymentStripeSetup extends PaymentSetup<PaymentStripe, PaymentStripeOptions> {}
@@ -239,6 +242,12 @@ const TYPES: Readonly<Partial<Record<string, PaymentErrorClass>>> = {
   idempotency_error: PaymentConflictError,
 };
 
+/** The records of a list, and whether they are all of them. */
+interface StripeAll<T> {
+  readonly records: readonly T[];
+  readonly isComplete: boolean;
+}
+
 /**
  * Stripe over its API v1 through `HttpClient` of `@leyyo/http`, without the SDK: a form body,
  * the secret key as a bearer token, `Idempotency-Key` on every call that changes something.
@@ -264,6 +273,11 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     'release-split',
     'hold-split',
   ];
+
+  /** Stripe keeps a key for at least 24 hours. */
+  override readonly keyLifetimesMs: Readonly<Partial<Record<PaymentOperation, number>>> = {
+    create: DAY_MS,
+  };
 
   /** The setup of a Stripe connection; `main` without a name. */
   static create(name?: string): PaymentStripeSetup {
@@ -583,7 +597,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     signal: AbortSignal,
   ): Promise<readonly PaymentSavedMethod[]> {
     const path = `v1/customers/${encodeURIComponent(customerId)}/payment_methods`;
-    const methods = await this._listOf<StripeMethod>(native, path, {}, signal);
+    const { records: methods } = await this._listOf<StripeMethod>(native, path, {}, signal);
     return methods.map((i) => this._methodOf(i, 'list-methods'));
   }
 
@@ -615,7 +629,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
   ): Promise<void> {
     const op = 'release-split';
     const { paymentId, seller } = wire;
-    const intent = await this._intentOf(native, paymentId, signal);
+    const intent = await this.readFirst(op, () => this._intentOf(native, paymentId, signal));
     if (intent.transfer_data?.destination === seller) {
       return;
     }
@@ -625,10 +639,14 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     if ((status !== 'succeeded' && status !== 'partially-refunded') || charge === undefined) {
       this._rejected(op, 'not-paid');
     }
-    const [transfers, refunds] = await Promise.all([
-      this._transfersOf(native, intent, signal),
-      this._refundsOf(native, paymentId, signal),
-    ]);
+    const [allTransfers, allRefunds] = await this.readFirst(op, () =>
+      Promise.all([
+        this._transfersOf(native, intent, signal),
+        this._refundsOf(native, paymentId, signal),
+      ]),
+    );
+    const transfers = this._wholeOf(allTransfers, op);
+    const refunds = this._wholeOf(allRefunds, op);
     const due = share.amount - stripeShares.refundedOf(refunds, seller);
     const amount = due - stripeShares.sentOf(transfers, seller);
     if (amount <= 0) {
@@ -664,14 +682,15 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     signal: AbortSignal,
   ): Promise<void> {
     const op = 'hold-split';
-    const intent = await this._intentOf(native, wire.paymentId, signal);
+    const intent = await this.readFirst(op, () => this._intentOf(native, wire.paymentId, signal));
     if (intent.transfer_data?.destination === wire.seller) {
       this._rejected(op, 'destination-charge');
     }
     if (!stripeShares.of(intent).has(wire.seller)) {
       this.refuse(op, 'seller');
     }
-    const transfers = await this._transfersOf(native, intent, signal);
+    const all = await this.readFirst(op, () => this._transfersOf(native, intent, signal));
+    const transfers = this._wholeOf(all, op);
     await this._takeBack(native, transfers, wire.seller, 0, signal);
   }
 
@@ -758,7 +777,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     path: string,
     query: Readonly<Record<string, string>>,
     signal: AbortSignal,
-  ): Promise<readonly T[]> {
+  ): Promise<StripeAll<T>> {
     const records: T[] = [];
     let after: string | undefined;
     for (let page = 0; page < MAX_LIST_PAGES; page++) {
@@ -774,9 +793,24 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
       const data = body.data ?? [];
       records.push(...data);
       after = data.at(-1)?.id;
-      if (body.has_more !== true || after === undefined) {
+      if (body.has_more !== true) {
+        return { records, isComplete: true };
+      }
+      if (after === undefined) {
         break;
       }
+    }
+    return { records, isComplete: false };
+  }
+
+  /**
+   * The records of a list a sum of money is made from.
+   * @throws {PaymentOutcomeUnknownError} `unknown-key` when the list is longer than the driver
+   * reads: what was done before cannot be told, so nothing is sent.
+   */
+  private _wholeOf<T>({ records, isComplete }: StripeAll<T>, op: PaymentOperation): readonly T[] {
+    if (!isComplete) {
+      throw this.unknownKey(op);
     }
     return records;
   }
@@ -786,11 +820,11 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     native: HttpClient,
     intent: StripeIntent,
     signal: AbortSignal,
-  ): Promise<readonly StripeTransfer[]> {
+  ): Promise<StripeAll<StripeTransfer>> {
     const { transfer_group: group } = intent;
     return typeof group === 'string'
       ? this._listOf(native, 'v1/transfers', { transfer_group: group }, signal)
-      : Promise.resolve([]);
+      : Promise.resolve({ records: [], isComplete: true });
   }
 
   /** The refunds of a payment. */
@@ -798,7 +832,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     native: HttpClient,
     paymentId: string,
     signal: AbortSignal,
-  ): Promise<readonly StripeRefund[]> {
+  ): Promise<StripeAll<StripeRefund>> {
     return this._listOf(native, 'v1/refunds', { payment_intent: paymentId }, signal);
   }
 
@@ -905,7 +939,7 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     op: 'capture' | 'refund',
     signal: AbortSignal,
   ): Promise<StripeIntent> {
-    const intent = await this._intentOf(native, paymentId, signal);
+    const intent = await this.readFirst(op, () => this._intentOf(native, paymentId, signal));
     const one = intent.transfer_data?.destination;
     const shares = stripeShares.of(intent);
     if (!splits.every((s) => (one === undefined ? shares.has(s.seller) : s.seller === one))) {
@@ -963,21 +997,54 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
   ): Promise<StripeRefund> {
     const { splits, paymentId } = wire;
     // `reason` of Stripe is a fixed list; the text and the reference go into the metadata.
-    const metadata: StripeFields = { reason: wire.reason, reference: wire.reference };
+    const metadata: StripeFields = {
+      reason: wire.reason,
+      reference: wire.reference,
+      refund_key: this.markOf(wire),
+    };
     const fields: StripeFields = {
       payment_intent: paymentId,
       amount: wire.amount === undefined ? undefined : this._amountOf(wire.amount, 'refund'),
       metadata,
     };
     if (splits === undefined) {
-      return this._post<StripeRefund>(native, 'v1/refunds', fields, signal, wire);
+      return this._refundOnce(native, wire, fields, signal);
     }
     const intent = await this._sharedIntentOf(native, paymentId, splits, 'refund', signal);
     if (typeof intent.transfer_data?.destination === 'string') {
       const share = this._reversalOf(intent, splits);
-      return this._post<StripeRefund>(native, 'v1/refunds', { ...fields, ...share }, signal, wire);
+      return this._refundOnce(native, wire, { ...fields, ...share }, signal);
     }
     return this._refundShared(native, wire, splits, intent, fields, metadata, signal);
+  }
+
+  private _madeAmountOf(refund: StripeRefund): PaymentAmount | undefined {
+    return stripeWire.moneyOf(refund.amount, refund.currency);
+  }
+
+  /** Sends a refund, or answers the one its key made before: Stripe forgets a key after a day. */
+  private _refundOnce(
+    native: HttpClient,
+    wire: WireRefund,
+    fields: StripeFields,
+    signal: AbortSignal,
+  ): Promise<StripeRefund> {
+    const key = this.markOf(wire);
+    return this.sendOnce(
+      wire,
+      'refund',
+      async () => {
+        const { records, isComplete } = await this._refundsOf(native, wire.paymentId, signal);
+        const answer = records.find(
+          (r) =>
+            r.metadata?.['refund_key'] === key && r.status !== 'failed' && r.status !== 'canceled',
+        );
+        return { made: answer && { answer, amount: this._madeAmountOf(answer) }, isComplete };
+      },
+      () => this._post<StripeRefund>(native, 'v1/refunds', fields, signal, wire),
+      // A 409 is a call with the key in flight.
+      (e, mapped) => mapped instanceof PaymentConflictError && this.statusOf(e) !== 409,
+    );
   }
 
   /**
@@ -998,25 +1065,37 @@ export class PaymentStripe extends PaymentBase<HttpClient, PaymentStripeOptions>
     metadata: StripeFields,
     signal: AbortSignal,
   ): Promise<StripeRefund> {
-    const [transfers, before] = await Promise.all([
-      this._transfersOf(native, intent, signal),
-      this._refundsOf(native, wire.paymentId, signal),
-    ]);
+    const [allTransfers, allRefunds] = await this.readFirst('refund', () =>
+      Promise.all([
+        this._transfersOf(native, intent, signal),
+        this._refundsOf(native, wire.paymentId, signal),
+      ]),
+    );
+    const transfers = this._wholeOf(allTransfers, 'refund');
+    const before = this._wholeOf(allRefunds, 'refund');
     const amountOf = (s: WireSplit): number => this._amountOf(s.amount, 'refund');
     const shares = stripeShares.of(intent);
     const leftOf = (seller: string, refunds: readonly StripeRefund[]): number =>
       (shares.get(seller)?.amount ?? 0) - stripeShares.refundedOf(refunds, seller);
-    let refund = stripeShares.findRefund(before, wire.idempotencyKey);
+    const kept = stripeShares.findRefund(before, wire.idempotencyKey);
+    const taken = kept && stripeShares.of(kept);
+    const isSame =
+      taken?.size === splits.length &&
+      splits.every((s) => taken.get(s.seller)?.amount === amountOf(s));
+    let refund = this.madeOnce(wire, 'refund', {
+      made: kept && { answer: kept, amount: this._madeAmountOf(kept), isSame },
+      isComplete: true,
+    });
     let refunds = before;
     if (refund === undefined) {
       if (splits.some((s) => amountOf(s) > leftOf(s.seller, before))) {
         this._rejected('refund', 'above-share');
       }
-      const kept = stripeShares.toRefund(splits, amountOf, wire.idempotencyKey);
+      const shared = stripeShares.toRefund(splits, amountOf, wire.idempotencyKey);
       refund = await this._post<StripeRefund>(
         native,
         'v1/refunds',
-        { ...fields, metadata: { ...metadata, ...kept } },
+        { ...fields, metadata: { ...metadata, ...shared } },
         signal,
         wire,
       );

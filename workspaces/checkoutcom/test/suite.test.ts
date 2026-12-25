@@ -46,6 +46,7 @@ paymentSuite(1, async () => {
       return true;
     },
     calls: () => api.requests().length,
+    sent: () => api.requests().map((r) => JSON.stringify([r.path, r.headers, r.body])),
     notification: () => notificationOf(CAPTURED),
     // A dispute the fake asks evidence for; text evidence is enough to contest it.
     disputeId: 'dsp_1',

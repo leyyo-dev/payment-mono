@@ -166,6 +166,11 @@ export class PaymentPaddle extends PaymentBase<HttpClient, PaymentPaddleOptions>
   /** Paddle takes no idempotency key: a call again is a new one. */
   override readonly idempotentOperations: readonly PaymentOperation[] = [];
 
+  /** Paddle has no keys: a repeat is a new call. */
+  override readonly keyLifetimesMs: Readonly<Partial<Record<PaymentOperation, number>>> = {
+    refund: 0,
+  };
+
   /** The setup of a Paddle connection; `main` without a name. */
   static create(name?: string): PaymentPaddleSetup {
     return new PaymentPaddleSetup(
@@ -329,15 +334,15 @@ export class PaymentPaddle extends PaymentBase<HttpClient, PaymentPaddleOptions>
       // Paddle requires a reason; it is kept in its records.
       reason: wire.reason ?? wire.reference ?? 'refund',
     };
+    const value = wire.amount?.value;
     const body =
-      wire.amount === undefined
+      value === undefined
         ? { ...base, type: 'full' }
         : {
             ...base,
             type: 'partial',
-            items: this._itemsOf(
-              await this._read(native, wire.paymentId, signal),
-              wire.amount.value,
+            items: await this.readFirst('refund', async () =>
+              this._itemsOf(await this._read(native, wire.paymentId, signal), value),
             ),
           };
     const { body: answer } = await native.post<PaddleAnswer<PaddleAdjustment>>(
