@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3 (2026-12-25)
+
+raise the ranges of packages whose newer names are imported
+
 ## 0.1.2 (2026-12-25)
 
 payment: a repeated request is known by its key; unknown outcomes are looked up
