@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/payment-payout",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Payouts to third parties for the Leyyo payment providers: the base of the payout drivers, with lifecycle, pool, setup, request checks, idempotency keys, verified notifications, errors and metrics",
   "keywords": [
     "leyyo",
@@ -45,7 +45,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
+    "build": "leyyo build",
     "test": "vitest run",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
@@ -61,11 +61,11 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.317",
+    "@leyyo/core": "^2.0.321",
     "@leyyo/payment": "^0.1.46"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.317",
+    "@leyyo/core": "^2.0.321",
     "@leyyo/payment": "*",
     "@leyyo/test": "^2.0.27"
   }

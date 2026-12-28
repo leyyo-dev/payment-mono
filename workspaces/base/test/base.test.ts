@@ -1,6 +1,6 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { errorTexts } from '@leyyo/core';
+import { errorI18n } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
   PaymentAuthenticationError,
@@ -354,7 +354,7 @@ describe('errors and limits', () => {
     // The key of the call stays: the caller repeats the call with it.
     assert.deepEqual(json.params, { op: 'create', idempotencyKey: 'k-5' });
     assert.equal(json.message, 'Payment connection had the payment declined (create)');
-    assert.equal(errorTexts.localize(e), json.message);
+    assert.equal(errorI18n.localize(e), json.message);
   });
 
   test('[payment-t542] every error class of the package keeps the connection and the driver out of an answer', () => {
