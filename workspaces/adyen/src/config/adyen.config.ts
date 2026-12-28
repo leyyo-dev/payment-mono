@@ -1,8 +1,9 @@
 import { Config, Field, Sealed, Secret, TransportInsecureConfig } from '@leyyo/core';
 import type { PaymentOptions } from '@leyyo/payment';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `PaymentAdyenConfig`, its token in `.configure(...)`. */
-export const PAYMENT_ADYEN_CONFIG = 'leyyo.payment.adyen.PaymentAdyenConfig';
+export const PAYMENT_ADYEN_CONFIG = FQN.of('PaymentAdyenConfig');
 
 /** The address of Adyen's test Checkout API. */
 export const PAYMENT_ADYEN_TEST_URL = 'https://checkout-test.adyen.com';

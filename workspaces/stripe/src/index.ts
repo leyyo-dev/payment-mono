@@ -1,4 +1,4 @@
-import './guard.ts';
+import './leyyo/guard.ts';
 
 export {
   PAYMENT_STRIPE_BASE_URL,

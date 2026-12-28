@@ -1,7 +1,8 @@
 import { Config, Field } from '@leyyo/core';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `PaymentConfig`. */
-export const PAYMENT_CONFIG = 'leyyo.payment.PaymentConfig';
+export const PAYMENT_CONFIG = FQN.of('PaymentConfig');
 
 /**
  * The settings of every payment connection of the process, `PAYMENT_*`: operations force the open

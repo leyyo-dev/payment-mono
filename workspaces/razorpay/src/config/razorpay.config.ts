@@ -1,8 +1,9 @@
 import { Config, Field, Sealed, Secret, TransportInsecureConfig } from '@leyyo/core';
 import type { PaymentOptions } from '@leyyo/payment';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `PaymentRazorpayConfig`, its token in `.configure(...)`. */
-export const PAYMENT_RAZORPAY_CONFIG = 'leyyo.payment.razorpay.PaymentRazorpayConfig';
+export const PAYMENT_RAZORPAY_CONFIG = FQN.of('PaymentRazorpayConfig');
 
 /** The address of Razorpay's API when the options give none. */
 export const PAYMENT_RAZORPAY_BASE_URL = 'https://api.razorpay.com';

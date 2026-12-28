@@ -1,8 +1,9 @@
 import { Config, Field, Sealed, Secret, TransportInsecureConfig } from '@leyyo/core';
 import type { PaymentOptions } from '@leyyo/payment';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `PaymentIyzicoConfig`, its token in `.configure(...)`. */
-export const PAYMENT_IYZICO_CONFIG = 'leyyo.payment.iyzico.PaymentIyzicoConfig';
+export const PAYMENT_IYZICO_CONFIG = FQN.of('PaymentIyzicoConfig');
 
 /** The address of iyzico's production API, when the options give none. */
 export const PAYMENT_IYZICO_BASE_URL = 'https://api.iyzipay.com';

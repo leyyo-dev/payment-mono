@@ -1,8 +1,9 @@
 import { Config, Field, Sealed, Secret, TransportInsecureConfig } from '@leyyo/core';
 import type { PaymentOptions } from '@leyyo/payment';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `PaymentSquareConfig`, its token in `.configure(...)`. */
-export const PAYMENT_SQUARE_CONFIG = 'leyyo.payment.square.PaymentSquareConfig';
+export const PAYMENT_SQUARE_CONFIG = FQN.of('PaymentSquareConfig');
 
 /** The address of Square's production API. */
 export const PAYMENT_SQUARE_BASE_URL = 'https://connect.squareup.com';

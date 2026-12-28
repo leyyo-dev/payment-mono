@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/payment-payout",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Payouts to third parties for the Leyyo payment providers: the base of the payout drivers, with lifecycle, pool, setup, request checks, idempotency keys, verified notifications, errors and metrics",
   "keywords": [
     "leyyo",
@@ -61,11 +61,11 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.292",
+    "@leyyo/core": "^2.0.317",
     "@leyyo/payment": "^0.1.46"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.292",
+    "@leyyo/core": "^2.0.317",
     "@leyyo/payment": "*",
     "@leyyo/test": "^2.0.27"
   }

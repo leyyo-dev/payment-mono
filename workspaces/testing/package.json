@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/payment-testing",
-  "version": "0.1.17",
+  "version": "0.1.18",
   "description": "The shared tests of the payment and billing packages of the Leyyo platform, on Vitest (paymentSuite, billingSuite): a dev dependency of their tests, never of production code",
   "keywords": [
     "leyyo",
@@ -64,7 +64,7 @@
   },
   "peerDependencies": {
     "@leyyo/billing": "^0.1.1",
-    "@leyyo/core": "^2.0.144",
+    "@leyyo/core": "^2.0.317",
     "@leyyo/payment": "^0.1.46",
     "vitest": "^5.0.0"
   },
@@ -75,7 +75,7 @@
   },
   "devDependencies": {
     "@leyyo/billing": "*",
-    "@leyyo/core": "^2.0.144",
+    "@leyyo/core": "^2.0.317",
     "@leyyo/payment": "*",
     "@leyyo/test": "^2.0.18"
   }

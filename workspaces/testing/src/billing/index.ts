@@ -1,6 +1,6 @@
 // The shared tests of the billing packages, on an entry of their own: a payment driver that runs
 // `paymentSuite` needs no `@leyyo/billing`.
-import '../guard.ts';
+import '../leyyo/guard.ts';
 
 export {
   billingSuite,

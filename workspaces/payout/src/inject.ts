@@ -1,6 +1,7 @@
 import { builtin, connections, registry } from '@leyyo/core';
 import type { PayoutBase } from './base.ts';
 import { payouts, type PayoutBaseClass } from './pool.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** What `@InjectPayout` was given. */
 interface InjectPayoutOptions {
@@ -8,9 +9,9 @@ interface InjectPayoutOptions {
   readonly name?: string;
 }
 
-const injectPayoutDef = builtin('leyyo.payout.InjectPayout', () =>
+const injectPayoutDef = builtin(FQN.of('InjectPayout'), () =>
   registry.define<InjectPayoutOptions, 'accessor'>({
-    fqn: 'leyyo.payout.InjectPayout',
+    fqn: FQN.of('InjectPayout'),
     targets: ['accessor'],
     category: 'di',
     tags: ['payout'],

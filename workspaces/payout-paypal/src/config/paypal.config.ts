@@ -1,8 +1,9 @@
 import { Config, Field, Sealed, Secret, TransportInsecureConfig } from '@leyyo/core';
 import type { PayoutOptions } from '@leyyo/payment-payout';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `PayoutPaypalConfig`, its token in `.configure(...)`. */
-export const PAYOUT_PAYPAL_CONFIG = 'leyyo.payout.paypal.PayoutPaypalConfig';
+export const PAYOUT_PAYPAL_CONFIG = FQN.of('PayoutPaypalConfig');
 
 /** The address of PayPal's live API when the options give none. */
 export const PAYOUT_PAYPAL_BASE_URL = 'https://api-m.paypal.com';

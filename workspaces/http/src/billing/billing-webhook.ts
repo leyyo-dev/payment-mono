@@ -1,7 +1,7 @@
 import { defineInterceptor, token, type HandlerContext } from '@leyyo/core';
 import { billings, BillingSignatureError, type BillingEvent } from '@leyyo/billing';
 import { HTTP_REQUEST } from '@leyyo/server';
-import { FQN } from '../namespace.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /**
  * The events of the notification a route of `@BillingWebhook` took, verified:

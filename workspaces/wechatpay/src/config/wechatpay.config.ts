@@ -1,8 +1,9 @@
 import { Config, Field, Sealed, Secret, TransportInsecureConfig } from '@leyyo/core';
 import type { PaymentOptions } from '@leyyo/payment';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `PaymentWechatpayConfig`, its token in `.configure(...)`. */
-export const PAYMENT_WECHATPAY_CONFIG = 'leyyo.payment.wechatpay.PaymentWechatpayConfig';
+export const PAYMENT_WECHATPAY_CONFIG = FQN.of('PaymentWechatpayConfig');
 
 /** The address of WeChat Pay's API v3 (mainland merchants), when the options give none. */
 export const PAYMENT_WECHATPAY_BASE_URL = 'https://api.mch.weixin.qq.com';

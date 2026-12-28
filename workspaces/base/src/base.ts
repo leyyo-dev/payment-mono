@@ -74,6 +74,7 @@ import type {
   WireSplitRelease,
 } from './request.ts';
 import { wireBuilder } from './wire-builder.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** One of the error classes a driver maps the errors of its library to. */
 export type PaymentErrorClass =
@@ -92,7 +93,7 @@ export type PaymentErrorClass =
   | typeof PaymentUnsupportedError
   | typeof PaymentProviderError;
 
-const log = logger.named('leyyo.payment.PaymentBase');
+const log = logger.named(FQN.of('PaymentBase'));
 
 /** The error classes of the package, with the outcome of an operation that failed with each. */
 const OUTCOMES: readonly (readonly [PaymentErrorClass, PaymentOutcome])[] = [

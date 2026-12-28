@@ -1,8 +1,9 @@
 import { Config, Field, Sealed, Secret, TransportInsecureConfig } from '@leyyo/core';
 import type { PaymentOptions } from '@leyyo/payment';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `PaymentMollieConfig`, its token in `.configure(...)`. */
-export const PAYMENT_MOLLIE_CONFIG = 'leyyo.payment.mollie.PaymentMollieConfig';
+export const PAYMENT_MOLLIE_CONFIG = FQN.of('PaymentMollieConfig');
 
 /** The address of Mollie's API when the options give none. */
 export const PAYMENT_MOLLIE_BASE_URL = 'https://api.mollie.com';

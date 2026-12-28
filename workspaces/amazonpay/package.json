@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/payment-amazonpay",
-  "version": "0.1.27",
+  "version": "0.1.28",
   "description": "The Amazon Pay driver of the Leyyo payment providers: checkout sessions, charges and refunds of API v2 through HttpClient of @leyyo/http with its RSASSA-PSS request signer, without the SDK",
   "keywords": [
     "leyyo",
@@ -57,12 +57,12 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.144",
+    "@leyyo/core": "^2.0.317",
     "@leyyo/payment": "^0.1.46",
     "@leyyo/http": "^2.0.46"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.144",
+    "@leyyo/core": "^2.0.317",
     "@leyyo/http": "^2.0.46",
     "@leyyo/http-fetch": "^2.0.12",
     "@leyyo/payment": "*",

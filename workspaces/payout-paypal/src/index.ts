@@ -1,4 +1,4 @@
-import './guard.ts';
+import './leyyo/guard.ts';
 
 export {
   PAYOUT_PAYPAL_BASE_URL,

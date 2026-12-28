@@ -1,8 +1,9 @@
 import { Config, Field, Sealed, Secret, TransportInsecureConfig } from '@leyyo/core';
 import type { PaymentOptions } from '@leyyo/payment';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `PaymentMercadopagoConfig`, its token in `.configure(...)`. */
-export const PAYMENT_MERCADOPAGO_CONFIG = 'leyyo.payment.mercadopago.PaymentMercadopagoConfig';
+export const PAYMENT_MERCADOPAGO_CONFIG = FQN.of('PaymentMercadopagoConfig');
 
 /** The address of Mercado Pago's API when the options give none. */
 export const PAYMENT_MERCADOPAGO_BASE_URL = 'https://api.mercadopago.com';

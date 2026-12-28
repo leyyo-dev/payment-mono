@@ -1,5 +1,5 @@
 import { ErrorDef, BadRequestError } from '@leyyo/core';
-import { FQN } from './namespace.ts';
+import { FQN } from './leyyo/namespace.ts';
 import { BILLING_INTERNAL_PARAMS } from './internal-params.ts';
 
 /**

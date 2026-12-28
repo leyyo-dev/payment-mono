@@ -1,6 +1,7 @@
 import { builtin, connections, registry } from '@leyyo/core';
 import type { BillingBase } from './base.ts';
 import { billings, type BillingBaseClass } from './pool.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** What `@InjectBilling` was given. */
 interface InjectBillingOptions {
@@ -8,9 +9,9 @@ interface InjectBillingOptions {
   readonly name?: string;
 }
 
-const injectBillingDef = builtin('leyyo.billing.InjectBilling', () =>
+const injectBillingDef = builtin(FQN.of('InjectBilling'), () =>
   registry.define<InjectBillingOptions, 'accessor'>({
-    fqn: 'leyyo.billing.InjectBilling',
+    fqn: FQN.of('InjectBilling'),
     targets: ['accessor'],
     category: 'di',
     tags: ['billing'],

@@ -1,8 +1,9 @@
 import { Config, Field, Sealed, Secret, TransportInsecureConfig } from '@leyyo/core';
 import type { BillingOptions } from '@leyyo/billing';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `BillingMollieConfig`, its token in `.configure(...)`. */
-export const BILLING_MOLLIE_CONFIG = 'leyyo.billing.mollie.BillingMollieConfig';
+export const BILLING_MOLLIE_CONFIG = FQN.of('BillingMollieConfig');
 
 /** The address of Mollie's API when the options give none. */
 export const BILLING_MOLLIE_BASE_URL = 'https://api.mollie.com';

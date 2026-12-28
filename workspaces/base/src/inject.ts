@@ -1,6 +1,7 @@
 import { builtin, connections, registry } from '@leyyo/core';
 import type { PaymentBase } from './base.ts';
 import { payments, type PaymentBaseClass } from './pool.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** What `@InjectPayment` was given. */
 interface InjectPaymentOptions {
@@ -8,9 +9,9 @@ interface InjectPaymentOptions {
   readonly name?: string;
 }
 
-const injectPaymentDef = builtin('leyyo.payment.InjectPayment', () =>
+const injectPaymentDef = builtin(FQN.of('InjectPayment'), () =>
   registry.define<InjectPaymentOptions, 'accessor'>({
-    fqn: 'leyyo.payment.InjectPayment',
+    fqn: FQN.of('InjectPayment'),
     targets: ['accessor'],
     category: 'di',
     tags: ['payment'],

@@ -1,7 +1,8 @@
 import { Config, Field } from '@leyyo/core';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `PayoutConfig`. */
-export const PAYOUT_CONFIG = 'leyyo.payout.PayoutConfig';
+export const PAYOUT_CONFIG = FQN.of('PayoutConfig');
 
 /**
  * The settings of every payout connection of the process, `PAYOUT_*`: operations force the open

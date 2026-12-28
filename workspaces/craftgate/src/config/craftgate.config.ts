@@ -1,8 +1,9 @@
 import { Config, Field, Sealed, Secret, TransportInsecureConfig } from '@leyyo/core';
 import type { PaymentOptions } from '@leyyo/payment';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `PaymentCraftgateConfig`, its token in `.configure(...)`. */
-export const PAYMENT_CRAFTGATE_CONFIG = 'leyyo.payment.craftgate.PaymentCraftgateConfig';
+export const PAYMENT_CRAFTGATE_CONFIG = FQN.of('PaymentCraftgateConfig');
 
 /** The address of Craftgate's production API, when the options give none. */
 export const PAYMENT_CRAFTGATE_BASE_URL = 'https://api.craftgate.io';

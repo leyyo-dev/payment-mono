@@ -1,8 +1,9 @@
 import { Config, Field, Sealed, Secret, TransportInsecureConfig } from '@leyyo/core';
 import type { PaymentOptions } from '@leyyo/payment';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `PaymentAmazonpayConfig`, its token in `.configure(...)`. */
-export const PAYMENT_AMAZONPAY_CONFIG = 'leyyo.payment.amazonpay.PaymentAmazonpayConfig';
+export const PAYMENT_AMAZONPAY_CONFIG = FQN.of('PaymentAmazonpayConfig');
 
 /** The region of an Amazon Pay merchant account: North America, Europe and the UK, Japan. */
 export type PaymentAmazonpayRegion = 'na' | 'eu' | 'jp';

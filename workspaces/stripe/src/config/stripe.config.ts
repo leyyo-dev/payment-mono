@@ -1,8 +1,9 @@
 import { Config, Field, Sealed, Secret, TransportInsecureConfig } from '@leyyo/core';
 import type { PaymentOptions } from '@leyyo/payment';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `PaymentStripeConfig`, its token in `.configure(...)`. */
-export const PAYMENT_STRIPE_CONFIG = 'leyyo.payment.stripe.PaymentStripeConfig';
+export const PAYMENT_STRIPE_CONFIG = FQN.of('PaymentStripeConfig');
 
 /** The address of Stripe's API when the options give none. */
 export const PAYMENT_STRIPE_BASE_URL = 'https://api.stripe.com';

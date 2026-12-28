@@ -1,8 +1,9 @@
 import { Config, Field, Sealed, Secret, TransportInsecureConfig } from '@leyyo/core';
 import type { PaymentOptions } from '@leyyo/payment';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `PaymentPaddleConfig`, its token in `.configure(...)`. */
-export const PAYMENT_PADDLE_CONFIG = 'leyyo.payment.paddle.PaymentPaddleConfig';
+export const PAYMENT_PADDLE_CONFIG = FQN.of('PaymentPaddleConfig');
 
 /** The address of Paddle's live API. */
 export const PAYMENT_PADDLE_BASE_URL = 'https://api.paddle.com';

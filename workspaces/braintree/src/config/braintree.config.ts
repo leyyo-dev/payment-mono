@@ -1,8 +1,9 @@
 import { Config, Field, Sealed, Secret, TransportInsecureConfig } from '@leyyo/core';
 import type { PaymentOptions } from '@leyyo/payment';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `PaymentBraintreeConfig`, its token in `.configure(...)`. */
-export const PAYMENT_BRAINTREE_CONFIG = 'leyyo.payment.braintree.PaymentBraintreeConfig';
+export const PAYMENT_BRAINTREE_CONFIG = FQN.of('PaymentBraintreeConfig');
 
 /** The address of Braintree's production GraphQL API when the options give none. */
 export const PAYMENT_BRAINTREE_BASE_URL = 'https://payments.braintree-api.com';

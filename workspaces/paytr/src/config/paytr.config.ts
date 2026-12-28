@@ -1,8 +1,9 @@
 import { Config, Field, Sealed, Secret, TransportInsecureConfig } from '@leyyo/core';
 import type { PaymentOptions } from '@leyyo/payment';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `PaymentPaytrConfig`, its token in `.configure(...)`. */
-export const PAYMENT_PAYTR_CONFIG = 'leyyo.payment.paytr.PaymentPaytrConfig';
+export const PAYMENT_PAYTR_CONFIG = FQN.of('PaymentPaytrConfig');
 
 /** The address of PayTR's API when the options give none. */
 export const PAYMENT_PAYTR_BASE_URL = 'https://www.paytr.com';

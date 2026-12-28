@@ -1,7 +1,7 @@
 import { defineInterceptor, token, type HandlerContext } from '@leyyo/core';
 import { PaymentSignatureError, payments, type PaymentEvent } from '@leyyo/payment';
 import { HTTP_REQUEST, HTTP_RESPONSE } from '@leyyo/server';
-import { FQN } from './namespace.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /**
  * The events of the notification a route of `@PaymentWebhook` took, verified:

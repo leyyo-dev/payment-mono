@@ -1,4 +1,4 @@
-import './guard.ts';
+import './leyyo/guard.ts';
 
 export {
   PAYMENT_BRAINTREE_BASE_URL,

@@ -1,8 +1,9 @@
 import { Config, Field, Sealed, Secret, TransportInsecureConfig } from '@leyyo/core';
 import type { BillingOptions } from '@leyyo/billing';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `BillingPaddleConfig`, its token in `.configure(...)`. */
-export const BILLING_PADDLE_CONFIG = 'leyyo.billing.paddle.BillingPaddleConfig';
+export const BILLING_PADDLE_CONFIG = FQN.of('BillingPaddleConfig');
 
 /** The address of Paddle's live API. */
 export const BILLING_PADDLE_BASE_URL = 'https://api.paddle.com';

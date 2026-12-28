@@ -15,8 +15,9 @@ import {
 import type { PaymentBase } from './base.ts';
 import { PaymentUnavailableError } from './payment-unavailable.error.ts';
 import { payments } from './pool.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.payment.PaymentHost');
+const log = logger.named(FQN.of('PaymentHost'));
 /** The watch of the pool (`@leyyo/core`): tells of a late attach and keeps the work it began. */
 const watch = payments.$leyyo.watch;
 

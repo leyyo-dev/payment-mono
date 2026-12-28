@@ -3,6 +3,7 @@
 import { defineLiteral } from '@leyyo/core';
 import { PayoutRecipientKindItems } from './payout-recipient-kind.ts';
 import { PayoutStatusItems } from './payout-status.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-defineLiteral(PayoutRecipientKindItems, 'leyyo.payout.PayoutRecipientKind');
-defineLiteral(PayoutStatusItems, 'leyyo.payout.PayoutStatus');
+defineLiteral(PayoutRecipientKindItems, FQN.of('PayoutRecipientKind'));
+defineLiteral(PayoutStatusItems, FQN.of('PayoutStatus'));

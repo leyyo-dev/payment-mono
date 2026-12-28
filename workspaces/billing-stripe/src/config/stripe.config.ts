@@ -1,8 +1,9 @@
 import { Config, Field, Sealed, Secret, TransportInsecureConfig } from '@leyyo/core';
 import type { BillingOptions } from '@leyyo/billing';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `BillingStripeConfig`, its token in `.configure(...)`. */
-export const BILLING_STRIPE_CONFIG = 'leyyo.billing.stripe.BillingStripeConfig';
+export const BILLING_STRIPE_CONFIG = FQN.of('BillingStripeConfig');
 
 /** The address of Stripe's API when the options give none. */
 export const BILLING_STRIPE_BASE_URL = 'https://api.stripe.com';

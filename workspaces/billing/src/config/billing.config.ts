@@ -1,7 +1,8 @@
 import { Config, Field } from '@leyyo/core';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** The FQN of `BillingConfig`. */
-export const BILLING_CONFIG = 'leyyo.billing.BillingConfig';
+export const BILLING_CONFIG = FQN.of('BillingConfig');
 
 /**
  * The settings of every billing connection of the process, `BILLING_*`: operations force the open
