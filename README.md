@@ -20,6 +20,8 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+_Common interfaces and providers for accessing payment services._
+
 # @leyyo/payment-mono
 
 Payment providers of the Leyyo platform for Node.js: one-off payments, hosted checkouts, refunds
